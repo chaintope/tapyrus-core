@@ -60,10 +60,24 @@ inline std::string _(const char* psz)
 void SetupEnvironment();
 bool SetupNetworking();
 
+/**
+ * error()'s format string plus the caller's location, so each call site is rate limited on its own.
+ * The location comes from the builtins, which are evaluated where the default arguments are used, as in
+ * SourceLocation, not from std::source_location, which Apple clang 15 evaluates at the declaration and
+ * some macOS toolchains do not have.
+ */
+struct ErrorFormat {
+    const char* fmt;
+    SourceLocation loc;
+    ErrorFormat(const char* fmt_in, const char* func = __builtin_FUNCTION(), const char* file = __builtin_FILE(), std::uint_least32_t line = __builtin_LINE())
+        : fmt(fmt_in), loc(func, file, line) {}
+};
+
+/** Log an error and return false. */
 template<typename... Args>
-bool error(const char* fmt, const Args&... args)
+bool error(ErrorFormat format, const Args&... args)
 {
-    LogPrintf("ERROR: %s\n", tfm::format(fmt, args...));
+    LogPrintFormatInternal(format.loc, BCLog::ALL, BCLog::Level::Error, /*should_ratelimit=*/true, format.fmt, args...);
     return false;
 }
 
