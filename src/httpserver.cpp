@@ -343,6 +343,7 @@ static void http_reject_request_cb(struct evhttp_request* req, void*)
 static bool ThreadHTTP(struct event_base* base)
 {
     RenameThread("tapyrus-http");
+    ThreadLifetimeLog lifetime_log("http");
     LogDebug(BCLog::HTTP, "Entering http event loop\n");
     event_base_dispatch(base);
     // Event loop will be interrupted by InterruptHTTPServer()
@@ -395,6 +396,7 @@ static bool HTTPBindAddresses(struct evhttp* http, const HTTPServerOptions& opti
 static void HTTPWorkQueueRun(WorkQueue<HTTPClosure>* queue)
 {
     RenameThread("tapyrus-httpworker");
+    ThreadLifetimeLog lifetime_log("httpworker");
     queue->Run();
 }
 

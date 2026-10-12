@@ -122,6 +122,16 @@ void RenameThread(const std::string& name);
  */
 void TraceThread(std::string name,  std::function<void()> func);
 
+/** Logs "<name> thread start" when created and "<name> thread exit" when destroyed, as TraceThread does. */
+class ThreadLifetimeLog
+{
+    const std::string m_name;
+
+public:
+    explicit ThreadLifetimeLog(const std::string& name) : m_name(name) { LogInfo("%s thread start\n", m_name); }
+    ~ThreadLifetimeLog() { LogInfo("%s thread exit\n", m_name); }
+};
+
 /**
  * On platforms that support it, tell the kernel the calling thread is
  * CPU-intensive and non-interactive. See SCHED_BATCH in sched(7) for details.

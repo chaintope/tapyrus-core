@@ -167,6 +167,7 @@ public:
         for (int n = 0; n < worker_threads_num; ++n) {
             m_worker_threads.emplace_back([this, n]() {
                 RenameThread(strprintf("scriptch.%i", n));
+                ThreadLifetimeLog lifetime_log(strprintf("scriptch.%i", n));
                 WorkerLoop();
         });
         }

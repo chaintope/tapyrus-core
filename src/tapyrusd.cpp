@@ -168,6 +168,7 @@ static bool AppInit(int argc, char* argv[])
             // Phase 3, on the init thread, so this one stays free to answer a shutdown request.
             init_thread = std::thread([&] {
                 RenameThread("tapyrusd-init");
+                ThreadLifetimeLog lifetime_log("init");
                 // Counts only once every step has finished, so an exception from any of them is a failure.
                 bool ok{false};
                 try {
@@ -203,6 +204,7 @@ static bool AppInit(int argc, char* argv[])
         // Phase 5. Joined first: the init thread may still be building components.
         if (init_thread.joinable()) init_thread.join();
         RenameThread("tapyrusd-shutoff");
+        ThreadLifetimeLog lifetime_log("shutoff");
         Interrupt(node);
         Shutdown(node);
         // A node stopped by a fatal error exits with a failure, so a service manager can tell.

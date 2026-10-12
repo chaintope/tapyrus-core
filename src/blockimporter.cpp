@@ -43,6 +43,7 @@ bool BlockImporter::Interrupted() const
 bool BlockImporter::Import()
 {
     RenameThread("tapyrus-loadblk");
+    ThreadLifetimeLog lifetime_log("loadblk");
     ScheduleBatchPriority();
 
     BlockFileManager& block_files = m_chainman.GetBlockFileManager();
