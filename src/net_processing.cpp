@@ -864,7 +864,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
     if (pindex) {
         send = BlockRequestAllowed(pindex);
         if (!send) {
-            LogDebug(BCLog::NET, "%s: ignoring request from peer=%i for old block that isn't in the main chain\n", __func__, pfrom->GetId());
+            LogDebug(BCLog::NET, "%s: ignoring request from peer=%i for old block %s that isn't in the main chain\n", __func__, pfrom->GetId(), inv.hash.ToString());
         }
     }
     const CNetMsgMaker msgMaker(pfrom->GetSendVersion());
@@ -872,7 +872,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
     // never disconnect whitelisted nodes
     if (send && m_connman.OutboundTargetReached(true, m_chainman.XFieldIndex().GetCurrentMaxBlockSize()) && ( ((m_chainman.BestHeader() != nullptr) && (m_chainman.BestHeader()->GetBlockTime() - pindex->GetBlockTime() > HISTORICAL_BLOCK_AGE)) || inv.type == MSG_FILTERED_BLOCK) && !pfrom->fWhitelisted)
     {
-        LogDebug(BCLog::NET, "historical block serving limit reached, disconnect peer=%d\n", pfrom->GetId());
+        LogDebug(BCLog::NET, "historical block serving limit reached at block %s, disconnect peer=%d\n", inv.hash.ToString(), pfrom->GetId());
 
         //disconnect node
         pfrom->fDisconnect = true;
@@ -882,7 +882,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
     if (send && !pfrom->fWhitelisted && (
             (((pfrom->GetLocalServices() & NODE_NETWORK_LIMITED) == NODE_NETWORK_LIMITED) && ((pfrom->GetLocalServices() & NODE_NETWORK) != NODE_NETWORK) && (m_chainman.ActiveChain().Tip()->nHeight - pindex->nHeight > (int)NODE_NETWORK_LIMITED_MIN_BLOCKS + 2 /* add two blocks buffer extension for possible races */) )
        )) {
-        LogDebug(BCLog::NET, "Ignore block request below NODE_NETWORK_LIMITED threshold from peer=%d\n", pfrom->GetId());
+        LogDebug(BCLog::NET, "Ignore request for block %s below NODE_NETWORK_LIMITED threshold from peer=%d\n", inv.hash.ToString(), pfrom->GetId());
 
         //disconnect node and prevent it from stalling (would otherwise wait for the missing block)
         pfrom->fDisconnect = true;
@@ -1154,7 +1154,7 @@ bool PeerManager::ProcessHeadersMessage(CNode* pfrom, const std::vector<CBlockHe
             if (nDoS > 0) {
                 Misbehaving(pfrom->GetId(), nDoS, "invalid header received");
             } else {
-                LogDebug(BCLog::NET, "peer=%d: invalid header received\n", pfrom->GetId());
+                LogDebug(BCLog::NET, "peer=%d: invalid header %s received\n", pfrom->GetId(), first_invalid_header.GetHash().ToString());
             }
             if (punish_duplicate_invalid && blockIndex.LookupBlockIndex(first_invalid_header.GetHash())) {
                 // Goal: don't allow outbound peers to use up our outbound
@@ -1897,7 +1897,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
 
         const CBlockIndex* pindex = blockIndex.LookupBlockIndex(req.blockhash);
         if (!pindex || !(pindex->nStatus & BLOCK_HAVE_DATA)) {
-            LogDebug(BCLog::NET, "Peer %d sent us a getblocktxn for a block we don't have\n", pfrom->GetId());
+            LogDebug(BCLog::NET, "Peer %d sent us a getblocktxn for block %s we don't have\n", pfrom->GetId(), req.blockhash.ToString());
             return true;
         }
 
@@ -1909,7 +1909,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
             // might maliciously send lots of getblocktxn requests to trigger
             // expensive disk reads, because it will require the peer to
             // actually receive all the data read from disk over the network.
-            LogDebug(BCLog::NET, "Peer %d sent us a getblocktxn for a block > %i deep\n", pfrom->GetId(), MAX_BLOCKTXN_DEPTH);
+            LogDebug(BCLog::NET, "Peer %d sent us a getblocktxn for block %s > %i deep\n", pfrom->GetId(), req.blockhash.ToString(), MAX_BLOCKTXN_DEPTH);
             CInv inv;
             inv.type = MSG_BLOCK;
             inv.hash = req.blockhash;
@@ -1955,7 +1955,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
             }
 
             if (!BlockRequestAllowed(pindex)) {
-                LogDebug(BCLog::NET, "%s: ignoring request from peer=%i for old block header that isn't in the main chain\n", __func__, pfrom->GetId());
+                LogDebug(BCLog::NET, "%s: ignoring request from peer=%i for old block header %s that isn't in the main chain\n", __func__, pfrom->GetId(), hashStop.ToString());
                 return true;
             }
         }
@@ -2139,7 +2139,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                     LOCK(cs_main);
                     Misbehaving(pfrom->GetId(), nDoS, strprintf("Peer %d sent us invalid header via cmpctblock\n", pfrom->GetId()));
                 } else {
-                    LogDebug(BCLog::NET, "Peer %d sent us invalid header via cmpctblock\n", pfrom->GetId());
+                    LogDebug(BCLog::NET, "Peer %d sent us invalid header %s via cmpctblock\n", pfrom->GetId(), cmpctblock.header.GetHash().ToString());
                 }
                 return true;
             }
@@ -2228,7 +2228,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                         (*queuedBlockIt)->partialBlock = std::make_unique<PartiallyDownloadedBlock>(&m_mempool);
                     else {
                         // The block was already in flight using compact blocks from the same peer
-                        LogDebug(BCLog::NET, "Peer sent us compact block we were already syncing!\n");
+                        LogDebug(BCLog::NET, "Peer %d sent us compact block %s we were already syncing!\n", pfrom->GetId(), pindex->GetBlockHash().ToString());
                         return true;
                     }
                 }
@@ -2400,7 +2400,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
             }
 
             if (!requested_block_from_this_peer) {
-                LogDebug(BCLog::NET, "Peer %d sent us block transactions for block we weren't expecting\n", pfrom->GetId());
+                LogDebug(BCLog::NET, "Peer %d sent us block transactions for block %s we weren't expecting\n", pfrom->GetId(), resp.blockhash.ToString());
                 return false;
             }
 
@@ -2425,7 +2425,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                     m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETDATA, invs));
                 } else {
                     MarkBlockAsReceived(resp.blockhash, pfrom->GetId());
-                    LogDebug(BCLog::NET, "Peer %d sent us a compact block but it failed to reconstruct, waiting on first download to complete\n", pfrom->GetId());
+                    LogDebug(BCLog::NET, "Peer %d sent us compact block %s but it failed to reconstruct, waiting on first download to complete\n", pfrom->GetId(), resp.blockhash.ToString());
                     return false;
                 }
             } else {

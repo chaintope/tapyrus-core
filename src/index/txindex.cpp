@@ -281,7 +281,7 @@ bool TxIndex::FindTx(const uint256& tx_hash, uint256& block_hash, CTransactionRe
         return error("%s: Deserialize or I/O error - %s", __func__, e.what());
     }
     if (tx->GetHashMalFix() != tx_hash) {
-        return error("%s: txid mismatch", __func__);
+        return error("%s: txid mismatch: expected %s, read %s", __func__, tx_hash.ToString(), tx->GetHashMalFix().ToString());
     }
     block_hash = header.GetHash();
     return true;

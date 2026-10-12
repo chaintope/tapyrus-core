@@ -246,7 +246,7 @@ bool BlockFileManager::WriteUndoDataForBlock(const CBlockUndo& blockundo, CValid
     if (pindex->GetUndoPos().IsNull()) {
         CDiskBlockPos _pos;
         if (!FindUndoPos(state, pindex->nFile, _pos, ::GetSerializeSize(blockundo, SER_DISK, CLIENT_VERSION) + 40))
-            return error("ConnectBlock(): FindUndoPos failed");
+            return error("ConnectBlock(): FindUndoPos failed for block %s", pindex->GetBlockHash().ToString());
         if (!UndoWriteToDisk(blockundo, _pos, pindex->pprev->GetBlockHash())) {
             m_notifications.ReportFatalError(FatalErrorReason::UNDO_WRITE_FAILED, "");
             return state.Error("Failed to write undo data");

@@ -225,7 +225,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
 
     CBlockUndo blockUndo;
     if (!m_chainman.GetBlockFileManager().UndoReadFromDisk(blockUndo, *pindex, block)) {
-        error("DisconnectBlock(): failure reading undo data");
+        error("DisconnectBlock(): failure reading undo data for block %s", pindex->GetBlockHash().ToString());
         return DISCONNECT_FAILED;
     }
 
@@ -594,7 +594,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
             }
             nFees += txfee;
             if (!MoneyRange(nFees)) {
-                return state.DoS(100, error("%s: accumulated fee in the block out of range.", __func__),
+                return state.DoS(100, error("%s: accumulated fee in block %s out of range at transaction %s.", __func__, pindex->GetBlockHash().ToString(), tx.GetHashMalFix().ToString()),
                                  REJECT_INVALID, "bad-txns-accumulated-fee-outofrange");
             }
 
@@ -607,7 +607,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
             }
 
             if (!ContextualConsensusRules::SequenceLocks(tx, nLockTimeFlags, &prevheights, *pindex)) {
-                return state.DoS(100, error("%s: contains a non-BIP68-final transaction", __func__),
+                return state.DoS(100, error("%s: block %s contains a non-BIP68-final transaction %s", __func__, pindex->GetBlockHash().ToString(), tx.GetHashMalFix().ToString()),
                                  REJECT_INVALID, "bad-txns-nonfinal");
             }
         }
@@ -617,7 +617,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
         // * p2sh (when P2SH enabled in flags and excludes coinbase)
         nSigOpsCost += ContextualConsensusRules::GetTransactionSigOps(tx, view, SCRIPT_VERIFY_NONE);
         if (nSigOpsCost > consensusAtHeight.MaxBlockSigops())
-            return state.DoS(100, error("ConnectBlock(): too many sigops"),
+            return state.DoS(100, error("ConnectBlock(): too many sigops in block %s", pindex->GetBlockHash().ToString()),
                              REJECT_INVALID, "bad-blk-sigops");
 
         // Colour checks run before the scripts, as in mempool acceptance.
@@ -675,7 +675,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
     CAmount blockReward = nFees + m_chainman.Settings().BlockSubsidy(pindex->nHeight);
     if (block.vtx[0]->GetValueOut(ColorIdentifier()) > blockReward)
         return state.DoS(100,
-                         error("ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)",
+                         error("ConnectBlock(): coinbase %s of block %s pays too much (actual=%d vs limit=%d)",
+                               block.vtx[0]->GetHashMalFix().ToString(), pindex->GetBlockHash().ToString(),
                                block.vtx[0]->GetValueOut(ColorIdentifier()), blockReward),
                                REJECT_INVALID, "bad-cb-amount");
 
@@ -764,7 +765,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
         bool flushed = view.Flush();
         assert(flushed);
     }
-    LogDebug(BCLog::BENCH, "- Disconnect block: %.2fms\n", (GetTimeMicros() - nStart) * MILLI);
+    LogDebug(BCLog::BENCH, "- Disconnect block %s: %.2fms\n", pindexDelete->GetBlockHash().ToString(), (GetTimeMicros() - nStart) * MILLI);
     // Write the chain state to disk, if necessary.
     if (!FlushStateToDisk(state, FlushStateMode::IF_NEEDED))
         return false;
@@ -821,7 +822,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
     // Apply the block atomically to the chain state.
     int64_t nTime2 = GetTimeMicros(); nTimeReadFromDisk += nTime2 - nTime1;
     int64_t nTime3;
-    LogDebug(BCLog::BENCH, "  - Load block from disk: %.2fms [%.2fs]\n", (nTime2 - nTime1) * MILLI, nTimeReadFromDisk * MICRO);
+    LogDebug(BCLog::BENCH, "  - Load block %s from disk: %.2fms [%.2fs]\n", pindexNew->GetBlockHash().ToString(), (nTime2 - nTime1) * MILLI, nTimeReadFromDisk * MICRO);
     {
         CCoinsViewCache view(&CoinsTip());
         bool rv = ConnectBlock(blockConnecting, state, pindexNew, view);
@@ -865,7 +866,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
 
     int64_t nTime6 = GetTimeMicros(); nTimePostConnect += nTime6 - nTime5; nTimeTotal += nTime6 - nTime1;
     LogDebug(BCLog::BENCH, "  - Connect postprocess: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime5) * MILLI, nTimePostConnect * MICRO, nTimePostConnect * MILLI / nBlocksTotal);
-    LogDebug(BCLog::BENCH, "- Connect block: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime1) * MILLI, nTimeTotal * MICRO, nTimeTotal * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "- Connect block %s: %.2fms [%.2fs (%.2fms/blk)]\n", pindexNew->GetBlockHash().ToString(), (nTime6 - nTime1) * MILLI, nTimeTotal * MICRO, nTimeTotal * MILLI / nBlocksTotal);
 
     connectTrace.BlockConnected(pindexNew, std::move(pthisBlock));
     return true;
@@ -1315,10 +1316,10 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
         if (!pindexPrev) {
             if (!CheckBlockHeader(block, state, m_chainman.RulesToVerifyBlockOn(m_chain.Tip())))
                 return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
-            return state.DoS(10, error("%s: prev block not found", __func__), 0, "prev-blk-not-found");
+            return state.DoS(10, error("%s: prev block %s of block %s not found", __func__, block.hashPrevBlock.ToString(), hash.ToString()), 0, "prev-blk-not-found");
         }
         if (pindexPrev->nStatus & BLOCK_FAILED_MASK)
-            return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
+            return state.DoS(100, error("%s: prev block %s of block %s invalid", __func__, block.hashPrevBlock.ToString(), hash.ToString()), REJECT_INVALID, "bad-prevblk");
 
         if (!CheckBlockHeader(block, state, m_chainman.RulesToVerifyBlockOn(pindexPrev)))
             return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
@@ -1338,7 +1339,7 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                         blockIndex.MarkDirty(invalid_walk);
                         invalid_walk = invalid_walk->pprev;
                     }
-                    return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
+                    return state.DoS(100, error("%s: prev block %s of block %s invalid", __func__, block.hashPrevBlock.ToString(), hash.ToString()), REJECT_INVALID, "bad-prevblk");
                 }
             }
         }
@@ -1519,13 +1520,13 @@ bool Chainstate::ReplayBlocks()
 
     pindexNew = blockIndex.LookupBlockIndex(hashHeads[0]);
     if (!pindexNew) {
-        return error("ReplayBlocks(): reorganization to unknown block requested");
+        return error("ReplayBlocks(): reorganization to unknown block %s requested", hashHeads[0].ToString());
     }
 
     if (!hashHeads[1].IsNull()) { // The old tip is allowed to be 0, indicating it's the first flush.
         pindexOld = blockIndex.LookupBlockIndex(hashHeads[1]);
         if (!pindexOld) {
-            return error("ReplayBlocks(): reorganization from unknown block requested");
+            return error("ReplayBlocks(): reorganization from unknown block %s requested", hashHeads[1].ToString());
         }
         pindexFork = LastCommonAncestor(pindexOld, pindexNew);
         assert(pindexFork != nullptr);
@@ -1644,7 +1645,7 @@ bool Chainstate::LoadGenesisBlock()
         }
 
         if (blockPos.IsNull())
-            return error("%s: writing genesis block to disk failed", __func__);
+            return error("%s: writing genesis block %s to disk failed", __func__, block.GetHash().ToString());
         CBlockIndex *pindex = blockIndex.AddToBlockIndex(block);
         m_chainman.ConsiderBestHeader(pindex);
         ReceivedBlockTransactions(block, pindex, blockPos);
