@@ -126,7 +126,7 @@ bool CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256 &hashB
             if (crash_simulate) {
                 static FastRandomContext rng;
                 if (rng.randrange(crash_simulate) == 0) {
-                    LogPrintf("Simulating a crash. Goodbye.\n");
+                    LogInfo("Simulating a crash. Goodbye.\n");
                     _Exit(0);
                 }
             }
@@ -431,7 +431,7 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
     }
 
     int64_t count = 0;
-    LogPrintf("Upgrading utxo-set database...\n");
+    LogInfo("Upgrading utxo-set database...\n");
     LogPrintf("[0%%]..."); /* Continued */
     uiInterface.ShowProgress(_("Upgrading UTXO database"), 0, true);
     size_t batch_size = 1 << 24;

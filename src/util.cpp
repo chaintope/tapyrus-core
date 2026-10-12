@@ -38,7 +38,7 @@ static std::string FormatException(const std::exception* pex, std::string_view t
 void PrintExceptionContinue(const std::exception* pex, std::string_view thread_name)
 {
     std::string message = FormatException(pex, thread_name);
-    LogPrintf("\n\n************************\n%s\n", message);
+    LogInfo("\n\n************************\n%s\n", message);
     fprintf(stderr, "\n\n************************\n%s\n", message.c_str());
 }
 
@@ -47,7 +47,7 @@ void runCommand(const std::string& strCommand)
     if (strCommand.empty()) return;
     int nErr = ::system(strCommand.c_str());
     if (nErr)
-        LogPrintf("runCommand error: system(%s) returned %d\n", strCommand, nErr);
+        LogWarning("runCommand error: system(%s) returned %d\n", strCommand, nErr);
 }
 
 void SetupEnvironment()

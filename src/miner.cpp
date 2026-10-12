@@ -130,7 +130,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
     pblocktemplate->vTxFees[0] = -newBlockStats.nFees;
 
-    LogPrintf("CreateNewBlock(): block size: %u txs: %u fees: %ld sigops %d\n",  ::GetSerializeSize(*pblock, SER_NETWORK, PROTOCOL_VERSION), newBlockStats.nBlockTx, newBlockStats.nFees, newBlockStats.nBlockSigOpsCost);
+    LogInfo("CreateNewBlock(): block size: %u txs: %u fees: %ld sigops %d\n",  ::GetSerializeSize(*pblock, SER_NETWORK, PROTOCOL_VERSION), newBlockStats.nBlockTx, newBlockStats.nFees, newBlockStats.nBlockSigOpsCost);
 
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
@@ -194,7 +194,7 @@ void BlockAssembler::AddToBlock(BlockAssemblerStats& newBlockStats, CTxMemPool::
     inBlock.insert(iter);
 
     if (m_options.fPrintPriority) {
-        LogPrintf("fee %s txid %s\n",
+        LogInfo("fee %s txid %s\n",
                   CFeeRate(iter->GetModifiedFee(), iter->GetTxSize()).ToString(),
                   iter->GetTx().GetHashMalFix().ToString());
     }

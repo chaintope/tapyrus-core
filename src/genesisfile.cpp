@@ -15,7 +15,7 @@
 
 std::vector<unsigned char> ReadGenesisBlock(const fs::path& genesisPath)
 {
-    LogPrintf("Reading Genesis Block from [%s]\n", genesisPath.string().c_str());
+    LogInfo("Reading Genesis Block from [%s]\n", genesisPath.string().c_str());
     std::ifstream stream(genesisPath.string());
     if (!stream.good())
         throw std::runtime_error(strprintf("ReadGenesisBlock: unable to read genesis file %s", genesisPath));

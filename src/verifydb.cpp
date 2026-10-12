@@ -37,7 +37,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
     if (nCheckDepth <= 0 || nCheckDepth > chainstate.m_chain.Height())
         nCheckDepth = chainstate.m_chain.Height();
     nCheckLevel = std::max(0, std::min(4, nCheckLevel));
-    LogPrintf("Verifying last %i blocks at level %i\n", nCheckDepth, nCheckLevel);
+    LogInfo("Verifying last %i blocks at level %i\n", nCheckDepth, nCheckLevel);
     CCoinsViewCache coins(coinsview);
     CBlockIndex* pindex;
     CBlockIndex* pindexFailure = nullptr;
@@ -62,7 +62,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
             break;
         if (chainman.GetBlockFileManager().IsPruneMode() && !(pindex->nStatus & BLOCK_HAVE_DATA)) {
             // If pruning, only go back as far as we have data.
-            LogPrintf("VerifyDB(): block verification stopping at height %d (pruning, no data)\n", pindex->nHeight);
+            LogInfo("VerifyDB(): block verification stopping at height %d (pruning, no data)\n", pindex->nHeight);
             break;
         }
         CBlock block;
@@ -99,7 +99,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
         }
         if (chainstate.Chainman().GetShutdownStatus().IsShutdownRequested()) {
             LogPrintf("[ABORTED].\n");
-            LogPrintf("VerifyDB(): interrupted by shutdown at height %d — level-%i verification incomplete\n",
+            LogInfo("VerifyDB(): interrupted by shutdown at height %d — level-%i verification incomplete\n",
                       pindex->nHeight, nCheckLevel);
             return true;
         }
@@ -115,7 +115,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
         while (pindex != chainstate.m_chain.Tip()) {
             if (chainstate.Chainman().GetShutdownStatus().IsShutdownRequested()) {
                 LogPrintf("[ABORTED].\n");
-                LogPrintf("VerifyDB(): interrupted by shutdown at height %d — level-4 reconnect incomplete\n",
+                LogInfo("VerifyDB(): interrupted by shutdown at height %d — level-4 reconnect incomplete\n",
                           pindex->nHeight);
                 return true;
             }
@@ -129,8 +129,8 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
         }
     }
 
-    LogPrintf("[DONE].\n");
-    LogPrintf("No coin database inconsistencies in last %i blocks (%i transactions)\n", block_count, nGoodTransactions);
+    LogInfo("[DONE].\n");
+    LogInfo("No coin database inconsistencies in last %i blocks (%i transactions)\n", block_count, nGoodTransactions);
 
     return true;
 }

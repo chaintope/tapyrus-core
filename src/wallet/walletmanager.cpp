@@ -98,7 +98,7 @@ bool WalletManager::StartWallets()
 bool WalletManager::VerifyWallets()
 {
     // NodeArgsManager::CheckPaths() checked -walletdir before the node started.
-    LogPrintf("Using wallet directory %s\n", FederationParams().Paths().WalletDir().string());
+    LogInfo("Using wallet directory %s\n", FederationParams().Paths().WalletDir().string());
 
     uiInterface.InitMessage(_("Verifying wallet(s)..."));
 

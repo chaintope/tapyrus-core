@@ -12,10 +12,10 @@
 void ValidationCache::SetUp(size_t bytes)
 {
     size_t nElems = m_signature_cache.setup_bytes(bytes);
-    LogPrintf("Using %zu MiB out of %zu/2 requested for signature cache, able to store %zu elements\n",
+    LogInfo("Using %zu MiB out of %zu/2 requested for signature cache, able to store %zu elements\n",
             (nElems*sizeof(uint256)) >>20, (bytes*2)>>20, nElems);
     nElems = m_script_execution_cache.setup_bytes(bytes);
-    LogPrintf("Using %zu MiB out of %zu/2 requested for script execution cache, able to store %zu elements\n",
+    LogInfo("Using %zu MiB out of %zu/2 requested for script execution cache, able to store %zu elements\n",
             (nElems*sizeof(uint256)) >>20, (bytes*2)>>20, nElems);
 }
 

@@ -59,7 +59,7 @@ static bool InterpretBool(const std::string& strValue)
         return val != 0;
 
     // Unrecognised value: warn so the operator notices the misconfiguration.
-    LogPrintf("Warning: unrecognized boolean value '%s'; treating as false.\n", strValue);
+    LogWarning("Warning: unrecognized boolean value '%s'; treating as false.\n", strValue);
     return false;
 }
 
@@ -199,7 +199,7 @@ static bool InterpretNegatedOption(std::string& key, std::string& val)
         key.erase(option_index, 2);
         if (!bool_val ) {
             // Double negatives like -nofoo=0 are supported (but discouraged)
-            LogPrintf("Warning: parsed potentially confusing double-negative %s=%s\n", key, val);
+            LogWarning("Warning: parsed potentially confusing double-negative %s=%s\n", key, val);
             val = "1";
         } else {
             return true;
@@ -248,7 +248,7 @@ void ArgsManager::WarnForSectionOnlyArgs()
         if (!found_result.first) continue;
 
         // otherwise, issue a warning
-        LogPrintf("Warning: Config setting for %s only applied on %s network when in [%s] section.\n", arg, m_network, m_network);
+        LogWarning("Warning: Config setting for %s only applied on %s network when in [%s] section.\n", arg, m_network, m_network);
     }
 }
 
@@ -609,7 +609,7 @@ bool ArgsManager::ReadConfigStream(std::istream& stream, std::string& error, boo
                 error = strprintf("Invalid configuration value %s", option.first.c_str());
                 return false;
             } else {
-                LogPrintf("Ignoring unknown configuration value %s\n", option.first);
+                LogInfo("Ignoring unknown configuration value %s\n", option.first);
             }
         }
     }
@@ -659,7 +659,7 @@ bool ArgsManager::ReadConfigFiles(std::string& error, bool ignore_invalid_keys)
                     if (!ReadConfigStream(include_config, error, ignore_invalid_keys)) {
                         return false;
                     }
-                    LogPrintf("Included configuration file %s\n", to_include.c_str());
+                    LogInfo("Included configuration file %s\n", to_include.c_str());
                 } else {
                     error = "Failed to include configuration file " + to_include;
                     return false;

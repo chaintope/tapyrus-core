@@ -85,7 +85,7 @@ void NotificationHub::ReportFatalError(FatalErrorReason reason, const std::strin
 {
     const std::string message{FatalErrorMessage(reason, detail)};
     Store(WarningId::FATAL_ERROR, message);
-    LogPrintf("*** %s\n", message);
+    LogError("*** %s\n", message);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportFatalError(reason, detail);
     PostShutdown(ShutdownCause{ShutdownCause::Kind::FATAL_ERROR, reason});
 }
@@ -111,7 +111,7 @@ void NotificationHub::ReportClockOutOfSync(std::chrono::minutes threshold)
         "take some time. You can inspect the `timeoffset` field of the `getpeerinfo` and `getnetworkinfo` "
         "RPC methods to get more info."
     ), threshold.count())};
-    LogPrintf("Warning: %s\n", message);
+    LogWarning("Warning: %s\n", message);
     Store(WarningId::CLOCK_OUT_OF_SYNC, message);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportClockOutOfSync(threshold);
 }
@@ -154,7 +154,7 @@ void NotificationHub::ReportForkResolved()
 
 void NotificationHub::ReportStopHeightReached(int height)
 {
-    LogPrintf("Stopping at height %d as -stopatheight asks\n", height);
+    LogInfo("Stopping at height %d as -stopatheight asks\n", height);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportStopHeightReached(height);
     PostShutdown(ShutdownCause{ShutdownCause::Kind::STOP_HEIGHT, std::nullopt});
 }

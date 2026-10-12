@@ -36,7 +36,7 @@ BlockImporter::BlockImporter(const OptionsBuilder& builder, ChainstateManager& c
 bool BlockImporter::Interrupted() const
 {
     if (!m_chainman.GetShutdownStatus().IsShutdownRequested()) return false;
-    LogPrintf("Shutdown requested. Exit\n");
+    LogInfo("Shutdown requested. Exit\n");
     return true;
 }
 
@@ -62,7 +62,7 @@ bool BlockImporter::Import()
             FILE *file = block_files.OpenBlockFile(pos, true);
             if (!file)
                 break; // This error is logged in OpenBlockFile
-            LogPrintf("Reindexing block file blk%05u.dat...\n", nFile);
+            LogInfo("Reindexing block file blk%05u.dat...\n", nFile);
             m_chainman.LoadExternalBlockFile(file, &pos);
             nFile++;
         }
@@ -73,20 +73,20 @@ bool BlockImporter::Import()
             m_chainman.BlockIndex().DB().WriteReindexing(false);
         }
         m_chainman.SetReindexing(false);
-        LogPrintf("Reindexing finished\n");
+        LogInfo("Reindexing finished\n");
     }
 
     // hardcoded $DATADIR/bootstrap.dat
     if (fs::exists(m_options.bootstrap_file)) {
         FILE *file = fsbridge::fopen(m_options.bootstrap_file, "rb");
         if (file) {
-            LogPrintf("Importing bootstrap.dat...\n");
+            LogInfo("Importing bootstrap.dat...\n");
             m_chainman.LoadExternalBlockFile(file);
             // An interrupted import keeps the file, so the next start imports it again.
             if (Interrupted()) return false;
             RenameOver(m_options.bootstrap_file, m_options.bootstrap_old_file);
         } else {
-            LogPrintf("Warning: Could not open bootstrap file %s\n", m_options.bootstrap_file.string());
+            LogWarning("Warning: Could not open bootstrap file %s\n", m_options.bootstrap_file.string());
         }
     }
 
@@ -94,11 +94,11 @@ bool BlockImporter::Import()
     for (const fs::path& path : m_options.load_blocks) {
         FILE *file = fsbridge::fopen(path, "rb");
         if (file) {
-            LogPrintf("Importing blocks file %s...\n", path.string());
+            LogInfo("Importing blocks file %s...\n", path.string());
             m_chainman.LoadExternalBlockFile(file);
             if (Interrupted()) return false;
         } else {
-            LogPrintf("Warning: Could not open blocks file %s\n", path.string());
+            LogWarning("Warning: Could not open blocks file %s\n", path.string());
         }
     }
 
@@ -112,7 +112,7 @@ bool BlockImporter::Import()
     }
 
     if (m_options.stop_after_import) {
-        LogPrintf("Stopping after block import\n");
+        LogInfo("Stopping after block import\n");
         m_notifications.ReportShutdownRequested();
         return false;
     }
