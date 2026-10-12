@@ -404,25 +404,6 @@ void BCLog::Logger::LogPrintStr_(std::string_view str, const SourceLocation& sou
     }
 
     Output(line, /*to_file=*/!ratelimit);
-    m_started_new_line = true;
-}
-
-void BCLog::Logger::LogPrintLegacyStr(const std::string& str, const SourceLocation& source_loc)
-{
-    std::lock_guard<std::mutex> lock(m_cs);
-
-    std::string line = LogEscapeMessage(str);
-    if (m_started_new_line) {
-        line.insert(0, GetLogPrefix(LogFlags::ALL, Level::Info));
-        line.insert(0, LinePrefix(source_loc));
-        line.insert(0, LogTimestampStr());
-        if (m_limiter && m_limiter->SuppressionsActive()) {
-            line.insert(0, "[*] ");
-        }
-    }
-    m_started_new_line = !str.empty() && str.back() == '\n';
-
-    Output(line, /*to_file=*/true);
 }
 
 BCLog::LogRateLimiter::LogRateLimiter(uint64_t max_bytes, std::chrono::seconds reset_window)

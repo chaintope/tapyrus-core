@@ -699,7 +699,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
                 load.error + ".\n\n" + _("Do you want to rebuild the block database now?"),
                 load.error + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
                 "", CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT)) {
-            LogPrintf("Aborted block database rebuild. Exiting.\n");
+            LogInfo("Aborted block database rebuild. Exiting.\n");
             return false;
         }
         chainman.SetReindexing(true);

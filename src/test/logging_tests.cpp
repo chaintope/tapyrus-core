@@ -81,25 +81,6 @@ BOOST_AUTO_TEST_CASE(logging_prefixes)
     BOOST_CHECK_EQUAL_COLLECTIONS(logger.m_lines.begin(), logger.m_lines.end(), expected.begin(), expected.end());
 }
 
-BOOST_AUTO_TEST_CASE(logging_legacy_output_unchanged)
-{
-    // LogPrintf output keeps the old format: no prefix, no added newline, and a
-    // line built from several calls is timestamped once.
-    CaptureLogger logger;
-    logger.m_log_timestamps = true;
-    const SourceLocation loc{__func__};
-    logger.LogPrintLegacyStr("first ", loc);
-    logger.LogPrintLegacyStr("second\n", loc);
-    logger.LogPrintLegacyStr("third\n", loc);
-
-    // Each new line starts with the timestamp (mocktime may add to it) and nothing else.
-    BOOST_REQUIRE_EQUAL(logger.m_lines.size(), 3U);
-    BOOST_CHECK(logger.m_lines[0].ends_with(" first ") && logger.m_lines[0] != " first ");
-    BOOST_CHECK_EQUAL(logger.m_lines[1], "second\n");
-    BOOST_CHECK(logger.m_lines[2].ends_with(" third\n") && logger.m_lines[2] != " third\n");
-    BOOST_CHECK(logger.m_lines[2].find('[') == std::string::npos);
-}
-
 BOOST_AUTO_TEST_CASE(logging_thread_and_source_location)
 {
     CaptureLogger logger;
