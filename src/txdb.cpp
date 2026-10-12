@@ -432,7 +432,7 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
 
     int64_t count = 0;
     LogInfo("Upgrading utxo-set database...\n");
-    LogPrintf("[0%%]..."); /* Continued */
+    LogInfo("Upgrading utxo-set database: 0%% done\n");
     uiInterface.ShowProgress(_("Upgrading UTXO database"), 0, true);
     size_t batch_size = 1 << 24;
     CDBBatch batch(db);
@@ -450,7 +450,7 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
                 uiInterface.ShowProgress(_("Upgrading UTXO database"), percentageDone, true);
                 if (reportDone < percentageDone/10) {
                     // report max. every 10% step
-                    LogPrintf("[%d%%]...", percentageDone); /* Continued */
+                    LogInfo("Upgrading utxo-set database: %d%% done\n", percentageDone);
                     reportDone = percentageDone/10;
                 }
             }
@@ -482,7 +482,7 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
     db.WriteBatch(batch);
     db.CompactRange({DB_COINS, uint256()}, key);
     uiInterface.ShowProgress("", 100, false);
-    LogPrintf("[%s].\n", shutdown_status.IsShutdownRequested() ? "CANCELLED" : "DONE");
+    LogInfo("Upgrading utxo-set database: %s\n", shutdown_status.IsShutdownRequested() ? "cancelled" : "done");
     return !shutdown_status.IsShutdownRequested();
 }
 

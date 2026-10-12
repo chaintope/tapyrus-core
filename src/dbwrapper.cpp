@@ -64,7 +64,7 @@ public:
 
                 assert(p <= limit);
                 base[std::min(bufsize - 1, (int)(p - base))] = '\0';
-                LogInfo("leveldb: %s", base);  /* Continued */
+                LogInfo("leveldb: %s", base);
                 if (base != buffer) {
                     delete[] base;
                 }
