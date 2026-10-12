@@ -432,7 +432,7 @@ void ArgsManager::ForceSetArg(const std::string& strArg, const std::string& strV
     m_override_args[strArg] = {strValue};
 }
 
-void ArgsManager::AddArg(const std::string& name, const std::string& help, const bool debug_only, const OptionsCategory& cat)
+void ArgsManager::AddArg(const std::string& name, const std::string& help, const bool debug_only, const OptionsCategory& cat, const bool sensitive)
 {
     // Split arg name from its help param
     size_t eq_index = name.find('=');
@@ -440,8 +440,45 @@ void ArgsManager::AddArg(const std::string& name, const std::string& help, const
         eq_index = name.size();
     }
     std::map<std::string, Arg>& arg_map = m_available_args[cat];
-    auto ret = arg_map.emplace(name.substr(0, eq_index), Arg(name.substr(eq_index, name.size() - eq_index), help, debug_only));
+    auto ret = arg_map.emplace(name.substr(0, eq_index), Arg(name.substr(eq_index, name.size() - eq_index), help, debug_only, sensitive));
     assert(ret.second); // Make sure an insertion actually happened
+}
+
+const ArgsManager::Arg* ArgsManager::FindArg(const std::string& key) const
+{
+    std::string name = key;
+    const size_t dot = name.find('.');
+    if (dot != std::string::npos) name = "-" + name.substr(dot + 1);
+    for (const auto& category : m_available_args) {
+        const auto it = category.second.find(name);
+        if (it != category.second.end()) return &it->second;
+    }
+    return nullptr;
+}
+
+void ArgsManager::LogArgsPrefix(const std::string& prefix, const std::map<std::string, std::vector<std::string>>& args) const
+{
+    for (const auto& arg : args) {
+        // Unknown arguments are not logged, in case they hold secrets.
+        const Arg* known = FindArg(arg.first);
+        if (!known) continue;
+
+        // "-section.name" from a config file section is shown as "[section] name".
+        std::string name = arg.first.substr(1);
+        const size_t dot = name.find('.');
+        if (dot != std::string::npos) name = "[" + name.substr(0, dot) + "] " + name.substr(dot + 1);
+
+        for (const std::string& value : arg.second) {
+            LogInfo("%s %s=%s\n", prefix, name, known->m_sensitive ? "****" : value);
+        }
+    }
+}
+
+void ArgsManager::LogArgs() const
+{
+    LOCK(cs_args);
+    LogArgsPrefix("Config file arg:", m_config_args);
+    LogArgsPrefix("Command-line arg:", m_override_args);
 }
 
 void ArgsManager::AddHiddenArgs(const std::vector<std::string>& names)

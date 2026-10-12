@@ -59,10 +59,54 @@ class ConfArgsTest(BitcoinTestFramework):
         self.stop_node(0)
         assert not os.path.exists(pid_file)
 
+    def test_args_log(self):
+        self.log.info('Test config args logging')
+        # -rpcuser/-rpcpassword turn off cookie authentication, so the framework
+        # reads the same credentials from tapyrus.conf for this one start.
+        conf_path = os.path.join(self.nodes[0].datadir, 'tapyrus.conf')
+        with open(conf_path, encoding='utf8') as conf:
+            original_conf = conf.read()
+        with open(conf_path, 'a', encoding='utf8') as conf:
+            conf.write('rpcuser=secret-rpcuser\nrpcpassword=secret-rpcpassword\n')
+        with self.nodes[0].assert_debug_log(
+                expected_msgs=[
+                    'Command-line arg: addnode=some.node',
+                    'Command-line arg: rpcauth=****',
+                    'Command-line arg: rpcbind=****',
+                    'Command-line arg: rpcpassword=****',
+                    'Command-line arg: rpcuser=****',
+                    'Command-line arg: torpassword=****',
+                    'Config file arg: dev=1',
+                    'Config file arg: [dev] server=1',
+                    'Config file arg: [dev] rpcuser=****',
+                    'Config file arg: [dev] rpcpassword=****',
+                ],
+                unexpected_msgs=[
+                    'alice:f7efda5c189b999524f151318c0c86$d5b51b3beffbc0',
+                    '127.1.1.1',
+                    # The RPC server's debug log names the calling user, so only the argument form is checked.
+                    'rpcuser=secret-rpcuser',
+                    'secret-rpcpassword',
+                    'secret-torpassword',
+                ]):
+            self.start_node(0, extra_args=[
+                '-addnode=some.node',
+                '-rpcauth=alice:f7efda5c189b999524f151318c0c86$d5b51b3beffbc0',
+                '-rpcbind=127.1.1.1',
+                '-rpcpassword=secret-rpcpassword',
+                '-rpcuser=secret-rpcuser',
+                '-torpassword=secret-torpassword',
+            ])
+        self.stop_node(0)
+        with open(conf_path, 'w', encoding='utf8') as conf:
+            conf.write(original_conf)
+
     def run_test(self):
         self.stop_nodes()
 
         self.test_early_start_up_failures()
+
+        self.test_args_log()
 
         self.test_config_file_parser()
 
