@@ -106,7 +106,7 @@ void AdvertiseLocal(CNode *pnode)
         }
         if (addrLocal.IsRoutable() || g_addrman_test)
         {
-            LogPrint(BCLog::NET, "AdvertiseLocal: advertising address %s\n", addrLocal.ToString());
+            LogDebug(BCLog::NET, "AdvertiseLocal: advertising address %s\n", addrLocal.ToString());
             FastRandomContext insecure_rand;
             pnode->PushAddress(addrLocal, insecure_rand);
         }

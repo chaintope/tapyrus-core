@@ -94,7 +94,7 @@ static void SetMaxOpenFiles(leveldb::Options *options) {
         options->max_open_files = 64;
     }
 #endif
-    LogPrint(BCLog::LEVELDB, "LevelDB using max_open_files=%d (default=%d)\n",
+    LogDebug(BCLog::LEVELDB, "LevelDB using max_open_files=%d (default=%d)\n",
              options->max_open_files, default_open_files);
 }
 
@@ -192,7 +192,7 @@ bool CDBWrapper::WriteBatch(CDBBatch& batch, bool fSync)
     dbwrapper_private::HandleError(status);
     if (log_memory) {
         double mem_after = DynamicMemoryUsage() / 1024.0 / 1024;
-        LogPrint(BCLog::LEVELDB, "WriteBatch memory usage: db=%s, before=%.1fMiB, after=%.1fMiB\n",
+        LogDebug(BCLog::LEVELDB, "WriteBatch memory usage: db=%s, before=%.1fMiB, after=%.1fMiB\n",
                  m_name, mem_before, mem_after);
     }
     return true;
@@ -201,7 +201,7 @@ bool CDBWrapper::WriteBatch(CDBBatch& batch, bool fSync)
 size_t CDBWrapper::DynamicMemoryUsage() const {
     std::string memory;
     if (!pdb->GetProperty("leveldb.approximate-memory-usage", &memory)) {
-        LogPrint(BCLog::LEVELDB, "Failed to get approximate-memory-usage property\n");
+        LogDebug(BCLog::LEVELDB, "Failed to get approximate-memory-usage property\n");
         return 0;
     }
     // Use std::from_chars for locale-independent conversion
@@ -210,7 +210,7 @@ size_t CDBWrapper::DynamicMemoryUsage() const {
     if (ret.ec == std::errc() && ret.ptr == memory.data() + memory.size())
         return result;
     else{
-        LogPrint(BCLog::LEVELDB, "Failed to parse memory usage value: %s, using default\n", memory);
+        LogDebug(BCLog::LEVELDB, "Failed to parse memory usage value: %s, using default\n", memory);
         return 4 * 1024 * 1024;  //nMinDbCache = 4;
     }
         

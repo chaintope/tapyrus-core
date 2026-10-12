@@ -197,10 +197,10 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                 } else {
                     // Reindexing - only check against buffer capacity
                     if (nSize > bufferSize) {
-                        LogPrint(BCLog::REINDEX, "%s: Skipping block with size %u (exceeds buffer %u)\n", __func__, nSize, bufferSize);
+                        LogDebug(BCLog::REINDEX, "%s: Skipping block with size %u (exceeds buffer %u)\n", __func__, nSize, bufferSize);
                         continue;
                     }
-                    LogPrint(BCLog::REINDEX, "%s: size %u (reindex mode)\n", __func__, nSize);
+                    LogDebug(BCLog::REINDEX, "%s: size %u (reindex mode)\n", __func__, nSize);
                 }
             } catch (const std::exception&) {
                 // no valid block header found; don't complain
@@ -223,7 +223,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                     LOCK(cs_main);
                     // detect out of order blocks, and store them for later
                     if (hash != Settings().GenesisBlock().GetHash() && !m_block_index.LookupBlockIndex(block.hashPrevBlock)) {
-                        LogPrint(BCLog::REINDEX, "%s: Out of order block %s, parent %s not known\n", __func__, hash.ToString(),
+                        LogDebug(BCLog::REINDEX, "%s: Out of order block %s, parent %s not known\n", __func__, hash.ToString(),
                                 block.hashPrevBlock.ToString());
                         if (dbp)
                             m_blocks_unknown_parent.insert(std::make_pair(block.hashPrevBlock, *dbp));
@@ -241,7 +241,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                           break;
                       }
                     } else if (hash != Settings().GenesisBlock().GetHash() && pindex->nHeight % 1000 == 0) {
-                      LogPrint(BCLog::REINDEX, "%s Block Import: already had block %s at height %d\n", __func__, hash.ToString(), pindex->nHeight);
+                      LogDebug(BCLog::REINDEX, "%s Block Import: already had block %s at height %d\n", __func__, hash.ToString(), pindex->nHeight);
                     }
                 }
 
@@ -269,7 +269,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                         const std::optional<BlockVerificationRules> rules = RulesToVerifyBlock(head);
                         if (rules && m_block_file_manager->ReadBlockFromDisk(*pblockrecursive, it->second, *rules))
                         {
-                            LogPrint(BCLog::REINDEX, "%s: Processing out of order child %s of %s\n", __func__, pblockrecursive->GetHash().ToString(),
+                            LogDebug(BCLog::REINDEX, "%s: Processing out of order child %s of %s\n", __func__, pblockrecursive->GetHash().ToString(),
                                     head.ToString());
                             LOCK(cs_main);
                             CValidationState dummy;

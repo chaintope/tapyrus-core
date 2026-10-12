@@ -582,7 +582,7 @@ void BlockFileManager::FindFilesToPrune(std::set<int>& setFilesToPrune, const CB
         }
     }
 
-    LogPrint(BCLog::PRUNE, "Prune: target=%dMiB actual=%dMiB diff=%dMiB max_prune_height=%d removed %d blk/rev pairs\n",
+    LogDebug(BCLog::PRUNE, "Prune: target=%dMiB actual=%dMiB diff=%dMiB max_prune_height=%d removed %d blk/rev pairs\n",
            m_options.nPruneTarget/1024/1024, nCurrentUsage/1024/1024,
            ((int64_t)m_options.nPruneTarget - (int64_t)nCurrentUsage)/1024/1024,
            nLastBlockWeCanPrune, count);

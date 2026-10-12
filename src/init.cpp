@@ -533,7 +533,7 @@ static void OnRPCStopped(NodeContext& node)
     uiInterface.NotifyBlockTip.disconnect(&RPCNotifyBlockChange);
     RPCNotifyBlockChange(false, nullptr);
     if (node.chainman) node.chainman->InterruptBestBlockWaits();
-    LogPrint(BCLog::RPC, "RPC stopped.\n");
+    LogDebug(BCLog::RPC, "RPC stopped.\n");
 }
 
 static void BlockNotifyCallback(const std::string& command, bool initialSync, const CBlockIndex *pBlockIndex)

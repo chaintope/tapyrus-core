@@ -390,7 +390,7 @@ static bool InitRPCAuthentication(const HTTPRPCOptions& options)
 
 bool StartHTTPRPC(NodeContext& node, const HTTPRPCOptions& options)
 {
-    LogPrint(BCLog::RPC, "Starting HTTP RPC server\n");
+    LogDebug(BCLog::RPC, "Starting HTTP RPC server\n");
     if (!InitRPCAuthentication(options))
         return false;
 
@@ -408,12 +408,12 @@ bool StartHTTPRPC(NodeContext& node, const HTTPRPCOptions& options)
 
 void InterruptHTTPRPC()
 {
-    LogPrint(BCLog::RPC, "Interrupting HTTP RPC server\n");
+    LogDebug(BCLog::RPC, "Interrupting HTTP RPC server\n");
 }
 
 void StopHTTPRPC()
 {
-    LogPrint(BCLog::RPC, "Stopping HTTP RPC server\n");
+    LogDebug(BCLog::RPC, "Stopping HTTP RPC server\n");
     if (g_auth_cookie_file) {
         DeleteAuthCookie(*g_auth_cookie_file);
         g_auth_cookie_file.reset();

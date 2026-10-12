@@ -201,7 +201,7 @@ void Chainstate::LimitMempoolSize() {
     CCoinsViewCache& coins_cache{CoinsTip()};
     int expired = m_mempool.Expire();
     if (expired != 0) {
-        LogPrint(BCLog::MEMPOOL, "Expired %i transactions from the memory pool\n", expired);
+        LogDebug(BCLog::MEMPOOL, "Expired %i transactions from the memory pool\n", expired);
     }
 
     std::vector<COutPoint> vNoSpendsRemaining;
@@ -637,7 +637,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
         // Remove conflicting transactions from the mempool
         for (CTxMemPool::txiter it : allConflicting)
         {
-            LogPrint(BCLog::MEMPOOL, "replacing tx %s with %s for %s TPC additional fees, %d delta bytes\n",
+            LogDebug(BCLog::MEMPOOL, "replacing tx %s with %s for %s TPC additional fees, %d delta bytes\n",
                     it->GetTx().GetHashMalFix().ToString(),
                     hash.ToString(),
                     FormatMoney(nModifiedFees - nConflictingFees),
@@ -961,7 +961,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                         CScriptCheck check2(coin.out, tx, i,
                                 flags & ~nonMandatory, cacheSigStore, validation_cache.Signatures());
                         if (!check2().has_value()) {
-                            LogPrint(BCLog::MEMPOOLREJ, "%s: tx %s input %u flags=0x%08x non-mandatory script failure: %s\n",
+                            LogDebug(BCLog::MEMPOOLREJ, "%s: tx %s input %u flags=0x%08x non-mandatory script failure: %s\n",
                                 __func__, tx.GetHashMalFix().ToString(), i, flags, ScriptErrorString(*err));
                             return state.Invalid(false, REJECT_NONSTANDARD,
                                 strprintf("non-mandatory-script-verify-flag (%s)", ScriptErrorString(*err)));
