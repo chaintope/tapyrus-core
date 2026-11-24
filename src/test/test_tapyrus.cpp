@@ -273,11 +273,13 @@ TestingSetup::~TestingSetup()
 
 CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    std::unique_lock<std::shared_mutex> map_lock(block_index.m_map_mutex);
     return block_index.InsertBlockIndex(hash);
 }
 
 void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    std::unique_lock<std::shared_mutex> map_lock(block_index.m_map_mutex);
     const auto it{block_index.m_entries.find(hash)};
     if (it == block_index.m_entries.end()) return;
     delete it->second;

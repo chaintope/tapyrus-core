@@ -63,11 +63,13 @@ public:
 
 /** What a client of the node, such as the wallet, may read from it, and the
  *  requests it may make. The goal is that clients reach node state only through
- *  this class and need no node headers. The wallet still reads the chain directly
- *  under cs_main; that goes once the wallet keeps its own view of the chain.
+ *  this class and need no node headers. The wallet reaches the node only through
+ *  it, but still takes cs_main itself around its own reads; that goes once the
+ *  wallet drops cs_main.
  *  Each method takes cs_main only around its own lookups and runs no client code
  *  while holding it, and reads block data from disk after releasing it, so the
- *  node never waits on a client. */
+ *  node never waits on a client. Finding a block by hash, and reading its height,
+ *  times and ancestors, takes no cs_main at all. */
 class Chain
 {
 public:
