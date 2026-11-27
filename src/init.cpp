@@ -28,7 +28,6 @@
 #include <fs.h>
 #include <httpserver.h>
 #include <httprpc.h>
-#include <index/txindex.h>
 #include <key.h>
 #include <notificationhub.h>
 #include <validation.h>
@@ -51,6 +50,8 @@
 #include <script/standard.h>
 #include <script/sigcache.h>
 #include <scheduler.h>
+#include <chainservicesmanager.h>
+#include <signalsmanager.h>
 #include <shutdown.h>
 #include <txdb.h>
 #include <issuedcolorids.h>
@@ -158,8 +159,6 @@ const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
 
 static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
-static CScheduler scheduler;
-
 void Interrupt(NodeContext& node)
 {
     InterruptHTTPServer();
@@ -170,9 +169,7 @@ void Interrupt(NodeContext& node)
     InterruptMapPort();
     if (node.connman)
         node.connman->Interrupt();
-    if (g_txindex) {
-        g_txindex->Interrupt();
-    }
+    if (node.chain_services) node.chain_services->Interrupt();
 }
 
 void Shutdown(NodeContext& node)
@@ -199,21 +196,21 @@ void Shutdown(NodeContext& node)
 
     // Because these depend on each-other, we make sure that neither can be
     // using the other before destroying them.
-    if (node.peerman) UnregisterValidationInterface(node.peerman.get());
+    if (node.peerman) node.signals->ValidationSignals().UnregisterValidationInterface(node.peerman.get());
     if (node.connman) node.connman->Stop();
-    if (g_txindex) g_txindex->Stop();
+    // After everything has been shut down, but before things get flushed, stop the
+    // transaction index and the block import thread, then the scheduler they may wait on.
+    if (node.chain_services) node.chain_services->Stop();
+    if (node.signals) node.signals->Stop();
 
     StopTorControl();
-
-    // After everything has been shut down, but before things get flushed,
-    //stop scheduler and load block threads.
-    scheduler.stop();
 
     // After the threads that potentially access these pointers have been stopped,
     // destruct and reset all to nullptr.
     node.peerman.reset();
+    // Closes the transaction index's database.
+    node.chain_services.reset();
     node.connman.reset();
-    g_txindex.reset();
 
     if (node.mempool && node.mempool_loaded && node.policy && node.policy->persistMempool) {
         DumpMempool(*node.mempool);
@@ -243,7 +240,7 @@ void Shutdown(NodeContext& node)
 
     // After there are no more peers/RPC left to give us new data which may generate
     // CValidationInterface callbacks, flush them...
-    GetMainSignals().FlushBackgroundCallbacks();
+    if (node.signals) node.signals->ValidationSignals().FlushBackgroundCallbacks();
     // Delivers the events just flushed to the wallet thread while the chainstate still exists.
     g_wallet_init_interface.Stop();
 
@@ -271,7 +268,7 @@ void Shutdown(NodeContext& node)
 
 #if ENABLE_ZMQ
     if (g_zmq_notification_interface) {
-        UnregisterValidationInterface(g_zmq_notification_interface);
+        node.signals->ValidationSignals().UnregisterValidationInterface(g_zmq_notification_interface);
         delete g_zmq_notification_interface;
         g_zmq_notification_interface = nullptr;
     }
@@ -284,9 +281,12 @@ void Shutdown(NodeContext& node)
         LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
     }
 #endif
-    UnregisterAllValidationInterfaces();
-    GetMainSignals().UnregisterBackgroundSignalScheduler();
-    if (node.mempool) GetMainSignals().UnregisterWithMempoolSignals(*node.mempool);
+    if (node.signals) {
+        CMainSignals& signals = node.signals->ValidationSignals();
+        signals.UnregisterAllValidationInterfaces();
+        signals.UnregisterBackgroundSignalScheduler();
+        if (node.mempool) signals.UnregisterWithMempoolSignals(*node.mempool);
+    }
     node.mempool_fee_listener.reset();
     g_wallet_init_interface.Close();
     // The chain interface reads the NodeContext, which the caller destroys after this.
@@ -685,19 +685,16 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     }
     g_wallet_init_interface.SetOptions(wallet_options);
 
-    PolicySettings::Options policy_options;
-    if (!args.BuildPolicyOptions(policy_options, error)) {
-        return InitError(error);
-    }
-    node.policy = std::make_unique<const PolicySettings>(policy_options);
+    node.policy = std::make_unique<const PolicySettings>(args);
     g_policy_settings = node.policy.get();
     // Also the raw-transaction RPCs' limit, so warned about with or without a wallet.
     if (node.policy->maxTxFee > HIGH_MAX_TX_FEE) {
         InitWarning(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
     }
 
-    node.cache = std::make_unique<const CacheSettings>(args.BuildCacheOptions());
-    node.chainman = std::make_unique<ChainstateManager>();
+    node.cache = std::make_unique<const CacheSettings>(args);
+    node.signals = std::make_unique<SignalsManager>();
+    node.chainman = std::make_unique<ChainstateManager>(node.signals->ValidationSignals());
     ChainstateManager& chainman = *node.chainman;
     chainman.InitOptions(args.BuildChainstateOptions(chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
     node.notifications.Subscribe(FatalErrorDialog::Instance());
@@ -848,9 +845,9 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         chainman.StartScriptCheckWorkerThreads();
     }
 
-    // Start the lightweight task scheduler thread
-    CScheduler::Function serviceLoop = std::bind(&CScheduler::serviceQueue, &scheduler);
-    scheduler.m_service_thread = std::thread(&TraceThread, "scheduler", serviceLoop);
+    // Start the lightweight task scheduler thread, which delivers the validation signals.
+    node.signals->Start();
+    CScheduler& scheduler = node.signals->Scheduler();
 
     // Gather some entropy once per minute.
     scheduler.scheduleEvery([]{
@@ -859,14 +856,13 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     if (logging_options.rate_limit) {
         LogInstance().SetRateLimiting(BCLog::LogRateLimiter::Create(
-            [](std::function<void()> func, std::chrono::milliseconds window) { scheduler.scheduleEvery(std::move(func), window.count()); },
+            [&scheduler](std::function<void()> func, std::chrono::milliseconds window) { scheduler.scheduleEvery(std::move(func), window.count()); },
             BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
     } else {
         LogPrintf("Log rate limiting disabled\n");
     }
 
-    GetMainSignals().RegisterBackgroundSignalScheduler(scheduler);
-    GetMainSignals().RegisterWithMempoolSignals(*node.mempool);
+    node.signals->ValidationSignals().RegisterWithMempoolSignals(*node.mempool);
     node.mempool_fee_listener = std::make_unique<MempoolFeeListener>(*node.mempool, *node.fee_estimator);
 
     /* Register RPC commands regardless of -server setting so they will be
@@ -915,8 +911,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         return InitError(net_error);
     }
 
-    node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, scheduler, node.notifications));
-    RegisterValidationInterface(node.peerman.get());
+    node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
+    node.signals->ValidationSignals().RegisterValidationInterface(node.peerman.get());
 
     strSubVersion = net_options.sub_version;
     if (net_options.peer_bloom_filters)
@@ -963,7 +959,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
 
     if (g_zmq_notification_interface) {
-        RegisterValidationInterface(g_zmq_notification_interface);
+        node.signals->ValidationSignals().RegisterValidationInterface(g_zmq_notification_interface);
     }
 #endif
     // ********************************************************* Step 7: load block chain
@@ -1175,11 +1171,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         node.fee_estimator->Read(est_filein);
     fFeeEstimatesInitialized = true;
 
-    // ********************************************************* Step 8: start indexers
-    if (startup.txindex) {
-        g_txindex = MakeUnique<TxIndex>(chainman, node.notifications, cache.nTxIndexCache, false, chainman.IsReindexing());
-        g_txindex->Start();
-    }
+    // ********************************************************* Step 8: open the indexes, which start with the block import
+    node.chain_services = std::make_unique<ChainServicesManager>(ChainServicesManager::Options{startup.txindex, static_cast<uint64_t>(cache.nTxIndexCache)}, chainman, node.notifications);
 
     // ********************************************************* Step 9: load wallet
     if (!g_wallet_init_interface.Open()) return false;
@@ -1216,7 +1209,9 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         });
     }
 
-    scheduler.m_load_block = std::thread(std::bind(&ThreadImport, std::ref(node), startup.load_blocks, startup.stop_after_block_import));
+    node.chain_services->Start([&node, files = startup.load_blocks, stop_after = startup.stop_after_block_import] {
+        ThreadImport(node, files, stop_after);
+    });
 
     // Wait for genesis block to be processed
     {
@@ -1267,7 +1262,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         StartTorControl(*net_options.tor_control);
     }
 
-    if (!connman.Start(scheduler, connOptions)) {
+    if (!connman.Start(node.signals->Scheduler(), connOptions)) {
         return false;
     }
 

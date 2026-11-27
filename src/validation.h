@@ -43,6 +43,7 @@ class CConnman;
 class CScriptCheck;
 class ValidationCache;
 class CTxMemPool;
+class TxIndex;
 class CValidationState;
 class BlockVerificationRules;
 
@@ -105,7 +106,7 @@ static const unsigned int NODE_NETWORK_LIMITED_MIN_BLOCKS = 288;
 
 
 /** Retrieve a transaction from the active chainstate's mempool, or from disk if possible */
-bool GetTransaction(ChainstateManager& chainman, const uint256& hash, CTransactionRef& tx, uint256& hashBlock, bool fAllowSlow = false, CBlockIndex* blockIndex = nullptr);
+bool GetTransaction(ChainstateManager& chainman, TxIndex* txindex, const uint256& hash, CTransactionRef& tx, uint256& hashBlock, bool fAllowSlow = false, CBlockIndex* blockIndex = nullptr);
 /** Prune block files up to a given height */
 void PruneBlockFilesManual(Chainstate& active_chainstate, int nManualPruneHeight);
 

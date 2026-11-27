@@ -17,6 +17,7 @@
 #include <istream>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -49,6 +50,13 @@ enum class OptionsCategory {
     GENESIS,
 
     HIDDEN // Always the last option to avoid printing these in the help
+};
+
+/** A component's options could not be read from the arguments; init reports it and shuts down. */
+class OptionsError : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
 };
 
 class ArgsManager

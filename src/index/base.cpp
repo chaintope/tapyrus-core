@@ -227,7 +227,7 @@ bool BaseIndex::BlockUntilSyncedToCurrentChain()
     }
 
     LogPrintf("%s: %s is catching up on block notifications\n", __func__, GetName());
-    SyncWithValidationInterfaceQueue();
+    m_chainman.ValidationSignals().SyncWithValidationInterfaceQueue();
     return true;
 }
 
@@ -240,7 +240,7 @@ void BaseIndex::Start()
 {
     // Need to register this ValidationInterface before running Init(), so that
     // callbacks are not missed if Init sets m_synced to true.
-    RegisterValidationInterface(this);
+    m_chainman.ValidationSignals().RegisterValidationInterface(this);
     if (!Init()) {
         m_notifications.ReportFatalError(FatalErrorReason::INDEX_INIT_FAILED, GetName());
         return;
@@ -252,7 +252,7 @@ void BaseIndex::Start()
 
 void BaseIndex::Stop()
 {
-    UnregisterValidationInterface(this);
+    m_chainman.ValidationSignals().UnregisterValidationInterface(this);
 
     if (m_thread_sync.joinable()) {
         m_thread_sync.join();

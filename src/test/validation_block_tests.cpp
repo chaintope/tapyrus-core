@@ -267,7 +267,7 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
 
     // Connect the genesis block and drain any outstanding events
     m_node.chainman->ProcessNewBlock(std::make_shared<CBlock>(m_node.chainman->Settings().GenesisBlock()), true, &ignored);
-    SyncWithValidationInterfaceQueue();
+    m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue();
 
     // subscribe to events (this subscriber will validate event ordering)
     const CBlockIndex* initial_tip = nullptr;
@@ -276,7 +276,7 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
         initial_tip = m_node.chainman->ActiveChain().Tip();
     }
     TestSubscriber sub(initial_tip->GetBlockHash());
-    RegisterValidationInterface(&sub);
+    m_node.signals->ValidationSignals().RegisterValidationInterface(&sub);
 
     // create a bunch of threads that repeatedly process a block generated above at random
     // this will create parallelism and randomness inside validation - the ValidationInterface
@@ -312,11 +312,11 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
     for (auto& thread: threads) {
         if (thread.joinable()) thread.join();
     }
-    while (GetMainSignals().CallbacksPending() > 0) {
+    while (m_node.signals->ValidationSignals().CallbacksPending() > 0) {
         MilliSleep(100);
     }
 
-    UnregisterValidationInterface(&sub);
+    m_node.signals->ValidationSignals().UnregisterValidationInterface(&sub);
 
     BOOST_CHECK_EQUAL(sub.m_expected_tip, m_node.chainman->ActiveChain().Tip()->GetBlockHash());
     BOOST_CHECK(m_node.chainman->ActiveChain().Tip()->nHeight != 0);

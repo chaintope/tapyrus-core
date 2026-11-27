@@ -683,9 +683,9 @@ static UniValue submitblock(const JSONRPCRequest& request)
 
     bool new_block;
     submitblock_StateCatcher sc(block.GetHash());
-    RegisterValidationInterface(&sc);
+    chainman.ValidationSignals().RegisterValidationInterface(&sc);
     bool accepted = chainman.ProcessNewBlock(blockptr, /* fForceProcessing */ true, /* fNewBlock */ &new_block);
-    UnregisterValidationInterface(&sc);
+    chainman.ValidationSignals().UnregisterValidationInterface(&sc);
     if (!new_block) {
         if (!accepted) {
             // TODO Maybe pass down fNewBlock to AcceptBlockHeader, so it is properly set to true in this case?

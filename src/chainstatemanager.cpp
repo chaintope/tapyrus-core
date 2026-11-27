@@ -14,7 +14,7 @@
 #include <assert.h>
 #include <utility>
 
-ChainstateManager::ChainstateManager() = default;
+ChainstateManager::ChainstateManager(CMainSignals& signals) : m_signals(signals) {}
 
 ChainstateManager::~ChainstateManager() = default;
 

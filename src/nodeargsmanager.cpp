@@ -246,82 +246,59 @@ bool NodeArgsManager::SelectNetwork(std::string& error)
     return NetworkSelection::Select(*this, error);
 }
 
-bool NodeArgsManager::ParseFeeRate(const std::string& name, CAmount defaultFee, CFeeRate& fee_rate, std::string& error) const
+CFeeRate NodeArgsManager::ParseFeeRate(const std::string& name, CAmount default_fee) const
 {
-    if (!IsArgSet("-" + name)) {
-        fee_rate = CFeeRate(defaultFee);
-        return true;
-    }
+    if (!IsArgSet("-" + name)) return CFeeRate(default_fee);
     CAmount n = 0;
-    if (!ParseMoney(GetArg("-" + name, ""), n)) {
-        error = AmountErrMsg(name.c_str(), GetArg("-" + name, ""));
-        return false;
-    }
-    fee_rate = CFeeRate(n);
-    return true;
+    if (!ParseMoney(GetArg("-" + name, ""), n)) throw OptionsError(AmountErrMsg(name.c_str(), GetArg("-" + name, "")));
+    return CFeeRate(n);
 }
 
-bool NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incrementalRelayFee, CFeeRate& min_relay_tx_fee, std::string& error) const
+CFeeRate NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incremental_relay_fee) const
 {
-    if (IsArgSet("-minrelaytxfee")) {
-        // High fee check is done when the wallet is created
-        return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE, min_relay_tx_fee, error);
-    }
-    min_relay_tx_fee = CFeeRate(DEFAULT_MIN_RELAY_TX_FEE);
-    if (incrementalRelayFee > min_relay_tx_fee) {
+    // High fee check is done when the wallet is created
+    if (IsArgSet("-minrelaytxfee")) return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE);
+    const CFeeRate min_relay_tx_fee(DEFAULT_MIN_RELAY_TX_FEE);
+    if (incremental_relay_fee > min_relay_tx_fee) {
         // Allow only setting incrementalRelayFee to control both
-        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incrementalRelayFee.ToString());
-        min_relay_tx_fee = incrementalRelayFee;
+        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incremental_relay_fee.ToString());
+        return incremental_relay_fee;
     }
-    return true;
+    return min_relay_tx_fee;
 }
 
-bool NodeArgsManager::ParseMaxTxFee(const CFeeRate& minRelayTxFee, CAmount& max_tx_fee, std::string& error) const
+CAmount NodeArgsManager::ParseMaxTxFee(const CFeeRate& min_relay_tx_fee) const
 {
-    if (!IsArgSet("-maxtxfee")) {
-        max_tx_fee = DEFAULT_TRANSACTION_MAXFEE;
-        return true;
-    }
-    if (!ParseMoney(GetArg("-maxtxfee", ""), max_tx_fee)) {
-        error = AmountErrMsg("maxtxfee", GetArg("-maxtxfee", ""));
-        return false;
-    }
+    if (!IsArgSet("-maxtxfee")) return DEFAULT_TRANSACTION_MAXFEE;
+    CAmount max_tx_fee = 0;
+    if (!ParseMoney(GetArg("-maxtxfee", ""), max_tx_fee)) throw OptionsError(AmountErrMsg("maxtxfee", GetArg("-maxtxfee", "")));
     // A lower limit would leave transactions stuck below the relay fee.
-    if (CFeeRate(max_tx_fee, 1000) < minRelayTxFee) {
-        error = strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
-                          GetArg("-maxtxfee", ""), minRelayTxFee.ToString());
-        return false;
+    if (CFeeRate(max_tx_fee, 1000) < min_relay_tx_fee) {
+        throw OptionsError(strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
+                                     GetArg("-maxtxfee", ""), min_relay_tx_fee.ToString()));
     }
-    return true;
+    return max_tx_fee;
 }
 
-bool NodeArgsManager::ParseMaxDatacarrierBytes(uint32_t& max_datacarrier_bytes, std::string& error) const
+uint32_t NodeArgsManager::ParseMaxDatacarrierBytes() const
 {
     const int64_t nArg = GetArg("-datacarriersize", MAX_OP_RETURN_RELAY);
-    if (nArg < 0) {
-        error = _("-datacarriersize cannot be configured with a negative value.");
-        return false;
-    }
-    if (nArg > std::numeric_limits<uint32_t>::max()) {
-        error = _("-datacarriersize must be less than 4294967296.");
-        return false;
-    }
-    max_datacarrier_bytes = static_cast<uint32_t>(nArg);
-    return true;
+    if (nArg < 0) throw OptionsError(_("-datacarriersize cannot be configured with a negative value."));
+    if (nArg > std::numeric_limits<uint32_t>::max()) throw OptionsError(_("-datacarriersize must be less than 4294967296."));
+    return static_cast<uint32_t>(nArg);
 }
 
-bool NodeArgsManager::ParseAcceptNonStdTxn(bool& accept_non_std_txn, std::string& error) const
+bool NodeArgsManager::ParseAcceptNonStdTxn() const
 {
 #ifdef DEBUG
-    accept_non_std_txn = GetBoolArg("-acceptnonstdtxn", false);
+    const bool accept_non_std_txn = GetBoolArg("-acceptnonstdtxn", false);
     if (GetChainMode() == TAPYRUS_OP_MODE::PROD && accept_non_std_txn) {
-        error = strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD));
-        return false;
+        throw OptionsError(strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD)));
     }
+    return accept_non_std_txn;
 #else
-    accept_non_std_txn = false;
+    return false;
 #endif
-    return true;
 }
 
 bool NodeArgsManager::ParseEnableReplacement() const
@@ -338,41 +315,36 @@ bool NodeArgsManager::ParseEnableReplacement() const
 }
 
 template <typename T>
-bool NodeArgsManager::ParseInRange(const std::string& name, int64_t defaultValue, int64_t min, int64_t max, T& value, std::string& error) const
+T NodeArgsManager::ParseInRange(const std::string& name, int64_t default_value, int64_t min, int64_t max) const
 {
-    const int64_t arg = GetArg("-" + name, defaultValue);
-    if (arg < min || arg > max) {
-        error = strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max);
-        return false;
-    }
-    value = static_cast<T>(arg);
-    return true;
+    const int64_t arg = GetArg("-" + name, default_value);
+    if (arg < min || arg > max) throw OptionsError(strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max));
+    return static_cast<T>(arg);
 }
 
-bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::string& error) const
+PolicySettings::Options NodeArgsManager::BuildPolicyOptions() const
 {
     constexpr int64_t UINT32_LIMIT{std::numeric_limits<uint32_t>::max()};
-    if (!ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE, options.incrementalRelayFee, error) ||
-        !ParseMinRelayTxFee(options.incrementalRelayFee, options.minRelayTxFee, error) ||
-        // Feerate used to define dust. Shouldn't be changed lightly as old
-        // implementations may inadvertently create non-standard transactions
-        !ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE, options.dustRelayFee, error) ||
-        !ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE, options.blockMinTxFee, error) ||
-        !ParseMaxTxFee(options.minRelayTxFee, options.maxTxFee, error) ||
-        !ParseInRange("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT, options.bytesPerSigOp, error) ||
-        !ParseMaxDatacarrierBytes(options.maxDatacarrierBytes, error) ||
-        !ParseAcceptNonStdTxn(options.acceptNonStdTxn, error) ||
-        !ParseInRange("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT, options.maxOrphanTxSize, error) ||
-        !ParseInRange("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT, options.maxStandardTxSize, error) ||
-        !ParseInRange("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize, options.minStandardTxSize, error) ||
-        !ParseInRange("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT, options.maxScriptSigSize, error) ||
-        !ParseInRange("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG, options.maxBareMultisigKeys, error) ||
-        !ParseInRange("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT, options.maxP2shSigOps, error) ||
-        !ParseInRange("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT, options.maxReplacementCandidates, error) ||
-        !ParseInRange("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT, options.orphanExpiry, error) ||
-        !ParseInRange("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT, options.maxPackageCount, error)) {
-        return false;
-    }
+    PolicySettings::Options options;
+    options.incrementalRelayFee = ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE);
+    options.minRelayTxFee = ParseMinRelayTxFee(options.incrementalRelayFee);
+    // Feerate used to define dust. Shouldn't be changed lightly as old
+    // implementations may inadvertently create non-standard transactions
+    options.dustRelayFee = ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE);
+    options.blockMinTxFee = ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE);
+    options.maxTxFee = ParseMaxTxFee(options.minRelayTxFee);
+    options.bytesPerSigOp = ParseInRange<uint32_t>("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT);
+    options.maxDatacarrierBytes = ParseMaxDatacarrierBytes();
+    options.acceptNonStdTxn = ParseAcceptNonStdTxn();
+    options.maxOrphanTxSize = ParseInRange<uint32_t>("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT);
+    options.maxStandardTxSize = ParseInRange<uint32_t>("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT);
+    options.minStandardTxSize = ParseInRange<uint32_t>("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize);
+    options.maxScriptSigSize = ParseInRange<uint32_t>("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT);
+    options.maxBareMultisigKeys = ParseInRange<uint32_t>("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG);
+    options.maxP2shSigOps = ParseInRange<uint32_t>("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT);
+    options.maxReplacementCandidates = ParseInRange<uint32_t>("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT);
+    options.orphanExpiry = ParseInRange<int64_t>("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT);
+    options.maxPackageCount = ParseInRange<uint32_t>("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT);
     options.acceptDatacarrier = GetBoolArg("-datacarrier", options.acceptDatacarrier);
     options.acceptMultipleDatacarrier = GetBoolArg("-datacarriermultiple", options.acceptMultipleDatacarrier);
     options.enableReplacement = ParseEnableReplacement();
@@ -392,7 +364,7 @@ bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::
         options.blockFeatures = static_cast<int32_t>(GetArg("-blockfeatures", ConsensusConstants::TAPYRUS_BLOCK_FEATURES));
     }
     options.printPriority = GetBoolArg("-printpriority", options.printPriority);
-    return true;
+    return options;
 }
 
 CacheSettings::Options NodeArgsManager::BuildCacheOptions() const
@@ -771,9 +743,7 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     if (options.connect_timeout <= 0)
         options.connect_timeout = DEFAULT_CONNECT_TIMEOUT;
 
-    if (!ParseInRange("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max(), options.listen_port, error)) {
-        return false;
-    }
+    options.listen_port = ParseInRange<uint16_t>("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAddr : GetArgs("-externalip")) {
         CService addrLocal;
         if (Lookup(strAddr.c_str(), addrLocal, options.listen_port, options.name_lookup) && addrLocal.IsValid()) {
@@ -972,9 +942,7 @@ bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) c
         return false;
     }
     HTTPServerOptions& http = options.http;
-    if (!ParseInRange("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max(), http.port, error)) {
-        return false;
-    }
+    http.port = ParseInRange<uint16_t>("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAllow : GetArgs("-rpcallowip")) {
         CSubNet subnet;
         LookupSubNet(strAllow.c_str(), subnet);

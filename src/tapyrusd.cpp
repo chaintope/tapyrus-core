@@ -21,6 +21,8 @@
 #include <httpserver.h>
 #include <httprpc.h>
 #include <threadnames.h>
+#include <ui_interface.h>
+#include <utilargs.h>
 #include <utilstrencodings.h>
 #include <walletinitinterface.h>
 
@@ -172,6 +174,9 @@ static bool AppInit(int argc, char* argv[])
         }
 
         fRet = AppInitMain(node, args);
+    }
+    catch (const OptionsError& e) {
+        fRet = InitError(e.what());
     }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, "AppInit()");

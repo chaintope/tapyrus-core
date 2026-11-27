@@ -340,7 +340,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
     AssertLockHeld(cs_main);
 
     CValidationState& state = result.state;
-    LOCK(m_mempool.cs); // mempool "read lock" (held through GetMainSignals().TransactionAddedToMempool())
+    LOCK(m_mempool.cs); // mempool "read lock" (held through TransactionAddedToMempool())
 
     if (!CheckTransaction(tx, state, m_chainman.XFieldIndex().GetCurrentMaxBlockSize()))
         return false; // state filled in by CheckTransaction
@@ -676,7 +676,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
         }
     }
 
-    GetMainSignals().TransactionAddedToMempool(ptx);
+    m_chainman.ValidationSignals().TransactionAddedToMempool(ptx);
 
     return true;
 }
@@ -822,7 +822,7 @@ bool Chainstate::SubmitPackageToMempool(const Package& package,
     // tapyrus_peer. See the comment on CValidationInterface::
     // PackageTransactionsRelay() and PeerManager's override of it.
     if (!options.test_only && all_admitted && !relay.empty()) {
-        GetMainSignals().PackageTransactionsRelay(relay);
+        m_chainman.ValidationSignals().PackageTransactionsRelay(relay);
     }
 
     return success;
@@ -831,8 +831,9 @@ bool Chainstate::SubmitPackageToMempool(const Package& package,
 /**
  * Return transaction in txOut, and if it was found inside a block, its hash is placed in hashBlock.
  * If blockIndex is provided, the transaction is fetched from the corresponding block.
+ * txindex, when the node runs one, finds a transaction in a block without fAllowSlow.
  */
-bool GetTransaction(ChainstateManager& chainman, const uint256& hash, CTransactionRef& txOut, uint256& hashBlock, bool fAllowSlow, CBlockIndex* blockIndex)
+bool GetTransaction(ChainstateManager& chainman, TxIndex* txindex, const uint256& hash, CTransactionRef& txOut, uint256& hashBlock, bool fAllowSlow, CBlockIndex* blockIndex)
 {
     CBlockIndex* pindexSlow = blockIndex;
 
@@ -844,8 +845,8 @@ bool GetTransaction(ChainstateManager& chainman, const uint256& hash, CTransacti
             return true;
         }
 
-        if (g_txindex) {
-            return g_txindex->FindTx(hash, hashBlock, txOut);
+        if (txindex) {
+            return txindex->FindTx(hash, hashBlock, txOut);
         }
 
         if (fAllowSlow) { // use coin database to locate block that contains transaction, and scan it
@@ -1059,7 +1060,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock> pblo
             ret = ActiveChainstate().AcceptBlock(pblock, state, &pindex, fForceProcessing, nullptr, fNewBlock);
         }
         if (!ret) {
-            GetMainSignals().BlockChecked(*pblock, state);
+            m_signals.BlockChecked(*pblock, state);
             return error("%s: AcceptBlock FAILED (%s)", __func__, FormatStateMessage(state));
         }
     }

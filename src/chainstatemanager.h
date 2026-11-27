@@ -35,6 +35,7 @@ class CBlockHeader;
 class CBlockIndex;
 class CChain;
 class CCoinsViewCache;
+class CMainSignals;
 class Chainstate;
 class ChainNotifications;
 class CTxMemPool;
@@ -94,9 +95,12 @@ public:
 
     //! Declared here and defined in the .cpp, so this header needs only a
     //! forward declaration of Chainstate.
-    ChainstateManager();
+    //! signals delivers what the chain does to its subscribers.
+    explicit ChainstateManager(CMainSignals& signals);
     ~ChainstateManager();
 
+    //! What validation tells its subscribers through: blocks connected, transactions accepted.
+    CMainSignals& ValidationSignals() const { return m_signals; }
     /** Sets the options once at start-up; tests set them again for each fixture. */
     void InitOptions(const Options& options);
 
@@ -246,6 +250,7 @@ private:
     //! Declared before the block file manager, which keeps a reference to it.
     BlockIndexMap m_block_index;
     ChainNotifications* m_notifications{nullptr};
+    CMainSignals& m_signals;
     //! Built from the start-up options, so it cannot be a plain member.
     std::unique_ptr<BlockFileManager> m_block_file_manager;
     //! Read by the network thread while the import thread clears it.

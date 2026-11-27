@@ -68,7 +68,7 @@ BlockAssembler MinerTestingSetup::AssemblerForTest() {
     // The next block's full size limit, and the default -blockmintxfee (blockMinFeeRate above).
     NodeArgsManager args;
     args.ForceSetArg("-blockmaxsize", std::to_string(m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize()));
-    const PolicySettings policy(TestOptionsBuilder::Policy(args));
+    const PolicySettings policy(args);
     return BlockAssembler(*m_node.chainman, policy);
 }
 
@@ -76,7 +76,7 @@ BlockAssembler::Options MinerTestingSetup::OptionsWithMaxSize(const std::string&
 {
     NodeArgsManager args;
     args.ForceSetArg("-blockmaxsize", max_size);
-    const PolicySettings policy(TestOptionsBuilder::Policy(args));
+    const PolicySettings policy(args);
     return BlockAssembler::Options(policy, *m_node.chainman);
 }
 
