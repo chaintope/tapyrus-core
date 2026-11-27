@@ -425,7 +425,7 @@ static bool WriteBinaryFile(const fs::path &filename, const std::string &data)
 class TorController
 {
 public:
-    TorController(struct event_base* base, const std::string& target, const CService& service_target);
+    TorController(struct event_base* base, const TorControlOptions& options);
     ~TorController();
 
     /** Get name fo file to store private key in */
@@ -444,6 +444,10 @@ private:
     float reconnect_timeout;
     //! Local address Tor forwards the onion service's connections to.
     CService service_target;
+    //! -torpassword; empty for cookie or no authentication.
+    std::string password;
+    //! -onion was given, so Tor's onion proxy is not used.
+    bool onion_proxy_given;
     /** Cookie for SAFECOOKIE auth */
     std::vector<uint8_t> cookie;
     /** ClientNonce for SAFECOOKIE auth */
@@ -466,18 +470,19 @@ private:
     static void reconnect_cb(evutil_socket_t fd, short what, void *arg);
 };
 
-TorController::TorController(struct event_base* _base, const std::string& _target, const CService& _service_target):
+TorController::TorController(struct event_base* _base, const TorControlOptions& options):
     base(_base),
-    target(_target), conn(base), reconnect(true), reconnect_ev(0),
-    reconnect_timeout(RECONNECT_TIMEOUT_START), service_target(_service_target)
+    target(options.control), conn(base), reconnect(true), reconnect_ev(0),
+    reconnect_timeout(RECONNECT_TIMEOUT_START), service_target(options.service_target),
+    password(options.password), onion_proxy_given(options.onion_proxy_given)
 {
     reconnect_ev = event_new(base, -1, 0, reconnect_cb, this);
     if (!reconnect_ev)
         LogPrintf("tor: Failed to create event for reconnection: out of memory?\n");
     // Start connection attempts immediately
-    if (!conn.Connect(_target, std::bind(&TorController::connected_cb, this, std::placeholders::_1),
+    if (!conn.Connect(target, std::bind(&TorController::connected_cb, this, std::placeholders::_1),
          std::bind(&TorController::disconnected_cb, this, std::placeholders::_1) )) {
-        LogPrintf("tor: Initiating connection to Tor control port %s failed\n", _target);
+        LogPrintf("tor: Initiating connection to Tor control port %s failed\n", target);
     }
     // Read service private key if cached
     std::pair<bool,std::string> pkf = ReadBinaryFile(GetPrivateKeyFile());
@@ -536,7 +541,7 @@ void TorController::auth_cb(TorControlConnection& _conn, const TorControlReply& 
 
         // Now that we know Tor is running setup the proxy for onion addresses
         // if -onion isn't set to something else.
-        if (gArgs.GetArg("-onion", "") == "") {
+        if (!onion_proxy_given) {
             CService resolved(LookupNumeric("127.0.0.1", 9050));
             proxyType addrOnion = proxyType(resolved, true);
             SetProxy(NET_ONION, addrOnion);
@@ -649,7 +654,7 @@ void TorController::protocolinfo_cb(TorControlConnection& _conn, const TorContro
          *   cookie:   hex-encoded ~/.tor/control_auth_cookie
          *   password: "password"
          */
-        std::string torpassword = gArgs.GetArg("-torpassword", "");
+        std::string torpassword = password;
         if (!torpassword.empty()) {
             if (methods.count("HASHEDPASSWORD")) {
                 LogPrint(BCLog::TOR, "tor: Using HASHEDPASSWORD authentication\n");
@@ -736,9 +741,9 @@ void TorController::reconnect_cb(evutil_socket_t fd, short what, void *arg)
 static struct event_base *gBase;
 static std::thread torControlThread;
 
-static void TorControlThread(const CService& onion_service_target)
+static void TorControlThread(const TorControlOptions& options)
 {
-    TorController ctrl(gBase, gArgs.GetArg("-torcontrol", DEFAULT_TOR_CONTROL), onion_service_target);
+    TorController ctrl(gBase, options);
 
     event_base_dispatch(gBase);
 }
@@ -748,7 +753,7 @@ std::string TorAddOnionCommand::Build(const std::string& private_key, uint16_t v
     return strprintf("ADD_ONION %s Port=%u,%s", private_key.empty() ? NEW_KEY : private_key, virtual_port, target.ToStringIPPort());
 }
 
-void StartTorControl(const CService& onion_service_target)
+void StartTorControl(const TorControlOptions& options)
 {
     assert(!gBase);
 #ifdef WIN32
@@ -762,7 +767,7 @@ void StartTorControl(const CService& onion_service_target)
         return;
     }
 
-    torControlThread = std::thread(&TraceThread, "torcontrol", [onion_service_target] { TorControlThread(onion_service_target); });
+    torControlThread = std::thread(&TraceThread, "torcontrol", [options] { TorControlThread(options); });
 }
 
 void InterruptTorControl()

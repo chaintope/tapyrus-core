@@ -8,16 +8,24 @@
 #include <amount.h>
 #include <blockfilemanager.h>
 #include <cachesettings.h>
-#include <logging.h>
-#include <notificationhub.h>
 #include <chainstatemanager.h>
+#include <connman.h>
+#include <logging.h>
+#include <net_processing.h>
+#include <netaddress.h>
+#include <netbase.h>
+#include <notificationhub.h>
 #include <policy/feerate.h>
 #include <policy/policysettings.h>
+#include <torcontrol.h>
 #include <txmempool.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <set>
 #include <string>
+#include <vector>
 
 class ArgsManager;
 class WalletInitInterface;
@@ -32,6 +40,47 @@ class WalletInitInterface;
 class NodeArgsManager
 {
 public:
+    /** The network's options: the network globals init sets once, and the network components' options. */
+    struct NetOptions {
+        bool listen{DEFAULT_LISTEN};
+        bool discover{true};
+        //! False with -blocksonly.
+        bool relay_txes{!DEFAULT_BLOCKSONLY};
+        //! -dns: names in -addnode, -seednode, -connect, -proxy and -onion may be looked up.
+        bool name_lookup{DEFAULT_NAME_LOOKUP};
+        //! -timeout, in milliseconds.
+        int32_t connect_timeout{DEFAULT_CONNECT_TIMEOUT};
+        //! -port, 1 to 65535.
+        uint16_t listen_port{0};
+        bool addrman_test{false};
+        //! -peerbloomfilters: offer NODE_BLOOM.
+        bool peer_bloom_filters{DEFAULT_PEERBLOOMFILTERS};
+        //! The user agent, with the -uacomment comments.
+        std::string sub_version;
+        //! -onlynet: the networks connections are made to; empty for all.
+        std::set<Network> only_nets;
+        //! -proxy, for IPv4, IPv6, onion addresses and name lookups.
+        std::optional<proxyType> proxy;
+        //! -onion: the proxy for onion addresses, overriding -proxy's.
+        std::optional<proxyType> onion_proxy;
+        //! -noonion: onion addresses are never connected to.
+        bool onion_disabled{false};
+        //! -externalip, resolved.
+        std::vector<CService> external_ips;
+        bool upnp{DEFAULT_UPNP};
+        //! Set when -listenonion makes the node create an onion service.
+        std::optional<TorControlOptions> tor_control;
+        //! All but the services, the connection limits, the message processor and the UI, which init sets.
+        CConnman::Options connman;
+        PeerManager::Options peerman;
+    };
+
+    /** What the file descriptor limit is raised for: -maxconnections and the -bind and -whitebind count. */
+    struct ConnectionLimits {
+        int32_t max_connections;
+        uint64_t binds;
+    };
+
     static constexpr bool DEFAULT_PROXYRANDOMIZE = true;
     static constexpr bool DEFAULT_REST_ENABLE = false;
     static constexpr bool DEFAULT_STOPAFTERBLOCKIMPORT = false;
@@ -68,6 +117,12 @@ public:
     BCLog::Logger::Options BuildLoggingOptions() const;
     //! -alertnotify and -walletnotify.
     NotificationHub::Options BuildNotificationOptions() const;
+    ConnectionLimits BuildConnectionLimits() const;
+    /**
+     * Resolves and checks the network options; warns about the questionable ones.
+     * @return false, with error set, for an option the node cannot start with.
+     */
+    bool BuildNetOptions(NetOptions& options, std::string& error) const;
 
     /**
      * The relay, mempool and block-creation policy for the selected chain.
@@ -110,6 +165,9 @@ private:
     int32_t ParseScriptCheckThreads() const;
     //! -prune, in bytes; the maximum for manual pruning.
     bool ParsePruneTarget(uint64_t& prune_target, std::string& error) const;
+    //! The proxy -<name> names, resolved; nullopt, with error set, if it does not resolve.
+    std::optional<proxyType> ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const;
+    std::string ResolveErrMsg(const char* const optname, const std::string& strBind) const;
 };
 
 #endif // TAPYRUS_NODEARGSMANAGER_H

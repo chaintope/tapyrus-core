@@ -12,10 +12,12 @@
 #include <cachesettings.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
+#include <clientversion.h>
 #include <consensusconstants.h>
 #include <federationparams.h>
 #include <filesystempaths.h>
 #include <httpserver.h>
+#include <localaddress.h>
 #include <logging.h>
 #include <miner.h>
 #include <net.h>
@@ -597,6 +599,11 @@ bool NodeArgsManager::CheckParameters(std::string& error) const
     if (m_args.IsArgSet("-blockminsize"))
         InitWarning("Unsupported argument -blockminsize ignored.");
 
+    if (!m_args.GetBoolArg("-dnsseed", true) && m_args.IsArgSet("-addseeder")) {
+        error = "DNS seeding is disabled. But DNS seeders are configured in -addseeder.";
+        return false;
+    }
+
     return true;
 }
 
@@ -629,4 +636,274 @@ NotificationHub::Options NodeArgsManager::BuildNotificationOptions() const
     options.alert_notify = m_args.GetArg("-alertnotify", options.alert_notify);
     options.wallet_notify = m_args.GetArg("-walletnotify", options.wallet_notify);
     return options;
+}
+
+NodeArgsManager::ConnectionLimits NodeArgsManager::BuildConnectionLimits() const
+{
+    ConnectionLimits limits;
+    limits.max_connections = m_args.GetArg("-maxconnections", DEFAULT_MAX_PEER_CONNECTIONS);
+    limits.binds = m_args.GetArgs("-bind").size() + m_args.GetArgs("-whitebind").size();
+    return limits;
+}
+
+std::optional<proxyType> NodeArgsManager::ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const
+{
+    CService proxyAddr;
+    if (!Lookup(value.c_str(), proxyAddr, 9050, name_lookup)) {
+        error = strprintf(_("Invalid -%s address or hostname: '%s'"), name, value);
+        return std::nullopt;
+    }
+    proxyType proxy(proxyAddr, m_args.GetBoolArg("-proxyrandomize", DEFAULT_PROXYRANDOMIZE));
+    if (!proxy.IsValid()) {
+        error = strprintf(_("Invalid -%s address or hostname: '%s'"), name, value);
+        return std::nullopt;
+    }
+    return proxy;
+}
+
+bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) const
+{
+    // sanitize comments per BIP-0014, format user agent and check total size
+    std::vector<std::string> uacomments;
+    for (const std::string& cmt : m_args.GetArgs("-uacomment")) {
+        if (cmt != SanitizeString(cmt, SAFE_CHARS_UA_COMMENT)) {
+            error = strprintf(_("User Agent comment (%s) contains unsafe characters."), cmt);
+            return false;
+        }
+        uacomments.push_back(cmt);
+    }
+    options.sub_version = FormatSubVersion(PACKAGE_NAME, CLIENT_VERSION, uacomments);
+    if (options.sub_version.size() > MAX_SUBVERSION_LENGTH) {
+        error = strprintf(_("Total length of network version string (%i) exceeds maximum length (%i). Reduce the number or size of uacomments."),
+            options.sub_version.size(), MAX_SUBVERSION_LENGTH);
+        return false;
+    }
+
+    for (const std::string& snet : m_args.GetArgs("-onlynet")) {
+        enum Network net = ParseNetwork(snet);
+        if (net == NET_UNROUTABLE) {
+            error = strprintf(_("Unknown network specified in -onlynet: '%s'"), snet);
+            return false;
+        }
+        options.only_nets.insert(net);
+    }
+
+    // Check for host lookup allowed before parsing any network related parameters
+    options.name_lookup = m_args.GetBoolArg("-dns", options.name_lookup);
+
+    // -proxy sets a proxy for all outgoing network traffic
+    // -noproxy (or -proxy=0) as well as the empty string can be used to not set a proxy, this is the default
+    const std::string proxyArg = m_args.GetArg("-proxy", "");
+    if (proxyArg != "" && proxyArg != "0") {
+        options.proxy = ParseProxy("proxy", proxyArg, options.name_lookup, error);
+        if (!options.proxy) return false;
+    }
+
+    // -onion can be used to set only a proxy for .onion, or override normal proxy for .onion addresses
+    // -noonion (or -onion=0) disables connecting to .onion entirely
+    // An empty string is used to not override the onion proxy (in which case it defaults to -proxy set above, or none)
+    const std::string onionArg = m_args.GetArg("-onion", "");
+    if (onionArg == "0") {
+        options.onion_disabled = true;
+    } else if (onionArg != "") {
+        options.onion_proxy = ParseProxy("onion", onionArg, options.name_lookup, error);
+        if (!options.onion_proxy) return false;
+    }
+
+    // see NodeArgsManager::InterpretParameters for more information about these
+    options.listen = m_args.GetBoolArg("-listen", options.listen);
+    options.discover = m_args.GetBoolArg("-discover", options.discover);
+    options.relay_txes = !m_args.GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY);
+    options.addrman_test = m_args.GetBoolArg("-addrmantest", options.addrman_test);
+    options.peer_bloom_filters = m_args.GetBoolArg("-peerbloomfilters", options.peer_bloom_filters);
+    options.upnp = m_args.GetBoolArg("-upnp", options.upnp);
+    options.connect_timeout = m_args.GetArg("-timeout", options.connect_timeout);
+    if (options.connect_timeout <= 0)
+        options.connect_timeout = DEFAULT_CONNECT_TIMEOUT;
+
+    if (!ParseInRange("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max(), options.listen_port, error)) {
+        return false;
+    }
+    for (const std::string& strAddr : m_args.GetArgs("-externalip")) {
+        CService addrLocal;
+        if (Lookup(strAddr.c_str(), addrLocal, options.listen_port, options.name_lookup) && addrLocal.IsValid()) {
+            options.external_ips.push_back(addrLocal);
+        } else {
+            error = ResolveErrMsg("externalip", strAddr);
+            return false;
+        }
+    }
+
+    options.peerman.ban_score = m_args.GetArg("-banscore", options.peerman.ban_score);
+    if (m_args.IsArgSet("-dropmessagestest")) {
+        options.peerman.drop_messages_ratio = m_args.GetArg("-dropmessagestest", 0);
+    }
+
+    CConnman::Options& connOptions = options.connman;
+    connOptions.nSendBufferMaxSize = 1000*m_args.GetArg("-maxsendbuffer", DEFAULT_MAXSENDBUFFER);
+    connOptions.nReceiveFloodSize = 1000*m_args.GetArg("-maxreceivebuffer", DEFAULT_MAXRECEIVEBUFFER);
+    connOptions.m_added_nodes = m_args.GetArgs("-addnode");
+    connOptions.nMaxOutboundTimeframe = MAX_UPLOAD_TIMEFRAME;
+    //unlimited unless -maxuploadtarget is set
+    connOptions.nMaxOutboundLimit = 0;
+    if (m_args.IsArgSet("-maxuploadtarget")) {
+        connOptions.nMaxOutboundLimit = m_args.GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET)*1024*1024;
+    }
+    connOptions.default_ban_time = m_args.GetArg("-bantime", connOptions.default_ban_time);
+    connOptions.dns_seed = m_args.GetBoolArg("-dnsseed", connOptions.dns_seed);
+    connOptions.force_dns_seed = m_args.GetBoolArg("-forcednsseed", connOptions.force_dns_seed);
+
+    // An int64_t sum, so -port=65535 leaves no default onion port rather than wrapping to 0.
+    const int64_t default_onion_port = int64_t{options.listen_port} + 1;
+    const std::string no_default_onion_port = strprintf(_("-port=%u leaves no port for an onion bind at the P2P port + 1. Give the onion bind its own port with -bind=<addr>:<port>=onion."), options.listen_port);
+    for (const std::string& strBind : m_args.GetArgs("-bind")) {
+        CService addrBind;
+        const size_t suffix_pos = strBind.rfind('=');
+        if (suffix_pos == std::string::npos) {
+            if (!Lookup(strBind.c_str(), addrBind, options.listen_port, false)) {
+                error = ResolveErrMsg("bind", strBind);
+                return false;
+            }
+            connOptions.vBinds.push_back(addrBind);
+        } else if (strBind.substr(suffix_pos + 1) == "onion") {
+            if (!Lookup(strBind.substr(0, suffix_pos).c_str(), addrBind, 0, false)) {
+                error = ResolveErrMsg("bind", strBind);
+                return false;
+            }
+            if (addrBind.GetPort() == 0) {
+                if (options.listen && default_onion_port > 65535) {
+                    error = no_default_onion_port;
+                    return false;
+                }
+                addrBind = CService(addrBind, static_cast<uint16_t>(default_onion_port));
+            }
+            connOptions.onion_binds.push_back(addrBind);
+        } else {
+            error = ResolveErrMsg("bind", strBind);
+            return false;
+        }
+    }
+    for (const std::string& strBind : m_args.GetArgs("-whitebind")) {
+        CService addrBind;
+        if (!Lookup(strBind.c_str(), addrBind, 0, false)) {
+            error = ResolveErrMsg("whitebind", strBind);
+            return false;
+        }
+        if (addrBind.GetPort() == 0) {
+            error = strprintf(_("Need to specify a port with -whitebind: '%s'"), strBind);
+            return false;
+        }
+        connOptions.vWhiteBinds.push_back(addrBind);
+    }
+    connOptions.bind_on_any = m_args.GetArgs("-bind").empty() && m_args.GetArgs("-whitebind").empty();
+
+    // Tor forwards the onion service to the first onion bind. With no onion bind and no -bind, listen
+    // for Tor on loopback at the P2P port + 1, so Tor inbound peers never share a port with clearnet ones.
+    const bool listen_onion = m_args.GetBoolArg("-listenonion", DEFAULT_LISTEN_ONION);
+    CService onion_service_target;
+    bool onion_target_is_clearnet{false};
+    if (!connOptions.onion_binds.empty()) {
+        onion_service_target = connOptions.onion_binds.front();
+    } else if (!connOptions.vBinds.empty()) {
+        onion_service_target = connOptions.vBinds.front();
+        onion_target_is_clearnet = true;
+        if (listen_onion) {
+            InitWarning(strprintf(_("No onion bind is given, so the Tor onion service forwards to the clearnet listener %s and its peers are not tagged as Tor. Add -bind=<addr>=onion to listen for them separately."), onion_service_target.ToStringIPPort()));
+        }
+    } else {
+        if (options.listen && default_onion_port > 65535) {
+            error = no_default_onion_port;
+            return false;
+        }
+        struct in_addr loopback;
+        loopback.s_addr = htonl(INADDR_LOOPBACK);
+        onion_service_target = CService(loopback, static_cast<uint16_t>(default_onion_port));
+        connOptions.onion_binds.push_back(onion_service_target);
+    }
+    if (listen_onion) connOptions.onion_service_target = onion_service_target;
+
+    if (options.listen) {
+        if (connOptions.vBinds.empty() && !connOptions.bind_on_any) {
+            InitWarning(_("Every -bind is an onion bind, so clearnet peers can connect only to a -whitebind. Add -bind=<addr> to listen for them."));
+        }
+        // On some platforms both binds succeed, and clearnet peers on the shared port are then tagged as Tor.
+        for (const CService& onion_bind : connOptions.onion_binds) {
+            if (const CService* clearnet_bind = connOptions.FindClearnetBindOnPort(onion_bind)) {
+                error = strprintf(_("The onion bind %s shares its port with the clearnet bind %s. Give the onion bind its own port."), onion_bind.ToStringIPPort(), clearnet_bind->ToStringIPPort());
+                return false;
+            }
+        }
+    }
+
+    for (const auto& net : m_args.GetArgs("-whitelist")) {
+        CSubNet subnet;
+        LookupSubNet(net.c_str(), subnet);
+        if (!subnet.IsValid()) {
+            error = strprintf(_("Invalid netmask specified in -whitelist: '%s'"), net);
+            return false;
+        }
+        connOptions.vWhitelistedRange.push_back(subnet);
+    }
+
+    TorControlOptions tor_control;
+    tor_control.control = m_args.GetArg("-torcontrol", tor_control.control);
+    tor_control.password = m_args.GetArg("-torpassword", tor_control.password);
+    tor_control.onion_proxy_given = !onionArg.empty();
+    tor_control.service_target = onion_service_target;
+
+    // Tor connects to the node from its own address, so a -whitelist range covering it whitelists Tor
+    // peers that arrive on a clearnet port. Refuse when -listenonion forwards to one; otherwise only a
+    // Tor service set up by hand in torrc can, so only log it, as a common -whitelist=127.0.0.1 hits this on every start.
+    if (options.listen) {
+        std::vector<CNetAddr> tor_addrs;
+        // The proxies init sets: -proxy for IPv4, and -onion, or else -proxy, for onion addresses.
+        if (options.proxy) tor_addrs.push_back(options.proxy->proxy);
+        if (options.onion_proxy) {
+            tor_addrs.push_back(options.onion_proxy->proxy);
+        } else if (options.proxy) {
+            tor_addrs.push_back(options.proxy->proxy);
+        }
+        if (listen_onion) {
+            tor_addrs.push_back(LookupNumeric("127.0.0.1"));
+            tor_addrs.push_back(LookupNumeric("::1"));
+            CService tor_control_addr;
+            if (Lookup(tor_control.control.c_str(), tor_control_addr, 9051, options.name_lookup)) {
+                tor_addrs.push_back(tor_control_addr);
+            }
+        }
+        for (const CNetAddr& tor_addr : tor_addrs) {
+            if (const CSubNet* range = connOptions.FindWhitelistedRange(tor_addr)) {
+                if (listen_onion && onion_target_is_clearnet) {
+                    error = strprintf(_("-whitelist=%s covers %s, an address Tor inbound peers can connect from, and the onion service forwards to the clearnet listener %s, so they would be whitelisted. Add an onion bind with -bind=<addr>=onion, narrow the range, or use -listenonion=0."), range->ToString(), tor_addr.ToString(), onion_service_target.ToStringIPPort());
+                    return false;
+                }
+                LogPrintf("Warning: -whitelist=%s covers %s, an address Tor inbound peers can connect from. Peers on the onion bind are never whitelisted, so an onion service set up in torrc must forward to the onion bind, not to a clearnet port.\n", range->ToString(), tor_addr.ToString());
+                break;
+            }
+        }
+    }
+
+    if (listen_onion) {
+        if (connOptions.onion_binds.size() > 1) {
+            InitWarning(strprintf(_("More than one onion bind address is provided. Using %s for the automatically created Tor onion service."), onion_service_target.ToStringIPPort()));
+        }
+        options.tor_control = tor_control;
+    }
+
+    connOptions.vSeedNodes = m_args.GetArgs("-seednode");
+
+    // Initiate outbound connections unless connect=0
+    connOptions.m_use_addrman_outgoing = !m_args.IsArgSet("-connect");
+    if (!connOptions.m_use_addrman_outgoing) {
+        const auto connect = m_args.GetArgs("-connect");
+        if (connect.size() != 1 || connect[0] != "0") {
+            connOptions.m_specified_outgoing = connect;
+        }
+    }
+    return true;
+}
+
+std::string NodeArgsManager::ResolveErrMsg(const char* const optname, const std::string& strBind) const
+{
+    return strprintf(_("Cannot resolve -%s address: '%s'"), optname, strBind);
 }

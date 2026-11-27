@@ -11,13 +11,22 @@
 #include <netbase.h>
 #include <netnode.h>
 
+#include <optional>
+
 Mutex cs_mapLocalHost;
 std::map<CNetAddr, LocalServiceInfo> mapLocalHost GUARDED_BY(cs_mapLocalHost);
 static bool vfLimited[NET_MAX] GUARDED_BY(cs_mapLocalHost)= {};
+static std::optional<unsigned short> g_listen_port;
+bool g_addrman_test = false;
 
 unsigned short GetListenPort()
 {
-    return (unsigned short)(gArgs.GetArg("-port", Params().GetDefaultPort()));
+    return g_listen_port.value_or(static_cast<unsigned short>(Params().GetDefaultPort()));
+}
+
+void SetListenPort(unsigned short port)
+{
+    g_listen_port = port;
 }
 
 // find 'best' local address for a particular peer
@@ -83,7 +92,7 @@ void AdvertiseLocal(CNode *pnode)
     if (fListen && pnode->fSuccessfullyConnected)
     {
         CAddress addrLocal = GetLocalAddress(&pnode->addr, pnode->GetLocalServices());
-        if (gArgs.GetBoolArg("-addrmantest", false)) {
+        if (g_addrman_test) {
             // use IPv4 loopback during addrmantest
             addrLocal = CAddress(CService(LookupNumeric("127.0.0.1", GetListenPort())), pnode->GetLocalServices());
         }
@@ -95,7 +104,7 @@ void AdvertiseLocal(CNode *pnode)
         {
             addrLocal.SetIP(pnode->GetAddrLocal());
         }
-        if (addrLocal.IsRoutable() || gArgs.GetBoolArg("-addrmantest", false))
+        if (addrLocal.IsRoutable() || g_addrman_test)
         {
             LogPrint(BCLog::NET, "AdvertiseLocal: advertising address %s\n", addrLocal.ToString());
             FastRandomContext insecure_rand;
