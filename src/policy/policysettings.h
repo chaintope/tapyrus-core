@@ -15,9 +15,6 @@
 #include <cstdint>
 #include <string>
 
-class ArgsManager;
-enum class TAPYRUS_OP_MODE;
-
 /** Default for -minrelaytxfee, minimum relay fee for transactions */
 static const unsigned int DEFAULT_MIN_RELAY_TX_FEE = 1000;
 /** Default for -incrementalrelayfee, which sets the minimum feerate increase for mempool limiting or BIP 125 replacement **/
@@ -94,6 +91,8 @@ static const CAmount DEFAULT_TRANSACTION_MAXFEE = 0.1 * ConsensusConstants::COIN
 static const int64_t DEFAULT_ORPHAN_TX_EXPIRE_TIME = 20 * 60;
 /** Seconds between sweeps of expired orphans, so also the shortest -orphanexpiry that can be honoured */
 static constexpr int64_t ORPHAN_TX_EXPIRE_INTERVAL = 5 * 60;
+/** Default for -printpriority, whether block creation logs each transaction's fee rate */
+static const bool DEFAULT_PRINTPRIORITY = false;
 /** Default for -maxpackagecount, the most transactions in a package */
 static const unsigned int DEFAULT_MAX_PACKAGE_COUNT = 25;
 // A package's transactions may form a single chain, which must fit the mempool's ancestor and
@@ -107,11 +106,44 @@ static_assert(DEFAULT_ANCESTOR_LIMIT >= DEFAULT_MAX_PACKAGE_COUNT);
  */
 struct PolicySettings : PolicyConstants
 {
-    /**
-     * Reads and checks the policy options.
-     * @throws std::runtime_error with the start-up error message if an option is invalid.
-     */
-    PolicySettings(const ArgsManager& args, TAPYRUS_OP_MODE mode);
+    /** The policy options, which NodeArgsManager reads and checks; each field is the PolicySettings field of the same name. */
+    struct Options {
+        CFeeRate incrementalRelayFee{DEFAULT_INCREMENTAL_RELAY_FEE};
+        CFeeRate minRelayTxFee{DEFAULT_MIN_RELAY_TX_FEE};
+        CFeeRate dustRelayFee{DUST_RELAY_TX_FEE};
+        CFeeRate blockMinTxFee{DEFAULT_BLOCK_MIN_TX_FEE};
+        CAmount maxTxFee{DEFAULT_TRANSACTION_MAXFEE};
+        uint32_t bytesPerSigOp{DEFAULT_BYTES_PER_SIGOP};
+        bool acceptDatacarrier{DEFAULT_ACCEPT_DATACARRIER};
+        uint32_t maxDatacarrierBytes{MAX_OP_RETURN_RELAY};
+        bool acceptMultipleDatacarrier{DEFAULT_ACCEPT_MULTIPLE_DATACARRIER};
+        bool acceptNonStdTxn{false};
+        bool enableReplacement{DEFAULT_ENABLE_REPLACEMENT};
+        bool persistMempool{DEFAULT_PERSIST_MEMPOOL};
+        int64_t ancestorLimit{DEFAULT_ANCESTOR_LIMIT};
+        int64_t ancestorSizeLimit{int64_t{DEFAULT_ANCESTOR_SIZE_LIMIT} * 1000};
+        int64_t descendantLimit{DEFAULT_DESCENDANT_LIMIT};
+        int64_t descendantSizeLimit{int64_t{DEFAULT_DESCENDANT_SIZE_LIMIT} * 1000};
+        uint32_t maxOrphanTx{DEFAULT_MAX_ORPHAN_TRANSACTIONS};
+        uint32_t maxOrphanTxSize{DEFAULT_MAX_ORPHAN_TX_SIZE};
+        int64_t blockReconstructionExtraTxn{DEFAULT_BLOCK_RECONSTRUCTION_EXTRA_TXN};
+        bool feeFilter{DEFAULT_FEEFILTER};
+        bool whitelistRelay{DEFAULT_WHITELISTRELAY};
+        bool whitelistForceRelay{DEFAULT_WHITELISTFORCERELAY};
+        uint32_t maxStandardTxSize{DEFAULT_MAX_STANDARD_TX_SIZE};
+        uint32_t minStandardTxSize{DEFAULT_MIN_STANDARD_TX_SIZE};
+        uint32_t maxScriptSigSize{DEFAULT_MAX_SCRIPTSIG_SIZE};
+        uint32_t maxBareMultisigKeys{DEFAULT_MAX_BAREMULTISIG_KEYS};
+        uint32_t maxP2shSigOps{DEFAULT_MAX_P2SH_SIGOPS};
+        uint32_t maxReplacementCandidates{DEFAULT_MAX_REPLACEMENT_CANDIDATES};
+        int64_t orphanExpiry{DEFAULT_ORPHAN_TX_EXPIRE_TIME};
+        uint32_t maxPackageCount{DEFAULT_MAX_PACKAGE_COUNT};
+        uint32_t blockMaxSize{DEFAULT_BLOCK_MAX_SIZE};
+        int32_t blockFeatures{ConsensusConstants::TAPYRUS_BLOCK_FEATURES};
+        bool printPriority{DEFAULT_PRINTPRIORITY};
+    };
+
+    explicit PolicySettings(const Options& options);
 
     /** The minimum feerate increase for mempool limiting and BIP 125 replacement. */
     const CFeeRate incrementalRelayFee;
@@ -166,6 +198,8 @@ struct PolicySettings : PolicyConstants
     const uint32_t blockMaxSize;
     /** nFeatures of the blocks this node creates in dev mode. */
     const int32_t blockFeatures;
+    /** Block creation logs each transaction's fee rate. */
+    const bool printPriority;
 
     /** The largest transaction we relay and mine: -maxstandardtxsize, capped at the latest block size limit. */
     uint32_t MaxStandardTxSize(uint32_t max_block_size) const;
@@ -178,19 +212,6 @@ struct PolicySettings : PolicyConstants
      * Checked once the chainstate has loaded, as the block size limit comes from it.
      */
     std::string CheckMinStandardTxSize(uint32_t max_block_size) const;
-
-private:
-    /** The fee rate of a -<name>=<amt> option, or its default when it is not set. */
-    static CFeeRate ParseFeeRate(const ArgsManager& args, const std::string& name, CAmount defaultFee);
-    static CFeeRate ParseMinRelayTxFee(const ArgsManager& args, const CFeeRate& incrementalRelayFee);
-    static CAmount ParseMaxTxFee(const ArgsManager& args, const CFeeRate& minRelayTxFee);
-    static uint32_t ParseBytesPerSigOp(const ArgsManager& args);
-    static uint32_t ParseMaxDatacarrierBytes(const ArgsManager& args);
-    static bool ParseAcceptNonStdTxn(const ArgsManager& args, TAPYRUS_OP_MODE mode);
-    static bool ParseEnableReplacement(const ArgsManager& args);
-    /** A -<name>=<n> option that must lie in [min, max]. */
-    static int64_t ParseInRange(const ArgsManager& args, const std::string& name, int64_t defaultValue, int64_t min, int64_t max);
-    static uint32_t ParseMinStandardTxSize(const ArgsManager& args, uint32_t maxStandardTxSize);
 };
 
 /**

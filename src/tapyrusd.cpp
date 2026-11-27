@@ -71,6 +71,7 @@ static bool AppInit(int argc, char* argv[])
     // If Qt is used, parameters/tapyrus.conf are parsed in qt/tapyrus.cpp's main()
     std::string error;
     NodeArgsManager args(gArgs);
+    args.RegisterOptions(g_wallet_init_interface);
 
     if (!gArgs.ParseParameters(argc, argv, error)) {
         fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
@@ -131,7 +132,7 @@ static bool AppInit(int argc, char* argv[])
             // InitError will have been called with detailed error, which ends up on console
             return false;
         }
-        if (!AppInitParameterInteraction(node))
+        if (!AppInitParameterInteraction(node, args))
         {
             // InitError will have been called with detailed error, which ends up on console
             return false;

@@ -28,7 +28,6 @@
 #include <optional>
 #include <vector>
 
-class ArgsManager;
 class CBlock;
 class CBlockHeader;
 class CBlockIndex;
@@ -57,34 +56,24 @@ static const int DEFAULT_SCRIPTCHECK_THREADS = 0;
 class ChainstateManager
 {
 public:
-    /** Read once from tapyrus.conf and the command line at start-up and fixed for the node's lifetime. */
+    /** Read once from tapyrus.conf and the command line at start-up, by NodeArgsManager, and fixed for the node's lifetime. */
     struct Options {
-        /**
-         * Reads the chainstate arguments. defaultConsistencyChecks is the chain's
-         * default for -checkblockindex; coinCacheUsage is what -dbcache leaves for
-         * the in-memory coins cache.
-         */
-        Options(const ArgsManager& args, bool defaultConsistencyChecks, size_t coinCacheUsage);
-
         /** -reindex-chainstate: the coins database is rebuilt from the block files. */
-        const bool fReindexChainState;
+        bool fReindexChainState{false};
         /** -reloadxfield: the block tree is wiped and the xfield history rebuilt from the block files. */
-        const bool fReloadXField;
+        bool fReloadXField{false};
         /** -checkblockindex: the block index is checked for consistency after every change. */
-        const bool fCheckBlockIndex;
+        bool fCheckBlockIndex{false};
         /** -checkpoints: headers that fork from the chain below the last checkpoint are rejected. */
-        const bool fCheckpointsEnabled;
+        bool fCheckpointsEnabled{DEFAULT_CHECKPOINTS_ENABLED};
         /** Block hash whose ancestors we will assume to have valid scripts without checking them. */
-        const uint256 hashAssumeValid;
+        uint256 hashAssumeValid;
         /** If the tip is older than this (in seconds), the node is considered to be in initial block download. */
-        const int64_t nMaxTipAge;
+        int64_t nMaxTipAge{DEFAULT_MAX_TIP_AGE};
         /** Script-check worker threads; 0 checks scripts on the connecting thread. */
-        const int nScriptCheckThreads;
-        /** Bytes the in-memory coins cache may use. */
-        const size_t nCoinCacheUsage;
-
-    private:
-        static int ParseScriptCheckThreads(const ArgsManager& args);
+        int32_t nScriptCheckThreads{0};
+        /** Bytes the in-memory coins cache may use: what -dbcache leaves after the databases. */
+        uint64_t nCoinCacheUsage{0};
     };
 
     //! Declared here and defined in the .cpp, so this header needs only a

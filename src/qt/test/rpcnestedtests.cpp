@@ -9,6 +9,7 @@
 #include <consensus/validation.h>
 #include <fs.h>
 #include <interfaces/node.h>
+#include <nodeargsmanager.h>
 #include <validation.h>
 #include <rpc/register.h>
 #include <rpc/server.h>
@@ -48,7 +49,8 @@ void RPCNestedTests::rpcNestedTests()
     std::string result;
     std::string result2;
     std::string filtered;
-    auto node = interfaces::MakeNode(m_node);
+    NodeArgsManager node_args(gArgs);
+    auto node = interfaces::MakeNode(m_node, node_args);
 
     RPCConsole::RPCExecuteCommandLine(*node, result, "getblockchaininfo()[mode]", &filtered);
     QVERIFY(result=="prod");

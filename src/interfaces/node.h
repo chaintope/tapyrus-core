@@ -28,6 +28,7 @@ class RPCTimerInterface;
 class UniValue;
 class proxyType;
 struct CNodeStateStats;
+class NodeArgsManager;
 struct NodeContext;
 
 namespace interfaces {
@@ -228,7 +229,7 @@ public:
 };
 
 //! Return implementation of Node interface.
-std::unique_ptr<Node> MakeNode(NodeContext& context);
+std::unique_ptr<Node> MakeNode(NodeContext& context, const NodeArgsManager& args);
 
 } // namespace interfaces
 

@@ -183,6 +183,7 @@ set_property(SOURCE
   # below) -- same ui_interface.h collision.
   ../init.cpp
   ../interfaces/node.cpp
+  ../nodeargsmanager.cpp
   PROPERTY SKIP_AUTOUIC ON
 )
 

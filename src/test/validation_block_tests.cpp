@@ -77,7 +77,7 @@ std::shared_ptr<CBlock> RegtestingSetup::Block(const uint256& prev_hash, int hei
     {
         // Held across both, so the template builds on the tip the options read.
         LOCK(cs_main);
-        ptemplate = BlockAssembler(*m_node.chainman, *g_policy_settings, gArgs).CreateNewBlock(pubKey, false);
+        ptemplate = BlockAssembler(*m_node.chainman, *g_policy_settings).CreateNewBlock(pubKey, false);
     }
     auto pblock = std::make_shared<CBlock>(ptemplate->block);
     pblock->hashPrevBlock = prev_hash;

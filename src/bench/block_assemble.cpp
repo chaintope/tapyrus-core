@@ -44,7 +44,7 @@ static std::shared_ptr<CBlock> PrepareBlock(ChainstateManager& chainman, const C
     {
         // Held across both, so the template builds on the tip the options read.
         LOCK(cs_main);
-        block = std::make_shared<CBlock>(BlockAssembler(chainman, *g_policy_settings, gArgs).CreateNewBlock(coinbase_scriptPubKey)->block);
+        block = std::make_shared<CBlock>(BlockAssembler(chainman, *g_policy_settings).CreateNewBlock(coinbase_scriptPubKey)->block);
     }
 
     block->nTime = chainman.ActiveChain().Tip()->GetMedianTimePast() + 1;
@@ -94,11 +94,16 @@ static void AssembleBlock(benchmark::State& state)
     ChainstateManager chainman;
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
     chainman.InitXFieldHistory();
-    // No script-check worker threads are started, so -par=1 checks scripts on the connecting thread.
-    gArgs.ForceSetArg("-par", "1");
-    chainman.InitOptions(ChainstateManager::Options(gArgs, /*defaultConsistencyChecks=*/false, /*coinCacheUsage=*/size_t{5000} * 300));
+    // The default options start no script-check worker threads, so scripts are checked on the connecting thread.
+    ChainstateManager::Options chainstate_options;
+    chainstate_options.nCoinCacheUsage = size_t{5000} * 300;
+    chainman.InitOptions(chainstate_options);
     chainman.SetNotifications(&notifications);
-    chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
+    BlockFileManager::Options block_file_options;
+    block_file_options.nPruneAfterHeight = Params().PruneAfterHeight();
+    block_file_options.blocksDir = FederationParams().Paths().BlocksDir();
+    block_file_options.dataDir = FederationParams().Paths().NetDataDir();
+    chainman.InitBlockFileManager(block_file_options);
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     chainman.InitializeChainstate(mempool);
 
@@ -111,7 +116,7 @@ static void AssembleBlock(benchmark::State& state)
 
     {
         LOCK(cs_main);
-        chainman.ValidationCaches().Resize(CacheSettings(gArgs).nValidationCacheBytes);
+        chainman.ValidationCaches().Resize(CacheSettings(CacheSettings::Options()).nValidationCacheBytes);
     }
 
     CScheduler scheduler;

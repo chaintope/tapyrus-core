@@ -18,8 +18,8 @@ add_test_to_suite(tapyrus-qt test-tapyrus-qt
 
 	# Start-up glue, as for tapyrusd. test_main.cpp calls noui_connect()
 	# directly, so noui.cpp is included too. debuglogfile.cpp is the debug.log
-	# writer init.cpp installs. genesisblock.cpp is for the shared
-	# test_tapyrus.cpp fixture.
+	# writer init.cpp installs. genesisblock.cpp and nodeargsmanager.cpp are
+	# for the shared test_tapyrus.cpp fixture.
 	#
 	# interfaces/node.cpp is added too: rpcnestedtests.cpp/addressbooktests.cpp/
 	# wallettests.cpp call interfaces::MakeNode() directly, and it no longer
@@ -30,6 +30,7 @@ add_test_to_suite(tapyrus-qt test-tapyrus-qt
 	../../genesisblock.cpp
 	../../init.cpp
 	../../interfaces/node.cpp
+	../../nodeargsmanager.cpp
 	../../noui.cpp
 )
 
@@ -37,12 +38,13 @@ add_test_to_suite(tapyrus-qt test-tapyrus-qt
 # Prevent AutoMOC from generating a stale moc_ file for it (it has no
 # Q_OBJECT and the header lives outside src/qt), and prevent AutoUIC from
 # mistaking the "ui_interface.h" include for a Qt Designer .ui file.
-# init.cpp/interfaces/node.cpp/noui.cpp hit the same ui_interface.h/
+# init.cpp/interfaces/node.cpp/nodeargsmanager.cpp/noui.cpp hit the same ui_interface.h/
 # AutoUIC collision -- see the matching set_property() in src/qt/CMakeLists.txt.
 set_source_files_properties(
 	../../test/test_tapyrus.cpp
 	../../init.cpp
 	../../interfaces/node.cpp
+	../../nodeargsmanager.cpp
 	../../noui.cpp
 	PROPERTIES
 	SKIP_AUTOMOC ON

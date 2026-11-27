@@ -25,12 +25,25 @@
 #include <script/sigcache.h>
 #include <torcontrol.h>
 #include <txdb.h>
+#include <ui_interface.h>
 #include <util.h>
 #include <utilmoneystr.h>
+#include <utilstrencodings.h>
 #include <validation.h>
 #include <walletinitinterface.h>
 
+#include <boost/algorithm/string.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
 NodeArgsManager::NodeArgsManager(ArgsManager& args) : m_args(args)
+{
+}
+
+void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
 {
     //make sure ParseSignedBlockParameters was called before this call
     const auto defaultChainParams = CreateChainParams(TAPYRUS_OP_MODE::PROD);
@@ -123,7 +136,7 @@ NodeArgsManager::NodeArgsManager(ArgsManager& args) : m_args(args)
         " Whitelisted peers cannot be DoS banned and their transactions are always relayed, even if they are already in the mempool, useful e.g. for a gateway."
         " Peers connecting to an onion bind (-bind=...=onion) are never whitelisted by this option, as their address is the Tor daemon's.", false, OptionsCategory::CONNECTION);
 
-    g_wallet_init_interface.AddWalletOptions();
+    wallet_init.AddWalletOptions();
 
 #if ENABLE_ZMQ
     m_args.AddArg("-zmqpubhashblock=<address>", "Enable publish hash block in <address> (e.g. tcp://127.0.0.1:28332 or tcp://[::1]:28332)", false, OptionsCategory::ZMQ);
@@ -232,4 +245,237 @@ NodeArgsManager::NodeArgsManager(ArgsManager& args) : m_args(args)
 bool NodeArgsManager::SelectNetwork(std::string& error)
 {
     return NetworkSelection::Select(m_args, error);
+}
+
+bool NodeArgsManager::ParseFeeRate(const std::string& name, CAmount defaultFee, CFeeRate& fee_rate, std::string& error) const
+{
+    if (!m_args.IsArgSet("-" + name)) {
+        fee_rate = CFeeRate(defaultFee);
+        return true;
+    }
+    CAmount n = 0;
+    if (!ParseMoney(m_args.GetArg("-" + name, ""), n)) {
+        error = AmountErrMsg(name.c_str(), m_args.GetArg("-" + name, ""));
+        return false;
+    }
+    fee_rate = CFeeRate(n);
+    return true;
+}
+
+bool NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incrementalRelayFee, CFeeRate& min_relay_tx_fee, std::string& error) const
+{
+    if (m_args.IsArgSet("-minrelaytxfee")) {
+        // High fee check is done when the wallet is created
+        return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE, min_relay_tx_fee, error);
+    }
+    min_relay_tx_fee = CFeeRate(DEFAULT_MIN_RELAY_TX_FEE);
+    if (incrementalRelayFee > min_relay_tx_fee) {
+        // Allow only setting incrementalRelayFee to control both
+        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incrementalRelayFee.ToString());
+        min_relay_tx_fee = incrementalRelayFee;
+    }
+    return true;
+}
+
+bool NodeArgsManager::ParseMaxTxFee(const CFeeRate& minRelayTxFee, CAmount& max_tx_fee, std::string& error) const
+{
+    if (!m_args.IsArgSet("-maxtxfee")) {
+        max_tx_fee = DEFAULT_TRANSACTION_MAXFEE;
+        return true;
+    }
+    if (!ParseMoney(m_args.GetArg("-maxtxfee", ""), max_tx_fee)) {
+        error = AmountErrMsg("maxtxfee", m_args.GetArg("-maxtxfee", ""));
+        return false;
+    }
+    // A lower limit would leave transactions stuck below the relay fee.
+    if (CFeeRate(max_tx_fee, 1000) < minRelayTxFee) {
+        error = strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
+                          m_args.GetArg("-maxtxfee", ""), minRelayTxFee.ToString());
+        return false;
+    }
+    return true;
+}
+
+bool NodeArgsManager::ParseMaxDatacarrierBytes(uint32_t& max_datacarrier_bytes, std::string& error) const
+{
+    const int64_t nArg = m_args.GetArg("-datacarriersize", MAX_OP_RETURN_RELAY);
+    if (nArg < 0) {
+        error = _("-datacarriersize cannot be configured with a negative value.");
+        return false;
+    }
+    if (nArg > std::numeric_limits<uint32_t>::max()) {
+        error = _("-datacarriersize must be less than 4294967296.");
+        return false;
+    }
+    max_datacarrier_bytes = static_cast<uint32_t>(nArg);
+    return true;
+}
+
+bool NodeArgsManager::ParseAcceptNonStdTxn(bool& accept_non_std_txn, std::string& error) const
+{
+#ifdef DEBUG
+    accept_non_std_txn = m_args.GetBoolArg("-acceptnonstdtxn", false);
+    if (m_args.GetChainMode() == TAPYRUS_OP_MODE::PROD && accept_non_std_txn) {
+        error = strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD));
+        return false;
+    }
+#else
+    accept_non_std_txn = false;
+#endif
+    return true;
+}
+
+bool NodeArgsManager::ParseEnableReplacement() const
+{
+    bool enableReplacement = m_args.GetBoolArg("-mempoolreplacement", DEFAULT_ENABLE_REPLACEMENT);
+    if (!enableReplacement && m_args.IsArgSet("-mempoolreplacement")) {
+        // Minimal effort at forwards compatibility
+        std::string strReplacementModeList = m_args.GetArg("-mempoolreplacement", "");  // default is impossible
+        std::vector<std::string> vstrReplacementModes;
+        boost::split(vstrReplacementModes, strReplacementModeList, boost::is_any_of(","));
+        enableReplacement = (std::find(vstrReplacementModes.begin(), vstrReplacementModes.end(), "fee") != vstrReplacementModes.end());
+    }
+    return enableReplacement;
+}
+
+template <typename T>
+bool NodeArgsManager::ParseInRange(const std::string& name, int64_t defaultValue, int64_t min, int64_t max, T& value, std::string& error) const
+{
+    const int64_t arg = m_args.GetArg("-" + name, defaultValue);
+    if (arg < min || arg > max) {
+        error = strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max);
+        return false;
+    }
+    value = static_cast<T>(arg);
+    return true;
+}
+
+bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::string& error) const
+{
+    constexpr int64_t UINT32_LIMIT{std::numeric_limits<uint32_t>::max()};
+    if (!ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE, options.incrementalRelayFee, error) ||
+        !ParseMinRelayTxFee(options.incrementalRelayFee, options.minRelayTxFee, error) ||
+        // Feerate used to define dust. Shouldn't be changed lightly as old
+        // implementations may inadvertently create non-standard transactions
+        !ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE, options.dustRelayFee, error) ||
+        !ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE, options.blockMinTxFee, error) ||
+        !ParseMaxTxFee(options.minRelayTxFee, options.maxTxFee, error) ||
+        !ParseInRange("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT, options.bytesPerSigOp, error) ||
+        !ParseMaxDatacarrierBytes(options.maxDatacarrierBytes, error) ||
+        !ParseAcceptNonStdTxn(options.acceptNonStdTxn, error) ||
+        !ParseInRange("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT, options.maxOrphanTxSize, error) ||
+        !ParseInRange("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT, options.maxStandardTxSize, error) ||
+        !ParseInRange("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize, options.minStandardTxSize, error) ||
+        !ParseInRange("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT, options.maxScriptSigSize, error) ||
+        !ParseInRange("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG, options.maxBareMultisigKeys, error) ||
+        !ParseInRange("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT, options.maxP2shSigOps, error) ||
+        !ParseInRange("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT, options.maxReplacementCandidates, error) ||
+        !ParseInRange("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT, options.orphanExpiry, error) ||
+        !ParseInRange("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT, options.maxPackageCount, error)) {
+        return false;
+    }
+    options.acceptDatacarrier = m_args.GetBoolArg("-datacarrier", options.acceptDatacarrier);
+    options.acceptMultipleDatacarrier = m_args.GetBoolArg("-datacarriermultiple", options.acceptMultipleDatacarrier);
+    options.enableReplacement = ParseEnableReplacement();
+    options.persistMempool = m_args.GetBoolArg("-persistmempool", options.persistMempool);
+    options.ancestorLimit = m_args.GetArg("-limitancestorcount", DEFAULT_ANCESTOR_LIMIT);
+    options.ancestorSizeLimit = m_args.GetArg("-limitancestorsize", DEFAULT_ANCESTOR_SIZE_LIMIT) * 1000;
+    options.descendantLimit = m_args.GetArg("-limitdescendantcount", DEFAULT_DESCENDANT_LIMIT);
+    options.descendantSizeLimit = m_args.GetArg("-limitdescendantsize", DEFAULT_DESCENDANT_SIZE_LIMIT) * 1000;
+    options.maxOrphanTx = static_cast<uint32_t>(std::max<int64_t>(0, m_args.GetArg("-maxorphantx", DEFAULT_MAX_ORPHAN_TRANSACTIONS)));
+    options.blockReconstructionExtraTxn = m_args.GetArg("-blockreconstructionextratxn", options.blockReconstructionExtraTxn);
+    options.feeFilter = m_args.GetBoolArg("-feefilter", options.feeFilter);
+    options.whitelistRelay = m_args.GetBoolArg("-whitelistrelay", options.whitelistRelay);
+    options.whitelistForceRelay = m_args.GetBoolArg("-whitelistforcerelay", options.whitelistForceRelay);
+    options.blockMaxSize = static_cast<uint32_t>(m_args.GetArg("-blockmaxsize", DEFAULT_BLOCK_MAX_SIZE));
+    // -dev only: lets tests mine blocks with other features to test forking scenarios
+    if (m_args.GetChainMode() == TAPYRUS_OP_MODE::DEV) {
+        options.blockFeatures = static_cast<int32_t>(m_args.GetArg("-blockfeatures", ConsensusConstants::TAPYRUS_BLOCK_FEATURES));
+    }
+    options.printPriority = m_args.GetBoolArg("-printpriority", options.printPriority);
+    return true;
+}
+
+CacheSettings::Options NodeArgsManager::BuildCacheOptions() const
+{
+    CacheSettings::Options options;
+    options.dbCacheMiB = m_args.GetArg("-dbcache", options.dbCacheMiB);
+    options.txIndex = m_args.GetBoolArg("-txindex", options.txIndex);
+    options.maxSigCacheMiB = m_args.GetArg("-maxsigcachesize", options.maxSigCacheMiB);
+    return options;
+}
+
+int32_t NodeArgsManager::ParseScriptCheckThreads() const
+{
+    // -par=0 means autodetect, but nScriptCheckThreads==0 means no concurrency
+    int64_t threads = m_args.GetArg("-par", DEFAULT_SCRIPTCHECK_THREADS);
+    if (threads <= 0)
+        threads += GetNumCores();
+    if (threads <= 1)
+        threads = 0;
+    else if (threads > MAX_SCRIPTCHECK_THREADS)
+        threads = MAX_SCRIPTCHECK_THREADS;
+    return static_cast<int32_t>(threads);
+}
+
+ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_consistency_checks, uint64_t coin_cache_usage) const
+{
+    ChainstateManager::Options options;
+    options.fReindexChainState = m_args.GetBoolArg("-reindex-chainstate", options.fReindexChainState);
+    options.fReloadXField = m_args.GetBoolArg("-reloadxfield", options.fReloadXField);
+    options.fCheckBlockIndex = m_args.GetBoolArg("-checkblockindex", default_consistency_checks);
+    options.fCheckpointsEnabled = m_args.GetBoolArg("-checkpoints", options.fCheckpointsEnabled);
+    options.hashAssumeValid = uint256S(m_args.GetArg("-assumevalid", ""));
+    options.nMaxTipAge = m_args.GetArg("-maxtipage", options.nMaxTipAge);
+    options.nScriptCheckThreads = ParseScriptCheckThreads();
+    options.nCoinCacheUsage = coin_cache_usage;
+    return options;
+}
+
+bool NodeArgsManager::ParsePruneTarget(uint64_t& prune_target, std::string& error) const
+{
+    // block pruning; get the amount of disk space (in MiB) to allot for block & undo files
+    const int64_t nPruneArg = m_args.GetArg("-prune", 0);
+    if (nPruneArg < 0) {
+        error = _("Prune cannot be configured with a negative value.");
+        return false;
+    }
+    if (nPruneArg == 1) {  // manual pruning: -prune=1
+        LogPrintf("Block pruning enabled.  Use RPC call pruneblockchain(height) to manually prune block and undo files.\n");
+        prune_target = std::numeric_limits<uint64_t>::max();
+        return true;
+    }
+    prune_target = static_cast<uint64_t>(nPruneArg) * 1024 * 1024;
+    if (prune_target) {
+        if (prune_target < BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES) {
+            error = strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024);
+            return false;
+        }
+        LogPrintf("Prune configured to target %uMiB on disk for block and undo files.\n", prune_target / 1024 / 1024);
+    }
+    return true;
+}
+
+bool NodeArgsManager::BuildBlockFileOptions(uint32_t prune_after_height, BlockFileManager::Options& options, std::string& error) const
+{
+    if (!ParsePruneTarget(options.nPruneTarget, error)) return false;
+    options.fPruneMode = options.nPruneTarget != 0;
+    options.nPruneAfterHeight = prune_after_height;
+    options.blocksDir = FederationParams().Paths().BlocksDir();
+    options.dataDir = FederationParams().Paths().NetDataDir();
+    return true;
+}
+
+bool NodeArgsManager::BuildMempoolOptions(bool default_consistency_checks, CTxMemPool::Options& options, std::string& error) const
+{
+    options.check_ratio = std::min<int32_t>(std::max<int32_t>(m_args.GetArg("-checkmempool", default_consistency_checks ? 1 : 0), 0), 1000000);
+    options.expiry = m_args.GetArg("-mempoolexpiry", DEFAULT_MEMPOOL_EXPIRY) * 60 * 60;
+    const int64_t nMempoolSizeMax = m_args.GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000;
+    const int64_t nMempoolSizeMin = m_args.GetArg("-limitdescendantsize", DEFAULT_DESCENDANT_SIZE_LIMIT) * 1000 * 40;
+    if (nMempoolSizeMax < 0 || nMempoolSizeMax < nMempoolSizeMin) {
+        error = strprintf(_("-maxmempool must be at least %d MB"), std::ceil(nMempoolSizeMin / 1000000.0));
+        return false;
+    }
+    options.max_size = nMempoolSizeMax;
+    return true;
 }

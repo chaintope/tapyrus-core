@@ -26,36 +26,6 @@
 #include <stdexcept>
 #include <string>
 
-BlockFileManager::Options::Options(const ArgsManager& args, uint32_t pruneAfterHeight)
-    : nPruneTarget(ParsePruneTarget(args)),
-      fPruneMode(nPruneTarget != 0),
-      nPruneAfterHeight(pruneAfterHeight),
-      blocksDir(FederationParams().Paths().BlocksDir()),
-      dataDir(FederationParams().Paths().NetDataDir())
-{
-}
-
-uint64_t BlockFileManager::Options::ParsePruneTarget(const ArgsManager& args)
-{
-    // block pruning; get the amount of disk space (in MiB) to allot for block & undo files
-    const int64_t nPruneArg = args.GetArg("-prune", 0);
-    if (nPruneArg < 0) {
-        throw std::runtime_error(_("Prune cannot be configured with a negative value."));
-    }
-    if (nPruneArg == 1) {  // manual pruning: -prune=1
-        LogPrintf("Block pruning enabled.  Use RPC call pruneblockchain(height) to manually prune block and undo files.\n");
-        return std::numeric_limits<uint64_t>::max();
-    }
-    const uint64_t nPruneTarget = (uint64_t) nPruneArg * 1024 * 1024;
-    if (nPruneTarget) {
-        if (nPruneTarget < MIN_DISK_SPACE_FOR_BLOCK_FILES) {
-            throw std::runtime_error(strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024));
-        }
-        LogPrintf("Prune configured to target %uMiB on disk for block and undo files.\n", nPruneTarget / 1024 / 1024);
-    }
-    return nPruneTarget;
-}
-
 BlockFileManager::BlockFileManager(const Options& options, BlockIndexMap& blockIndex, ChainNotifications& notifications)
     : m_options(options), m_block_index(blockIndex), m_notifications(notifications)
 {

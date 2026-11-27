@@ -77,7 +77,7 @@ int main(int argc, char** argv)
     SelectFederationParams(TAPYRUS_OP_MODE::PROD, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::PROD), {}, gArgs.BuildFileSystemPaths());
     FederationParams().Paths().CreateDirectories();
     writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
-    const PolicySettings policy(gArgs, TAPYRUS_OP_MODE::PROD);
+    const PolicySettings policy{PolicySettings::Options{}};
     g_policy_settings = &policy;
 
     int64_t evaluations = gArgs.GetArg("-evals", DEFAULT_BENCH_EVALUATIONS);

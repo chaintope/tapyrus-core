@@ -733,7 +733,7 @@ bool AppInitBasicSetup()
     return true;
 }
 
-bool AppInitParameterInteraction(NodeContext& node)
+bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 {
     const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
@@ -833,21 +833,22 @@ bool AppInitParameterInteraction(NodeContext& node)
     // policy is read after it.
     if (!g_wallet_init_interface.ParameterInteraction()) return false;
 
-    try {
-        node.policy = std::make_unique<const PolicySettings>(gArgs, gArgs.GetChainMode());
-    } catch (const std::exception& e) {
-        return InitError(e.what());
+    std::string error;
+    PolicySettings::Options policy_options;
+    if (!args.BuildPolicyOptions(policy_options, error)) {
+        return InitError(error);
     }
+    node.policy = std::make_unique<const PolicySettings>(policy_options);
     g_policy_settings = node.policy.get();
     // Also the raw-transaction RPCs' limit, so warned about with or without a wallet.
     if (node.policy->maxTxFee > HIGH_MAX_TX_FEE) {
         InitWarning(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
     }
 
-    node.cache = std::make_unique<const CacheSettings>(gArgs);
+    node.cache = std::make_unique<const CacheSettings>(args.BuildCacheOptions());
     node.chainman = std::make_unique<ChainstateManager>();
     ChainstateManager& chainman = *node.chainman;
-    chainman.InitOptions(ChainstateManager::Options(gArgs, chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
+    chainman.InitOptions(args.BuildChainstateOptions(chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
     node.notifications.Subscribe(FatalErrorDialog::Instance());
     node.notifications.Subscribe(NodeShutdown::Instance());
     chainman.SetNotifications(&node.notifications);
@@ -856,18 +857,18 @@ bool AppInitParameterInteraction(NodeContext& node)
         LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
     else
         LogPrintf("Validating signatures for all blocks.\n");
-    try {
-        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
-    } catch (const std::exception& e) {
-        return InitError(e.what());
+    BlockFileManager::Options block_file_options;
+    if (!args.BuildBlockFileOptions(Params().PruneAfterHeight(), block_file_options, error)) {
+        return InitError(error);
     }
+    chainman.InitBlockFileManager(block_file_options);
     node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-    try {
-        // Checkmempool and checkblockindex default to true in dev mode
-        node.mempool = std::make_unique<CTxMemPool>(CTxMemPool::Options(gArgs, chainparams.DefaultConsistencyChecks()));
-    } catch (const std::exception& e) {
-        return InitError(e.what());
+    // Checkmempool and checkblockindex default to true in dev mode
+    CTxMemPool::Options mempool_options;
+    if (!args.BuildMempoolOptions(chainparams.DefaultConsistencyChecks(), mempool_options, error)) {
+        return InitError(error);
     }
+    node.mempool = std::make_unique<CTxMemPool>(mempool_options);
     chainman.InitializeChainstate(*node.mempool);
 
     // Option to startup with mocktime set (used for regression testing):
@@ -995,7 +996,7 @@ bool AppInitMain(NodeContext& node)
         chainman.ValidationCaches().Resize(node.cache->nValidationCacheBytes);
     }
 
-    const int nScriptCheckThreads = chainman.GetOptions().nScriptCheckThreads;
+    const int32_t nScriptCheckThreads = chainman.GetOptions().nScriptCheckThreads;
     LogPrintf("Using %u threads for script verification\n", nScriptCheckThreads);
     if (nScriptCheckThreads) {
         chainman.StartScriptCheckWorkerThreads();

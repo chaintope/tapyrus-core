@@ -602,7 +602,8 @@ int main(int argc, char *argv[])
     NodeContext node_context;
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(node_context);
     g_wallet_init_interface.SetChainInterface(chain.get());
-    std::unique_ptr<interfaces::Node> node = interfaces::MakeNode(node_context);
+    NodeArgsManager args(gArgs);
+    std::unique_ptr<interfaces::Node> node = interfaces::MakeNode(node_context, args);
 
     // Do not refer to data directory yet, this can be overridden by Intro::pickDataDirectory
 
@@ -629,7 +630,7 @@ int main(int argc, char *argv[])
     /// 2. Parse command-line options. We do this after qt in order to show an error if there are problems parsing these
     // Command-line options take precedence:
     std::string error;
-    NodeArgsManager args(gArgs);
+    args.RegisterOptions(g_wallet_init_interface);
     SetupUIArgs();
     if (!node->parseParameters(argc, argv, error)) {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),

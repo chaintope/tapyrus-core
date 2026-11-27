@@ -57,7 +57,7 @@ namespace {
 class NodeImpl : public Node
 {
 public:
-    explicit NodeImpl(NodeContext& context) : m_context(context) {}
+    NodeImpl(NodeContext& context, const NodeArgsManager& args) : m_context(context), m_args(args) {}
 
     bool parseParameters(int argc, const char* const argv[], std::string& error) override
     {
@@ -76,7 +76,7 @@ public:
     uint32_t getLogCategories() override { return LogInstance().GetCategoryMask(); }
     bool baseInitialize() override
     {
-        return AppInitBasicSetup() && AppInitParameterInteraction(m_context) && AppInitSanityChecks() &&
+        return AppInitBasicSetup() && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
                AppInitLockDataDirectory();
     }
     bool appInitMain() override { return AppInitMain(m_context); }
@@ -291,10 +291,11 @@ public:
 
 private:
     NodeContext& m_context;
+    const NodeArgsManager& m_args;
 };
 
 } // namespace
 
-std::unique_ptr<Node> MakeNode(NodeContext& context) { return MakeUnique<NodeImpl>(context); }
+std::unique_ptr<Node> MakeNode(NodeContext& context, const NodeArgsManager& args) { return MakeUnique<NodeImpl>(context, args); }
 
 } // namespace interfaces

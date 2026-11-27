@@ -36,7 +36,6 @@
 #include <boost/multi_index/ordered_index.hpp>
 #include <boost/signals2/signal.hpp>
 
-class ArgsManager;
 class CBlockIndex;
 
 /** Fake height value used in Coin to signify they are only in the memory pool (since 0.8) */
@@ -403,13 +402,6 @@ public:
         int64_t expiry{int64_t{DEFAULT_MEMPOOL_EXPIRY} * 60 * 60};
         //! Bytes of memory the pool is trimmed to.
         int64_t max_size{int64_t{DEFAULT_MAX_MEMPOOL_SIZE} * 1000000};
-
-        Options() = default;
-        //! From -checkmempool, -mempoolexpiry and -maxmempool; throws if -maxmempool is too small.
-        Options(const ArgsManager& args, bool default_consistency_checks);
-
-    private:
-        static int64_t ParseMaxSize(const ArgsManager& args);
     };
 
     CTxMemPool();

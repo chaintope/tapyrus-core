@@ -20,14 +20,11 @@
 #include <boost/multi_index/ordered_index.hpp>
 
 class CBlockIndex;
-class ArgsManager;
 class ChainstateManager;
 struct PolicySettings;
 class CScript;
 
 namespace Consensus { struct Params; };
-
-static const bool DEFAULT_PRINTPRIORITY = false;
 
 struct CBlockTemplate
 {
@@ -134,9 +131,9 @@ public:
     /** What a block template is built with: the node options that control assembly and
      *  the next block's height and limits, read once from the active tip. */
     struct Options {
-        /** Reads -blockmaxsize, -blockmintxfee and -blockfeatures from the policy settings,
-         *  -printpriority from args, and the active tip and its next block's rules from chainman. */
-        Options(const PolicySettings& policy, const ArgsManager& args, ChainstateManager& chainman);
+        /** Reads -blockmaxsize, -blockmintxfee, -blockfeatures and -printpriority from the policy
+         *  settings, and the active tip and its next block's rules from chainman. */
+        Options(const PolicySettings& policy, ChainstateManager& chainman);
 
         /** The tip the block builds on; CreateNewBlock refuses to build once it is no longer active. */
         CBlockIndex* const pindexPrev;
@@ -159,7 +156,7 @@ public:
         using TipAndRules = std::pair<CBlockIndex*, HeightDerivedConsensusRules>;
         /** The active tip and the rules of the block after it, read under cs_main. */
         static TipAndRules ReadTip(ChainstateManager& chainman);
-        Options(const PolicySettings& policy, const ArgsManager& args, const TipAndRules& tip);
+        Options(const PolicySettings& policy, const TipAndRules& tip);
     };
 
 private:
@@ -193,8 +190,8 @@ private:
 public:
     //! Builds on chainman's active chain with its mempool, using the given options.
     BlockAssembler(ChainstateManager& chainman, const Options& options);
-    //! As above, with options read from policy, args and chainman's tip.
-    BlockAssembler(ChainstateManager& chainman, const PolicySettings& policy, const ArgsManager& args);
+    //! As above, with options read from policy and chainman's tip.
+    BlockAssembler(ChainstateManager& chainman, const PolicySettings& policy);
 
     /** Size and transaction count of the last block template built, for
      *  getmininginfo. An assembler lives for one template, so these outlive it;

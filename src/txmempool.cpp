@@ -16,9 +16,6 @@
 #include <utilmoneystr.h>
 #include <utiltime.h>
 
-#include <cmath>
-#include <stdexcept>
-
 
 // Update the given tx for any in-mempool descendants.
 // Assumes that setMemPoolChildren is correct for the given tx and all
@@ -272,22 +269,6 @@ void CTxMemPool::UpdateForRemoveFromMempool(const setEntries &entriesToRemove, b
 }
 
 CTxMemPool::CTxMemPool() : CTxMemPool(Options{}) {}
-
-CTxMemPool::Options::Options(const ArgsManager& args, bool default_consistency_checks)
-    : check_ratio(std::min<int32_t>(std::max<int32_t>(args.GetArg("-checkmempool", default_consistency_checks ? 1 : 0), 0), 1000000)),
-      expiry(args.GetArg("-mempoolexpiry", DEFAULT_MEMPOOL_EXPIRY) * 60 * 60),
-      max_size(ParseMaxSize(args))
-{
-}
-
-int64_t CTxMemPool::Options::ParseMaxSize(const ArgsManager& args)
-{
-    const int64_t nMempoolSizeMax = args.GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000;
-    const int64_t nMempoolSizeMin = args.GetArg("-limitdescendantsize", DEFAULT_DESCENDANT_SIZE_LIMIT) * 1000 * 40;
-    if (nMempoolSizeMax < 0 || nMempoolSizeMax < nMempoolSizeMin)
-        throw std::runtime_error(strprintf(_("-maxmempool must be at least %d MB"), std::ceil(nMempoolSizeMin / 1000000.0)));
-    return nMempoolSizeMax;
-}
 
 CTxMemPool::CTxMemPool(const Options& options) :
     // Sanity checks are off unless asked for, because they make accepting

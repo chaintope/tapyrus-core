@@ -170,15 +170,18 @@ add_executable(test_tapyrus
 # *_tests.cpp files, so this object library carries none of it in either
 # consumer.
 #
-# Also carries noui.cpp (noui_connect(), which TestingSetup calls) and
+# Also carries noui.cpp (noui_connect(), which TestingSetup calls),
 # genesisblock.cpp (createGenesisBlock(), used by the fixture and by
-# block_tests/federationparams_tests/miner_tests). test_tapyrus_main.cpp
-# and fuzz_node_globals.cpp provide test-friendly StartShutdown()/
-# ShutdownRequested(), so shutdown.cpp is never pulled from tapyrus_util.
+# block_tests/federationparams_tests/miner_tests) and nodeargsmanager.cpp
+# (the fixture builds the components' options the way tapyrusd does).
+# test_tapyrus_main.cpp and fuzz_node_globals.cpp provide test-friendly
+# StartShutdown()/ShutdownRequested(), so shutdown.cpp is never pulled from
+# tapyrus_util.
 add_library(tapyrus_test_util OBJECT
     test_tapyrus.cpp
     test_keys_helper.cpp
     ../genesisblock.cpp
+    ../nodeargsmanager.cpp
     ../noui.cpp
 )
 target_include_directories(tapyrus_test_util

@@ -17,6 +17,7 @@
 #include <genesisblock.h>
 #include <issuedcolorids.h>
 #include <mempoolaccept.h>
+#include <nodeargsmanager.h>
 #include <notificationhub.h>
 #include <policy/fees.h>
 #include <policy/mempoolfeelistener.h>
@@ -86,7 +87,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
     try {
         SetupEnvironment();
         SetupNetworking();
-        m_node.cache = std::make_unique<const CacheSettings>(gArgs);
+        m_node.cache = std::make_unique<const CacheSettings>(NodeArgsManager(gArgs).BuildCacheOptions());
         m_node.chainman = std::make_unique<ChainstateManager>();
         ChainstateManager& chainman = *m_node.chainman;
         {
@@ -101,14 +102,14 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
         writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
         noui_connect();
-        m_node.policy = std::make_unique<const PolicySettings>(gArgs, TAPYRUS_OP_MODE::PROD);
+        m_node.policy = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(NodeArgsManager(gArgs)));
         g_policy_settings = m_node.policy.get();
         chainman.InitXFieldHistory();
         pxFieldHistory = &chainman.XFieldHistory();
         chainman.InitOptions(ChainstateOptionsOverride::TestOptions({}));
-        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
+        chainman.InitBlockFileManager(TestOptionsBuilder::BlockFiles(NodeArgsManager(gArgs), Params().PruneAfterHeight()));
         m_node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-        CTxMemPool::Options mempool_options(gArgs, /*default_consistency_checks=*/true);
+        CTxMemPool::Options mempool_options = TestOptionsBuilder::Mempool(NodeArgsManager(gArgs), /*default_consistency_checks=*/true);
         mempool_options.check_ratio = 1;
         m_node.mempool = std::make_unique<CTxMemPool>(mempool_options);
         // Recreated for each test, as it holds a reference to this test's mempool.
@@ -146,7 +147,7 @@ PolicySettingsOverride::PolicySettingsOverride(const std::vector<std::pair<std::
     for (const auto& option : options) {
         args.ForceSetArg(option.first, option.second);
     }
-    m_settings = std::make_unique<const PolicySettings>(args, TAPYRUS_OP_MODE::PROD);
+    m_settings = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(NodeArgsManager(args)));
     g_policy_settings = m_settings.get();
 }
 
@@ -155,7 +156,31 @@ PolicySettingsOverride::~PolicySettingsOverride()
     g_policy_settings = m_previous;
 }
 
-ChainstateManager::Options ChainstateOptionsOverride::TestOptions(const std::vector<std::pair<std::string, std::string>>& args, size_t coinCacheUsage)
+PolicySettings::Options TestOptionsBuilder::Policy(const NodeArgsManager& args)
+{
+    PolicySettings::Options options;
+    std::string error;
+    if (!args.BuildPolicyOptions(options, error)) throw std::runtime_error(error);
+    return options;
+}
+
+BlockFileManager::Options TestOptionsBuilder::BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height)
+{
+    BlockFileManager::Options options;
+    std::string error;
+    if (!args.BuildBlockFileOptions(prune_after_height, options, error)) throw std::runtime_error(error);
+    return options;
+}
+
+CTxMemPool::Options TestOptionsBuilder::Mempool(const NodeArgsManager& args, bool default_consistency_checks)
+{
+    CTxMemPool::Options options;
+    std::string error;
+    if (!args.BuildMempoolOptions(default_consistency_checks, options, error)) throw std::runtime_error(error);
+    return options;
+}
+
+ChainstateManager::Options ChainstateOptionsOverride::TestOptions(const std::vector<std::pair<std::string, std::string>>& args, uint64_t coinCacheUsage)
 {
     ArgsManager argsManager;
     // No script-check worker threads unless asked for: none are started, and
@@ -164,7 +189,7 @@ ChainstateManager::Options ChainstateOptionsOverride::TestOptions(const std::vec
     for (const auto& arg : args) {
         argsManager.ForceSetArg(arg.first, arg.second);
     }
-    return ChainstateManager::Options(argsManager, /*defaultConsistencyChecks=*/true, coinCacheUsage);
+    return NodeArgsManager(argsManager).BuildChainstateOptions(/*default_consistency_checks=*/true, coinCacheUsage);
 }
 
 ChainstateOptionsOverride::ChainstateOptionsOverride(ChainstateManager& chainman, const ChainstateManager::Options& options)
@@ -307,7 +332,7 @@ TestChainSetup::CreateAndProcessBlock(const std::vector<CMutableTransaction>& tx
     {
         // Held across both, so the template builds on the tip the options read.
         LOCK(cs_main);
-        pblocktemplate = BlockAssembler(*m_node.chainman, *m_node.policy, gArgs).CreateNewBlock(scriptPubKey);
+        pblocktemplate = BlockAssembler(*m_node.chainman, *m_node.policy).CreateNewBlock(scriptPubKey);
     }
     CBlock& block = pblocktemplate->block;
 

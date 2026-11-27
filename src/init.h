@@ -12,6 +12,7 @@
 
 class CScheduler;
 class CWallet;
+class NodeArgsManager;
 struct NodeContext;
 
 namespace boost
@@ -37,7 +38,7 @@ bool AppInitBasicSetup();
  * @note This can be done before daemonization. Do not call Shutdown() if this function fails.
  * @pre Parameters should be parsed and config file should be read, AppInitBasicSetup should have been called.
  */
-bool AppInitParameterInteraction(NodeContext& node);
+bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args);
 /**
  * Initialization sanity checks: ecc init, sanity checks, dir lock.
  * @note This can be done before daemonization. Do not call Shutdown() if this function fails.

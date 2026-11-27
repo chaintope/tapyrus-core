@@ -13,6 +13,7 @@
 #include <fs.h>
 #include <key.h>
 #include <nodecontext.h>
+#include <blockfilemanager.h>
 #include <policy/policysettings.h>
 #include <pubkey.h>
 #include <random.h>
@@ -102,15 +103,26 @@ private:
     std::unique_ptr<const PolicySettings> m_settings;
 };
 
+class NodeArgsManager;
+
+/** Builds a component's options the way init does; throws the start-up error for an invalid option, which tests do not expect. */
+class TestOptionsBuilder
+{
+public:
+    static PolicySettings::Options Policy(const NodeArgsManager& args);
+    static BlockFileManager::Options BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height);
+    static CTxMemPool::Options Mempool(const NodeArgsManager& args, bool default_consistency_checks);
+};
+
 /** Replaces a ChainstateManager's options for the life of this object, then restores the previous ones. */
 class ChainstateOptionsOverride
 {
 public:
     /** The unit tests' coins cache size. */
-    static constexpr size_t TEST_COIN_CACHE_USAGE{size_t{5000} * 300};
+    static constexpr uint64_t TEST_COIN_CACHE_USAGE{uint64_t{5000} * 300};
 
     /** Options built from these arguments alone, with -checkblockindex on and -par=1 (no worker threads) unless they say otherwise. */
-    static ChainstateManager::Options TestOptions(const std::vector<std::pair<std::string, std::string>>& args, size_t coinCacheUsage = TEST_COIN_CACHE_USAGE);
+    static ChainstateManager::Options TestOptions(const std::vector<std::pair<std::string, std::string>>& args, uint64_t coinCacheUsage = TEST_COIN_CACHE_USAGE);
 
     ChainstateOptionsOverride(ChainstateManager& chainman, const ChainstateManager::Options& options);
     ~ChainstateOptionsOverride();
