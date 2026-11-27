@@ -65,6 +65,10 @@ public:
         return gArgs.ParseParameters(argc, argv, error);
     }
     bool readConfigFiles(std::string& error) override { return gArgs.ReadConfigFiles(error, true); }
+    std::string getArg(const std::string& arg, const std::string& default_value) override { return gArgs.GetArg(arg, default_value); }
+    bool getBoolArg(const std::string& arg, bool default_value) override { return gArgs.GetBoolArg(arg, default_value); }
+    int64_t getIntArg(const std::string& arg, int64_t default_value) override { return gArgs.GetArg(arg, default_value); }
+    std::string getHelpMessage() override { return gArgs.GetHelpMessage(); }
     bool softSetArg(const std::string& arg, const std::string& value) override { return gArgs.SoftSetArg(arg, value); }
     bool softSetBoolArg(const std::string& arg, bool value) override { return gArgs.SoftSetBoolArg(arg, value); }
     std::string getNetwork() override { return FederationParams().NetworkIDString(); }

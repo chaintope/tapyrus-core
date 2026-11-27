@@ -659,9 +659,9 @@ bool WalletModel::bumpFee(uint256 hash)
     return true;
 }
 
-bool WalletModel::isWalletEnabled()
+bool WalletModel::isWalletEnabled(interfaces::Node& node)
 {
-   return !gArgs.GetBoolArg("-disablewallet", DEFAULT_DISABLE_WALLET);
+   return !node.getBoolArg("-disablewallet", DEFAULT_DISABLE_WALLET);
 }
 
 bool WalletModel::privateKeysDisabled() const

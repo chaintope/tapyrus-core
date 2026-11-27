@@ -561,7 +561,7 @@ TableViewLastColumnResizingFixer::TableViewLastColumnResizingFixer(QTableView* t
 #ifdef WIN32
 fs::path static StartupShortcutPath()
 {
-    std::string chain = TAPYRUS_MODES::GetChainName(gArgs.GetChainMode());
+    std::string chain = TAPYRUS_MODES::GetChainName(FederationParams().Mode());
     if (chain == TAPYRUS_MODES::PROD)
         return FileSystemPaths::SpecialFolderPath(CSIDL_STARTUP) / "Tapyrus.lnk";
     return FileSystemPaths::SpecialFolderPath(CSIDL_STARTUP) / strprintf("Tapyrus (%s).lnk", chain);
@@ -597,7 +597,7 @@ bool SetStartOnSystemStartup(bool fAutoStart)
             // Start client minimized
             QString strArgs = "-min";
             // Set -dev options
-            strArgs += QString::fromStdString(strprintf(" -dev=%d", gArgs.GetBoolArg("-dev", false)));
+            strArgs += QString::fromStdString(strprintf(" -dev=%d", FederationParams().Mode() == TAPYRUS_OP_MODE::DEV));
 
 #ifdef UNICODE
             boost::scoped_array<TCHAR> args(new TCHAR[strArgs.length() + 1]);
@@ -657,7 +657,7 @@ fs::path static GetAutostartDir()
 
 fs::path static GetAutostartFilePath()
 {
-    std::string chain = TAPYRUS_MODES::GetChainName(gArgs.GetChainMode());
+    std::string chain = TAPYRUS_MODES::GetChainName(FederationParams().Mode());
     if (chain == TAPYRUS_MODES::PROD)
         return GetAutostartDir() / "tapyrus.desktop";
     return GetAutostartDir() / strprintf("tapyrus-%s.lnk", chain);
@@ -700,7 +700,7 @@ bool SetStartOnSystemStartup(bool fAutoStart)
         if (!optionFile.good())
             return false;
 
-        std::string chain = TAPYRUS_MODES::GetChainName(gArgs.GetChainMode());
+        std::string chain = TAPYRUS_MODES::GetChainName(FederationParams().Mode());
         // Write a bitcoin.desktop file to the autostart directory:
         optionFile << "[Desktop Entry]\n";
         optionFile << "Type=Application\n";
@@ -708,7 +708,7 @@ bool SetStartOnSystemStartup(bool fAutoStart)
             optionFile << "Name=Tapyrus\n";
         else
             optionFile << strprintf("Name=Tapyrus (%s)\n", chain);
-        optionFile << "Exec=" << pszExePath << strprintf(" -min  -dec=%d\n", gArgs.GetBoolArg("-dev", false));
+        optionFile << "Exec=" << pszExePath << strprintf(" -min  -dec=%d\n", FederationParams().Mode() == TAPYRUS_OP_MODE::DEV);
         optionFile << "Terminal=false\n";
         optionFile << "Hidden=false\n";
         optionFile.close();

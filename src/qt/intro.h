@@ -30,7 +30,8 @@ class Intro : public QDialog
     Q_OBJECT
 
 public:
-    explicit Intro(QWidget *parent = 0);
+    //! prune_target is -prune, which lowers the space the dialog says the chain needs.
+    explicit Intro(int64_t prune_target, QWidget *parent = 0);
     ~Intro();
 
     QString getDataDirectory();

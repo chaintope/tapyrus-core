@@ -44,6 +44,14 @@ public:
     //! Set command line arguments.
     virtual bool parseParameters(int argc, const char* const argv[], std::string& error) = 0;
 
+    //! The argument's value, or default_value when it is not set.
+    virtual std::string getArg(const std::string& arg, const std::string& default_value) = 0;
+    virtual bool getBoolArg(const std::string& arg, bool default_value) = 0;
+    virtual int64_t getIntArg(const std::string& arg, int64_t default_value) = 0;
+
+    //! The help text for the node's options.
+    virtual std::string getHelpMessage() = 0;
+
     //! Set a command line argument if it doesn't already have a value
     virtual bool softSetArg(const std::string& arg, const std::string& value) = 0;
 
