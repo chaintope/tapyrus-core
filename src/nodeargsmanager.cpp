@@ -1071,3 +1071,21 @@ bool NodeArgsManager::BuildWalletOptions(WalletOptions& options, std::string& er
     options.db_log_size = m_args.GetArg("-dblogsize", options.db_log_size);
     return true;
 }
+
+NodeArgsManager::StartupOptions NodeArgsManager::BuildStartupOptions() const
+{
+    StartupOptions options;
+    options.sysperms = m_args.GetBoolArg("-sysperms", options.sysperms);
+    options.mock_time = m_args.GetArg("-mocktime", options.mock_time);
+    if (m_args.IsArgSet("-datadir") && !fs::path(m_args.GetArg("-datadir", "")).is_absolute()) {
+        options.relative_data_dir = m_args.GetArg("-datadir", "");
+    }
+    options.reindex = m_args.GetBoolArg("-reindex", options.reindex);
+    options.txindex = m_args.GetBoolArg("-txindex", options.txindex);
+    for (const std::string& file : m_args.GetArgs("-loadblock")) {
+        options.load_blocks.push_back(file);
+    }
+    options.stop_after_block_import = m_args.GetBoolArg("-stopafterblockimport", options.stop_after_block_import);
+    options.block_notify = m_args.GetArg("-blocknotify", options.block_notify);
+    return options;
+}

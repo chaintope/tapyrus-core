@@ -81,7 +81,7 @@ public:
     uint32_t getLogCategories() override { return LogInstance().GetCategoryMask(); }
     bool baseInitialize() override
     {
-        return AppInitBasicSetup() && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
+        return AppInitBasicSetup(m_args) && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
                AppInitLockDataDirectory();
     }
     bool appInitMain() override { return AppInitMain(m_context, m_args); }

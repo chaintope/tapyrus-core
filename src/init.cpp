@@ -377,12 +377,12 @@ std::string LicenseInfo()
            "\n";
 }
 
-static void BlockNotifyCallback(bool initialSync, const CBlockIndex *pBlockIndex, double)
+static void BlockNotifyCallback(const std::string& command, bool initialSync, const CBlockIndex *pBlockIndex)
 {
     if (initialSync || !pBlockIndex)
         return;
 
-    std::string strCmd = gArgs.GetArg("-blocknotify", "");
+    std::string strCmd = command;
     if (!strCmd.empty()) {
         boost::replace_all(strCmd, "%s", pBlockIndex->GetBlockHash().GetHex());
         std::thread t(runCommand, strCmd);
@@ -421,7 +421,7 @@ struct CImportingNow
 };
 
 
-static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
+static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, bool stop_after_block_import)
 {
     ChainstateManager& chainman = *node.chainman;
     BlockIndexMap& blockIndex = chainman.BlockIndex();
@@ -506,7 +506,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
         }
     }
 
-    if (gArgs.GetBoolArg("-stopafterblockimport", NodeArgsManager::DEFAULT_STOPAFTERBLOCKIMPORT)) {
+    if (stop_after_block_import) {
         LogPrintf("Stopping after block import\n");
         StartShutdown();
         return;
@@ -613,7 +613,7 @@ ServiceFlags nLocalServices = ServiceFlags(NODE_NETWORK | NODE_NETWORK_LIMITED);
     std::terminate();
 };
 
-bool AppInitBasicSetup()
+bool AppInitBasicSetup(const NodeArgsManager& args)
 {
     // ********************************************************* Step 1: setup
 #ifdef _MSC_VER
@@ -641,7 +641,7 @@ bool AppInitBasicSetup()
         return InitError("Initializing networking failed");
 
 #ifndef WIN32
-    if (!gArgs.GetBoolArg("-sysperms", false)) {
+    if (!args.BuildStartupOptions().sysperms) {
         umask(077);
     }
 
@@ -741,7 +741,7 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     chainman.InitializeChainstate(*node.mempool);
 
     // Option to startup with mocktime set (used for regression testing):
-    SetMockTime(gArgs.GetArg("-mocktime", 0)); // SetMockTime(0) is a no-op
+    SetMockTime(args.BuildStartupOptions().mock_time); // SetMockTime(0) is a no-op
 
     return true;
 }
@@ -825,16 +825,17 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", nMaxConnections, nFD);
 
     // Warn about relative -datadir path.
-    if (gArgs.IsArgSet("-datadir") && !fs::path(gArgs.GetArg("-datadir", "")).is_absolute()) {
+    const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
+    if (!startup.relative_data_dir.empty()) {
         LogPrintf("Warning: relative datadir option '%s' specified, which will be interpreted relative to the " /* Continued */
                   "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
                   "from a different location, it will be unable to locate the current data files. There could "
                   "also be data loss if tapyrus is started while in a temporary directory.\n",
-            gArgs.GetArg("-datadir", ""), fs::current_path().string());
+            startup.relative_data_dir, fs::current_path().string());
     }
     //Read genesis block from file now - we are sure that data dir exists.
     try {
-        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), gArgs.GetChainMode(), FederationParams().NetworkId()));
+        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), FederationParams().Mode(), FederationParams().NetworkId()));
         chainman.InitXFieldHistory();
     } catch (const std::exception& e) {
         return InitError(e.what());
@@ -986,13 +987,13 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     // ********************************************************* Step 7: load block chain
 
     BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    chainman.SetReindexing(gArgs.GetBoolArg("-reindex", false));
+    chainman.SetReindexing(startup.reindex);
 
     const CacheSettings& cache = *node.cache;
     int64_t nMempoolSizeMax = node.mempool->MaxSize();
     LogPrintf("Cache configuration:\n");
     LogPrintf("* Using %.1fMiB for block index database\n", cache.nBlockTreeDBCache * (1.0 / 1024 / 1024));
-    if (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX)) {
+    if (startup.txindex) {
         LogPrintf("* Using %.1fMiB for transaction index database\n", cache.nTxIndexCache * (1.0 / 1024 / 1024));
     }
     LogPrintf("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
@@ -1208,7 +1209,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     fFeeEstimatesInitialized = true;
 
     // ********************************************************* Step 8: start indexers
-    if (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX)) {
+    if (startup.txindex) {
         g_txindex = MakeUnique<TxIndex>(chainman, node.notifications, cache.nTxIndexCache, false, chainman.IsReindexing());
         g_txindex->Start();
     }
@@ -1242,15 +1243,13 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         fHaveGenesis = true;
     }
 
-    if (gArgs.IsArgSet("-blocknotify"))
-        uiInterface.NotifyBlockTip.connect(&BlockNotifyCallback);
-
-    std::vector<fs::path> vImportFiles;
-    for (const std::string& strFile : gArgs.GetArgs("-loadblock")) {
-        vImportFiles.push_back(strFile);
+    if (!startup.block_notify.empty()) {
+        uiInterface.NotifyBlockTip.connect([command = startup.block_notify](bool initialSync, const CBlockIndex* pBlockIndex, double) {
+            BlockNotifyCallback(command, initialSync, pBlockIndex);
+        });
     }
 
-    scheduler.m_load_block = std::thread(std::bind(&ThreadImport, std::ref(node), vImportFiles));
+    scheduler.m_load_block = std::thread(std::bind(&ThreadImport, std::ref(node), startup.load_blocks, startup.stop_after_block_import));
 
     // Wait for genesis block to be processed
     {

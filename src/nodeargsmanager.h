@@ -91,6 +91,23 @@ public:
         RPCServerOptions rpc;
     };
 
+    /** What init itself does at start-up, beyond the components' options. */
+    struct StartupOptions {
+        //! -sysperms: keep the process's umask instead of 077.
+        bool sysperms{false};
+        //! -mocktime; 0 for the real clock.
+        int64_t mock_time{0};
+        //! -datadir when it is a relative path, to warn about; empty otherwise.
+        std::string relative_data_dir;
+        bool reindex{false};
+        bool txindex{DEFAULT_TXINDEX};
+        //! -loadblock: block files imported at start-up.
+        std::vector<fs::path> load_blocks;
+        bool stop_after_block_import{DEFAULT_STOPAFTERBLOCKIMPORT};
+        //! -blocknotify: run with %s replaced by each new tip's hash; empty for none.
+        std::string block_notify;
+    };
+
     /** What the file descriptor limit is raised for: -maxconnections and the -bind and -whitebind count. */
     struct ConnectionLimits {
         int32_t max_connections;
@@ -134,6 +151,7 @@ public:
     //! -alertnotify and -walletnotify.
     NotificationHub::Options BuildNotificationOptions() const;
     ConnectionLimits BuildConnectionLimits() const;
+    StartupOptions BuildStartupOptions() const;
     /**
      * Reads and checks the wallet options; only -disablewallet without a wallet.
      * @return false, with error set, for an invalid fee.

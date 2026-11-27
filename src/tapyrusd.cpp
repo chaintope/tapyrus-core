@@ -127,7 +127,7 @@ static bool AppInit(int argc, char* argv[])
         // Set this early so that parameter interactions go to console
         InitLogging(args);
         args.InterpretParameters();
-        if (!AppInitBasicSetup())
+        if (!AppInitBasicSetup(args))
         {
             // InitError will have been called with detailed error, which ends up on console
             return false;
