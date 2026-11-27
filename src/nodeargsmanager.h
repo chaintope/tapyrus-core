@@ -13,6 +13,7 @@
 #include <connman.h>
 #include <httpservermanager.h>
 #include <logging.h>
+#include <net.h>
 #include <net_processing.h>
 #include <netaddress.h>
 #include <netbase.h>
@@ -20,7 +21,6 @@
 #include <policy/feerate.h>
 #include <policy/policysettings.h>
 #include <rpc/server.h>
-#include <torcontrol.h>
 #include <txmempool.h>
 #include <utilargs.h>
 #include <wallet/walletoptions.h>
@@ -47,7 +47,9 @@ class NodeArgsManager : public ArgsManager,
                         public CacheSettings::OptionsBuilder,
                         public CZMQNotificationInterface::OptionsBuilder,
                         public HTTPServerManager::OptionsBuilder,
-                        public ChainServicesManager::OptionsBuilder
+                        public ChainServicesManager::OptionsBuilder,
+                        public CConnman::OptionsBuilder,
+                        public PeerManager::OptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -63,8 +65,6 @@ public:
         //! -port, 1 to 65535.
         uint16_t listen_port{0};
         bool addrman_test{false};
-        //! -peerbloomfilters: offer NODE_BLOOM.
-        bool peer_bloom_filters{DEFAULT_PEERBLOOMFILTERS};
         //! The user agent, with the -uacomment comments.
         std::string sub_version;
         //! -onlynet: the networks connections are made to; empty for all.
@@ -77,12 +77,6 @@ public:
         bool onion_disabled{false};
         //! -externalip, resolved.
         std::vector<CService> external_ips;
-        bool upnp{DEFAULT_UPNP};
-        //! Set when -listenonion makes the node create an onion service.
-        std::optional<TorControlOptions> tor_control;
-        //! All but the services, the connection limits, the message processor and the UI, which init sets.
-        CConnman::Options connman;
-        PeerManager::Options peerman;
     };
 
     /** What init reads for the RPC server; the HTTP server reads its own. */
@@ -106,11 +100,21 @@ public:
         std::string block_notify;
     };
 
-    /** What the file descriptor limit is raised for: -maxconnections and the -bind and -whitebind count. */
+    /** -maxconnections, trimmed to the file descriptors the system allows. */
     struct ConnectionLimits {
+        int32_t user_max_connections;
         int32_t max_connections;
-        uint64_t binds;
+        int32_t available_fds;
     };
+
+#ifdef WIN32
+    // Win32 LevelDB doesn't use filedescriptors, and the ones used for
+    // accessing block files don't count towards the fd_set size limit
+    // anyway.
+    static constexpr int32_t MIN_CORE_FILEDESCRIPTORS{0};
+#else
+    static constexpr int32_t MIN_CORE_FILEDESCRIPTORS{150};
+#endif
 
     static constexpr bool DEFAULT_PROXYRANDOMIZE = true;
 
@@ -146,6 +150,7 @@ public:
     BCLog::Logger::Options BuildLoggingOptions() const;
     //! -alertnotify and -walletnotify.
     NotificationHub::Options BuildNotificationOptions() const;
+    //! @throws OptionsError when too few file descriptors are available.
     ConnectionLimits BuildConnectionLimits() const;
     StartupOptions BuildStartupOptions() const;
     /**
@@ -163,8 +168,11 @@ public:
     BlockImporter::Options BuildBlockImportOptions() const override;
     //! -txindex, with the index's share of -dbcache.
     ChainServicesManager::Options BuildChainServicesOptions() const override;
+    //! Also the services offered, the connection limit, and the onion service.
+    CConnman::Options BuildConnmanOptions() const override;
+    PeerManager::Options BuildPeerManagerOptions() const override;
     /**
-     * Resolves and checks the network options; warns about the questionable ones.
+     * Resolves and checks the node-wide network options; CConnman and PeerManager read their own.
      * @return false, with error set, for an option the node cannot start with.
      */
     bool BuildNetOptions(NetOptions& options, std::string& error) const;
@@ -208,6 +216,10 @@ private:
     //! The proxy -<name> names, resolved; nullopt, with error set, if it does not resolve.
     std::optional<proxyType> ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const;
     std::string ResolveErrMsg(const char* const optname, const std::string& strBind) const;
+    //! NODE_NETWORK and NODE_NETWORK_LIMITED, with NODE_BLOOM for -peerbloomfilters and without NODE_NETWORK for -prune.
+    ServiceFlags LocalServices() const;
+    //! The proxies' addresses, which Tor may connect from: -proxy for IPv4, and -onion, or else -proxy, for onion addresses.
+    std::vector<CNetAddr> ProxyAddresses(bool name_lookup) const;
     //! Sets fee to the -<name> fee in tapyrus per kB when it is given; false, with error set, when it is not an amount.
     bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const;
 };

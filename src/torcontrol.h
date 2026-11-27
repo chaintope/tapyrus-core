@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <thread>
 
 extern const std::string DEFAULT_TOR_CONTROL;
 static const bool DEFAULT_LISTEN_ONION = true;
@@ -29,7 +30,7 @@ public:
     static std::string Build(const std::string& private_key, uint16_t virtual_port, const CService& target);
 };
 
-/** How this node reaches Tor and what it asks for; NodeArgsManager reads it once at start-up. */
+/** How this node reaches Tor and what it asks for; CConnman reads it once at start-up. */
 struct TorControlOptions {
     //! -torcontrol: Tor's control port.
     std::string control{DEFAULT_TOR_CONTROL};
@@ -41,8 +42,27 @@ struct TorControlOptions {
     CService service_target;
 };
 
-void StartTorControl(const TorControlOptions& options);
-void InterruptTorControl();
-void StopTorControl();
+struct event_base;
+
+/** The Tor control connection, on its own thread, that sets up this node's onion service. CConnman owns it. */
+class TorControl
+{
+public:
+    //! options must outlive it; CConnman keeps them in its own options.
+    explicit TorControl(const TorControlOptions& options) : m_options(options) {}
+    ~TorControl();
+    TorControl(const TorControl&) = delete;
+    TorControl& operator=(const TorControl&) = delete;
+
+    void Start();
+    //! Breaks the thread's event loop; safe before the loop has started.
+    void Interrupt();
+    void Stop();
+
+private:
+    const TorControlOptions& m_options;
+    struct event_base* m_base{nullptr};
+    std::thread m_thread;
+};
 
 #endif /* BITCOIN_TORCONTROL_H */

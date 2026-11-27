@@ -33,7 +33,6 @@
 #include <net.h>
 #include <connman.h>
 #include <localaddress.h>
-#include <mapport.h>
 #include <net_processing.h>
 #include <nodecontext.h>
 #include <policy/feerate.h>
@@ -54,7 +53,6 @@
 #include <txdb.h>
 #include <issuedcolorids.h>
 #include <txmempool.h>
-#include <torcontrol.h>
 #include <ui_interface.h>
 #include <util.h>
 #include <validationinterface.h>
@@ -120,15 +118,6 @@ void DummyWalletInit::AddWalletOptions(ArgsManager& args) const
 const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
 #endif
 
-#ifdef WIN32
-// Win32 LevelDB doesn't use filedescriptors, and the ones used for
-// accessing block files don't count towards the fd_set size limit
-// anyway.
-#define MIN_CORE_FILEDESCRIPTORS 0
-#else
-#define MIN_CORE_FILEDESCRIPTORS 150
-#endif
-
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -160,8 +149,6 @@ static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 void Interrupt(NodeContext& node)
 {
     if (node.http_server) node.http_server->Interrupt();
-    InterruptTorControl();
-    InterruptMapPort();
     if (node.connman)
         node.connman->Interrupt();
     if (node.chain_services) node.chain_services->Interrupt();
@@ -189,7 +176,6 @@ void Shutdown(NodeContext& node)
         StopRPC();
     }
     g_wallet_init_interface.Flush();
-    StopMapPort();
 
     // Because these depend on each-other, we make sure that neither can be
     // using the other before destroying them.
@@ -199,8 +185,6 @@ void Shutdown(NodeContext& node)
     // transaction index and the block import thread, then the scheduler they may wait on.
     if (node.chain_services) node.chain_services->Stop();
     if (node.signals) node.signals->Stop();
-
-    StopTorControl();
 
     // After the threads that potentially access these pointers have been stopped,
     // destruct and reset all to nullptr.
@@ -457,15 +441,6 @@ void InitLogging(const NodeArgsManager& args)
     LogPrintf(PACKAGE_NAME " version %s\n", version_string);
 }
 
-namespace { // Variables internal to initialization process only
-
-int nMaxConnections;
-int nUserMaxConnections;
-int nFD;
-ServiceFlags nLocalServices = ServiceFlags(NODE_NETWORK | NODE_NETWORK_LIMITED);
-
-} // namespace
-
 [[noreturn]] static void new_handler_terminate()
 {
     // Rather than throwing std::bad-alloc if allocation fails, terminate
@@ -543,22 +518,8 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     node.notifications.InitOptions(args.BuildNotificationOptions());
 
     const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
-
-    // Make sure enough file descriptors are available
-    const int32_t nBind = static_cast<int32_t>(std::max<uint64_t>(limits.binds, 1));
-    nUserMaxConnections = limits.max_connections;
-    nMaxConnections = std::max(nUserMaxConnections, 0);
-
-    // Trim requested connection counts, to fit into system limitations
-    // <int> in std::min<int>(...) to work around FreeBSD compilation issue described in #2695
-    nMaxConnections = std::max(std::min<int>(nMaxConnections, FD_SETSIZE - nBind - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS), 0);
-    nFD = RaiseFileDescriptorLimit(nMaxConnections + MIN_CORE_FILEDESCRIPTORS + MAX_ADDNODE_CONNECTIONS);
-    if (nFD < MIN_CORE_FILEDESCRIPTORS)
-        return InitError(_("Not enough file descriptors available."));
-    nMaxConnections = std::min(nFD - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS, nMaxConnections);
-
-    if (nMaxConnections < nUserMaxConnections)
-        InitWarning(strprintf(_("Reducing -maxconnections from %d to %d, because of system limitations."), nUserMaxConnections, nMaxConnections));
+    if (limits.max_connections < limits.user_max_connections)
+        InitWarning(strprintf(_("Reducing -maxconnections from %d to %d, because of system limitations."), limits.user_max_connections, limits.max_connections));
 
     // ********************************************************* Step 3: parameter-to-internal-flags
 
@@ -685,7 +646,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     LogPrintf("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
     LogPrintf("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
     LogPrintf("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
-    LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", nMaxConnections, nFD);
+    const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
+    LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", limits.max_connections, limits.available_fds);
 
     // Warn about relative -datadir path.
     const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
@@ -784,22 +746,20 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     // is not yet setup and may end up being set up twice if we
     // need to reindex later.
 
-    assert(!node.connman);
-    node.connman = std::unique_ptr<CConnman>(new CConnman(GetRand(std::numeric_limits<uint64_t>::max()), GetRand(std::numeric_limits<uint64_t>::max())));
-    CConnman& connman = *node.connman;
-
     NodeArgsManager::NetOptions net_options;
     std::string net_error;
     if (!args.BuildNetOptions(net_options, net_error)) {
         return InitError(net_error);
     }
 
-    node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
-    node.peerman->Start();
-
     strSubVersion = net_options.sub_version;
-    if (net_options.peer_bloom_filters)
-        nLocalServices = ServiceFlags(nLocalServices | NODE_BLOOM);
+
+    assert(!node.connman);
+    node.connman = std::make_unique<CConnman>(args, GetRand(std::numeric_limits<uint64_t>::max()), GetRand(std::numeric_limits<uint64_t>::max()), &uiInterface);
+    CConnman& connman = *node.connman;
+
+    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
+    node.peerman->Start();
 
     if (!net_options.only_nets.empty()) {
         for (int n = 0; n < NET_MAX; n++) {
@@ -1059,11 +1019,9 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     // ********************************************************* Step 10: data directory maintenance
 
-    // if pruning, unset the service bit and perform the initial blockstore prune
-    // after any wallet rescanning has taken place.
+    // if pruning, perform the initial blockstore prune after any wallet rescanning
+    // has taken place; the service bit was unset at step 6.
     if (blockFileManager.GetOptions().fPruneMode) {
-        LogPrintf("Unsetting NODE_NETWORK on prune mode\n");
-        nLocalServices = ServiceFlags(nLocalServices & ~NODE_NETWORK);
         if (!chainman.IsReindexing()) {
             uiInterface.InitMessage(_("Pruning blockstore..."));
             chainman.ActiveChainstate().PruneAndFlush();
@@ -1122,25 +1080,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     Discover();
 
-    // Map ports with UPnP
-    if (net_options.upnp) {
-        StartMapPort();
-    }
-
-    CConnman::Options connOptions = net_options.connman;
-    connOptions.nLocalServices = nLocalServices;
-    connOptions.nMaxConnections = nMaxConnections;
-    connOptions.nMaxOutbound = std::min(MAX_OUTBOUND_CONNECTIONS, connOptions.nMaxConnections);
-    connOptions.nMaxAddnode = MAX_ADDNODE_CONNECTIONS;
-    connOptions.nMaxFeeler = 1;
-    connOptions.uiInterface = &uiInterface;
-    connOptions.m_msgproc = node.peerman.get();
-
-    if (net_options.tor_control) {
-        StartTorControl(*net_options.tor_control);
-    }
-
-    if (!connman.Start(node.signals->Scheduler(), connOptions)) {
+    if (!connman.Start(node.signals->Scheduler(), node.peerman.get())) {
         return false;
     }
 

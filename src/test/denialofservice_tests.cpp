@@ -125,17 +125,17 @@ static void AddRandomOutboundPeer(std::vector<CNode *> &vNodes, PeerManager &pee
 
 BOOST_AUTO_TEST_CASE(stale_tip_peer_management)
 {
-    constexpr int nMaxOutbound = 8;
-    CConnman::Options options;
-    options.nMaxConnections = 125;
-    options.nMaxOutbound = nMaxOutbound;
-    options.nMaxFeeler = 1;
+    // The default -maxconnections, of which MAX_OUTBOUND_CONNECTIONS outbound and one feeler.
+    constexpr int32_t nMaxOutbound{MAX_OUTBOUND_CONNECTIONS};
 
     const auto time_init{GetTime()};
     SetMockTime(time_init);
     const auto time_later{time_init + 10 * 60 * 60 + 1}; //STALE_CHECK_INTERVAL
 
-    m_node.connman->Init(options);
+    // A connection manager with these limits; the peer manager refers to it, so it is replaced first.
+    m_node.peerman.reset();
+    m_node.connman = std::make_unique<CConnman>(m_args, 0x1337, 0x1337);
+    m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
     std::vector<CNode *> vNodes;
 
     // Mock some outbound peers
@@ -254,9 +254,9 @@ BOOST_AUTO_TEST_CASE(DoS_banscore)
 {
 
     m_node.connman->ClearBanned();
-    PeerManager::Options options;
-    options.ban_score = 111; // because 11 is my favorite number
-    m_node.peerman.reset(new PeerManager(options, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
+    NodeArgsManager args;
+    args.ForceSetArg("-banscore", "111"); // because 11 is my favorite number
+    m_node.peerman.reset(new PeerManager(args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
     CAddress addr1(ip(0xa0b0c001), NODE_NONE);
     CNode dummyNode1(id++, NODE_NETWORK, INVALID_SOCKET, addr1, 3, 1, CAddress(), "", true);
     dummyNode1.SetSendVersion(PROTOCOL_VERSION);

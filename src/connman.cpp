@@ -23,6 +23,7 @@
 #include <random.h>
 #include <scheduler.h>
 #include <ui_interface.h>
+#include <util.h>
 #include <utilstrencodings.h>
 #include <trace.h>
 
@@ -273,7 +274,7 @@ CNode* CConnman::ConnectNode(CAddress addrConnect, const char *pszDest, bool fCo
     NodeId id = GetNewNodeId();
     uint64_t nonce = GetDeterministicRandomizer(RANDOMIZER_ID_LOCALHOSTNONCE).Write(id).Finalize();
     CAddress addr_bind = GetBindAddress(hSocket);
-    CNode* pnode = new CNode(id, nLocalServices, hSocket, addrConnect, CalculateKeyedNetGroup(addrConnect), nonce, addr_bind, pszDest ? pszDest : "", false);
+    CNode* pnode = new CNode(id, m_options.nLocalServices, hSocket, addrConnect, CalculateKeyedNetGroup(addrConnect), nonce, addr_bind, pszDest ? pszDest : "", false);
     pnode->AddRef();
 
     // We're making a new connection, harvest entropy from the time (and our peer count)
@@ -364,7 +365,7 @@ void CConnman::Ban(const CSubNet& subNet, const BanReason &banReason, int64_t ba
     banEntry.banReason = banReason;
     if (bantimeoffset <= 0)
     {
-        bantimeoffset = m_default_ban_time;
+        bantimeoffset = m_options.default_ban_time;
         sinceUnixEpoch = false;
     }
     const int64_t banBase = sinceUnixEpoch ? 0 : GetTime();
@@ -493,14 +494,6 @@ const CService* CConnman::Options::FindClearnetBindOnPort(const CService& onion_
     return nullptr;
 }
 
-bool CConnman::IsWhitelistedRange(const CNetAddr &addr) {
-    for (const CSubNet& subnet : vWhitelistedRange) {
-        if (subnet.Match(addr))
-            return true;
-    }
-    return false;
-}
-
 // requires LOCK(cs_vSend)
 size_t CConnman::SocketSendData(CNode *pnode) const
 {
@@ -525,7 +518,7 @@ size_t CConnman::SocketSendData(CNode *pnode) const
             if (pnode->nSendOffset == data.size()) {
                 pnode->nSendOffset = 0;
                 pnode->nSendSize -= data.size();
-                pnode->fPauseSend = pnode->nSendSize > nSendBufferMaxSize;
+                pnode->fPauseSend = pnode->nSendSize > m_options.nSendBufferMaxSize;
                 it++;
             } else {
                 // could not send full message; stop sending more
@@ -708,7 +701,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     SOCKET hSocket = accept(hListenSocket.socket, (struct sockaddr*)&sockaddr, &len);
     CAddress addr;
     int nInbound = 0;
-    int nMaxInbound = nMaxConnections - (nMaxOutbound + nMaxFeeler);
+    int nMaxInbound = m_options.nMaxConnections - (m_options.nMaxOutbound + m_options.nMaxFeeler);
 
     if (hSocket != INVALID_SOCKET) {
         if (!addr.SetSockAddr((const struct sockaddr*)&sockaddr)) {
@@ -717,7 +710,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     }
 
     // A Tor inbound peer's address is the Tor daemon's, not its own, so -whitelist ranges don't apply.
-    bool whitelisted = hListenSocket.whitelisted || (!hListenSocket.onion && IsWhitelistedRange(addr));
+    bool whitelisted = hListenSocket.whitelisted || (!hListenSocket.onion && m_options.FindWhitelistedRange(addr));
     {
         LOCK(cs_vNodes);
         for (const CNode* pnode : vNodes) {
@@ -780,7 +773,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     uint64_t nonce = GetDeterministicRandomizer(RANDOMIZER_ID_LOCALHOSTNONCE).Write(id).Finalize();
     CAddress addr_bind = GetBindAddress(hSocket);
 
-    CNode* pnode = new CNode(id, nLocalServices, hSocket, addr, CalculateKeyedNetGroup(addr), nonce, addr_bind, "", true);
+    CNode* pnode = new CNode(id, m_options.nLocalServices, hSocket, addr, CalculateKeyedNetGroup(addr), nonce, addr_bind, "", true);
     pnode->AddRef();
     pnode->fWhitelisted = whitelisted;
     // Set only here: a peer discouraged later in its session is disconnected
@@ -1031,7 +1024,7 @@ void CConnman::ThreadSocketHandler()
                             LOCK(pnode->cs_vProcessMsg);
                             pnode->vProcessMsg.splice(pnode->vProcessMsg.end(), pnode->vRecvMsg, pnode->vRecvMsg.begin(), it);
                             pnode->nProcessQueueSize += nSizeAdded;
-                            pnode->fPauseRecv = pnode->nProcessQueueSize > nReceiveFloodSize;
+                            pnode->fPauseRecv = pnode->nProcessQueueSize > m_options.nReceiveFloodSize;
                         }
                         WakeMessageHandler();
                     }
@@ -1126,7 +1119,7 @@ void CConnman::ThreadDNSAddressSeed()
     //  creating fewer identifying DNS requests, reduces trust by giving seeds
     //  less influence on the network topology, and reduces traffic to the seeds.
     if ((addrman.size() > 0) &&
-        !m_force_dns_seed) {
+        !m_options.force_dns_seed) {
         if (!interruptNet.sleep_for(std::chrono::seconds(11)))
             return;
 
@@ -1257,12 +1250,13 @@ int CConnman::GetExtraOutboundCount()
             }
         }
     }
-    return std::max(nOutbound - nMaxOutbound, 0);
+    return std::max(nOutbound - m_options.nMaxOutbound, 0);
 }
 
-void CConnman::ThreadOpenConnections(const std::vector<std::string> connect)
+void CConnman::ThreadOpenConnections()
 {
     // Connect to specific addresses
+    const std::vector<std::string>& connect = m_options.m_specified_outgoing;
     if (!connect.empty())
     {
         for (int64_t nLoop = 0;; nLoop++)
@@ -1348,7 +1342,7 @@ void CConnman::ThreadOpenConnections(const std::vector<std::string> connect)
         //
         bool fFeeler = false;
 
-        if (nOutbound >= nMaxOutbound && !GetTryNewOutboundPeer()) {
+        if (nOutbound >= m_options.nMaxOutbound && !GetTryNewOutboundPeer()) {
             int64_t nTime = GetTimeMicros(); // The current time right now (in microseconds).
             if (nTime > nNextFeeler) {
                 nNextFeeler = PoissonNextSend(nTime, FEELER_INTERVAL);
@@ -1416,7 +1410,7 @@ void CConnman::ThreadOpenConnections(const std::vector<std::string> connect)
                 LogPrint(BCLog::NET, "Making feeler connection to %s\n", addrConnect.ToString());
             }
 
-            OpenNetworkConnection(addrConnect, (int)setConnected.size() >= std::min(nMaxConnections - 1, 2), &grant, nullptr, false, fFeeler);
+            OpenNetworkConnection(addrConnect, (int)setConnected.size() >= std::min(m_options.nMaxConnections - 1, 2), &grant, nullptr, false, fFeeler);
         }
     }
 }
@@ -1677,19 +1671,21 @@ void CConnman::SetNetworkActive(bool active)
     }
 }
 
-CConnman::CConnman(uint64_t nSeed0In, uint64_t nSeed1In) : nSeed0(nSeed0In), nSeed1(nSeed1In)
+CConnman::CConnman(const OptionsBuilder& builder, uint64_t nSeed0In, uint64_t nSeed1In, CClientUIInterface* ui_interface)
+    : m_options(builder.BuildConnmanOptions()), clientInterface(ui_interface), nSeed0(nSeed0In), nSeed1(nSeed1In)
 {
     fNetworkActive = true;
     setBannedIsDirty = false;
     fAddressesInitialized = false;
     nLastNodeId = 0;
-    nSendBufferMaxSize = 0;
-    nReceiveFloodSize = 0;
     flagInterruptMsgProc = false;
     SetTryNewOutboundPeer(false);
 
-    Options connOptions;
-    Init(connOptions);
+    {
+        LOCK(cs_vAddedNodes);
+        vAddedNodes = m_options.m_added_nodes;
+    }
+    if (m_options.tor_control) m_tor_control = std::make_unique<TorControl>(*m_options.tor_control);
 }
 
 NodeId CConnman::GetNewNodeId()
@@ -1711,24 +1707,24 @@ bool CConnman::Bind(const CService &addr, unsigned int flags) {
     return true;
 }
 
-bool CConnman::InitBinds(const Options& options, bool& onion_target_bound) {
+bool CConnman::InitBinds(bool& onion_target_bound) {
     bool fBound = false;
-    onion_target_bound = !options.onion_service_target;
+    onion_target_bound = !m_options.onion_service_target;
     const auto bind = [&](const CService& addr, unsigned int flags) {
         const bool bound = Bind(addr, flags);
-        if (bound && options.onion_service_target == addr) onion_target_bound = true;
+        if (bound && m_options.onion_service_target == addr) onion_target_bound = true;
         fBound |= bound;
     };
-    for (const auto& addrBind : options.vBinds) {
+    for (const auto& addrBind : m_options.vBinds) {
         bind(addrBind, (BF_EXPLICIT | BF_REPORT_ERROR));
     }
-    for (const auto& addrBind : options.vWhiteBinds) {
+    for (const auto& addrBind : m_options.vWhiteBinds) {
         bind(addrBind, (BF_EXPLICIT | BF_REPORT_ERROR | BF_WHITELIST));
     }
-    for (const auto& addrBind : options.onion_binds) {
+    for (const auto& addrBind : m_options.onion_binds) {
         bind(addrBind, (BF_EXPLICIT | BF_REPORT_ERROR | BF_ONION));
     }
-    if (options.bind_on_any) {
+    if (m_options.bind_on_any) {
         struct in_addr inaddr_any;
         inaddr_any.s_addr = INADDR_ANY;
         struct in6_addr inaddr6_any = IN6ADDR_ANY_INIT;
@@ -1744,9 +1740,12 @@ bool CConnman::InitBinds(const Options& options, bool& onion_target_bound) {
     return fBound;
 }
 
-bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
+bool CConnman::Start(CScheduler& scheduler, NetEventsInterface* msgproc)
 {
-    Init(connOptions);
+    m_msgproc = msgproc;
+
+    if (m_options.upnp) m_port_mapper.Start();
+    if (m_tor_control) m_tor_control->Start();
 
     {
         LOCK(cs_totalBytesRecv);
@@ -1760,7 +1759,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     }
 
     bool onion_target_bound = true;
-    if (fListen && !InitBinds(connOptions, onion_target_bound)) {
+    if (fListen && !InitBinds(onion_target_bound)) {
         if (clientInterface) {
             clientInterface->ThreadSafeMessageBox(
                 _("Failed to listen on any port. Use -listen=0 if you want this."),
@@ -1772,13 +1771,13 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     if (!onion_target_bound) {
         if (clientInterface) {
             clientInterface->ThreadSafeMessageBox(
-                strprintf(_("Failed to listen on %s, where Tor forwards the onion service. Free that port, give the onion bind another one with -bind=<addr>:<port>=onion, or use -listenonion=0."), connOptions.onion_service_target->ToStringIPPort()),
+                strprintf(_("Failed to listen on %s, where Tor forwards the onion service. Free that port, give the onion bind another one with -bind=<addr>:<port>=onion, or use -listenonion=0."), m_options.onion_service_target->ToStringIPPort()),
                 "", CClientUIInterface::MSG_ERROR);
         }
         return false;
     }
 
-    for (const auto& strDest : connOptions.vSeedNodes) {
+    for (const auto& strDest : m_options.vSeedNodes) {
         AddOneShot(strDest);
     }
 
@@ -1824,11 +1823,11 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
 
     if (semOutbound == nullptr) {
         // initialize semaphore
-        semOutbound = MakeUnique<CSemaphore>(std::min((nMaxOutbound + nMaxFeeler), nMaxConnections));
+        semOutbound = MakeUnique<CSemaphore>(std::min((m_options.nMaxOutbound + m_options.nMaxFeeler), m_options.nMaxConnections));
     }
     if (semAddnode == nullptr) {
         // initialize semaphore
-        semAddnode = MakeUnique<CSemaphore>(nMaxAddnode);
+        semAddnode = MakeUnique<CSemaphore>(m_options.nMaxAddnode);
     }
 
     //
@@ -1847,7 +1846,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     // Send and receive from sockets, accept connections
     threadSocketHandler = std::thread(&TraceThread, "net", std::bind(&CConnman::ThreadSocketHandler, this));
 
-    if (!m_dns_seed)
+    if (!m_options.dns_seed)
         LogPrintf("DNS seeding disabled\n");
     else
         threadDNSAddressSeed = std::thread(&TraceThread, "dnsseed", std::bind(&CConnman::ThreadDNSAddressSeed, this));
@@ -1855,7 +1854,7 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     // Initiate outbound connections from -addnode
     threadOpenAddedConnections = std::thread(&TraceThread, "addcon", std::bind(&CConnman::ThreadOpenAddedConnections, this));
 
-    if (connOptions.m_use_addrman_outgoing && !connOptions.m_specified_outgoing.empty()) {
+    if (m_options.m_use_addrman_outgoing && !m_options.m_specified_outgoing.empty()) {
         if (clientInterface) {
             clientInterface->ThreadSafeMessageBox(
                 _("Cannot provide specific connections and have addrman find outgoing connections at the same."),
@@ -1863,8 +1862,8 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
         }
         return false;
     }
-    if (connOptions.m_use_addrman_outgoing || !connOptions.m_specified_outgoing.empty())
-        threadOpenConnections = std::thread(&TraceThread, "opencon", std::bind(&CConnman::ThreadOpenConnections, this, connOptions.m_specified_outgoing));
+    if (m_options.m_use_addrman_outgoing || !m_options.m_specified_outgoing.empty())
+        threadOpenConnections = std::thread(&TraceThread, "opencon", std::bind(&CConnman::ThreadOpenConnections, this));
 
     // Process messages
     threadMessageHandler = std::thread(&TraceThread, "msghand", std::bind(&CConnman::ThreadMessageHandler, this));
@@ -1890,8 +1889,20 @@ public:
 }
 instance_of_cnetcleanup;
 
+void CConnman::MapPort(bool use_upnp)
+{
+    if (use_upnp) {
+        m_port_mapper.Start();
+    } else {
+        m_port_mapper.Interrupt();
+        m_port_mapper.Stop();
+    }
+}
+
 void CConnman::Interrupt()
 {
+    if (m_tor_control) m_tor_control->Interrupt();
+    m_port_mapper.Interrupt();
     {
         std::lock_guard<std::mutex> lock(mutexMsgProc);
         flagInterruptMsgProc = true;
@@ -1902,13 +1913,13 @@ void CConnman::Interrupt()
     InterruptSocks5(true);
 
     if (semOutbound) {
-        for (int i=0; i<(nMaxOutbound + nMaxFeeler); i++) {
+        for (int i=0; i<(m_options.nMaxOutbound + m_options.nMaxFeeler); i++) {
             semOutbound->post();
         }
     }
 
     if (semAddnode) {
-        for (int i=0; i<nMaxAddnode; i++) {
+        for (int i=0; i<m_options.nMaxAddnode; i++) {
             semAddnode->post();
         }
     }
@@ -1916,6 +1927,8 @@ void CConnman::Interrupt()
 
 void CConnman::Stop()
 {
+    m_port_mapper.Stop();
+    if (m_tor_control) m_tor_control->Stop();
     if (threadMessageHandler.joinable())
         threadMessageHandler.join();
     if (threadOpenConnections.joinable())
@@ -2080,7 +2093,7 @@ void CConnman::RecordBytesSent(uint64_t bytes)
     nTotalBytesSent += bytes;
 
     uint64_t now = GetTime();
-    if (nMaxOutboundCycleStartTime + nMaxOutboundTimeframe < now)
+    if (nMaxOutboundCycleStartTime + m_options.nMaxOutboundTimeframe < now)
     {
         // timeframe expired, reset cycle
         nMaxOutboundCycleStartTime = now;
@@ -2091,54 +2104,34 @@ void CConnman::RecordBytesSent(uint64_t bytes)
     nMaxOutboundTotalBytesSentInCycle += bytes;
 }
 
-void CConnman::SetMaxOutboundTarget(uint64_t limit)
+uint64_t CConnman::GetMaxOutboundTarget() const
 {
-    LOCK(cs_totalBytesSent);
-    nMaxOutboundLimit = limit;
+    return m_options.nMaxOutboundLimit;
 }
 
-uint64_t CConnman::GetMaxOutboundTarget()
+uint64_t CConnman::GetMaxOutboundTimeframe() const
 {
-    LOCK(cs_totalBytesSent);
-    return nMaxOutboundLimit;
-}
-
-uint64_t CConnman::GetMaxOutboundTimeframe()
-{
-    LOCK(cs_totalBytesSent);
-    return nMaxOutboundTimeframe;
+    return m_options.nMaxOutboundTimeframe;
 }
 
 uint64_t CConnman::GetMaxOutboundTimeLeftInCycle()
 {
     LOCK(cs_totalBytesSent);
-    if (nMaxOutboundLimit == 0)
+    if (m_options.nMaxOutboundLimit == 0)
         return 0;
 
     if (nMaxOutboundCycleStartTime == 0)
-        return nMaxOutboundTimeframe;
+        return m_options.nMaxOutboundTimeframe;
 
-    uint64_t cycleEndTime = nMaxOutboundCycleStartTime + nMaxOutboundTimeframe;
+    uint64_t cycleEndTime = nMaxOutboundCycleStartTime + m_options.nMaxOutboundTimeframe;
     uint64_t now = GetTime();
     return (cycleEndTime < now) ? 0 : cycleEndTime - GetTime();
-}
-
-void CConnman::SetMaxOutboundTimeframe(uint64_t timeframe)
-{
-    LOCK(cs_totalBytesSent);
-    if (nMaxOutboundTimeframe != timeframe)
-    {
-        // reset measure-cycle in case of changing
-        // the timeframe
-        nMaxOutboundCycleStartTime = GetTime();
-    }
-    nMaxOutboundTimeframe = timeframe;
 }
 
 bool CConnman::OutboundTargetReached(bool historicalBlockServingLimit, uint32_t max_block_size)
 {
     LOCK(cs_totalBytesSent);
-    if (nMaxOutboundLimit == 0)
+    if (m_options.nMaxOutboundLimit == 0)
         return false;
 
     if (historicalBlockServingLimit)
@@ -2146,10 +2139,10 @@ bool CConnman::OutboundTargetReached(bool historicalBlockServingLimit, uint32_t 
         // keep a large enough buffer to at least relay each block once
         uint64_t timeLeftInCycle = GetMaxOutboundTimeLeftInCycle();
         uint64_t buffer = timeLeftInCycle / 600 * max_block_size;
-        if (buffer >= nMaxOutboundLimit || nMaxOutboundTotalBytesSentInCycle >= nMaxOutboundLimit - buffer)
+        if (buffer >= m_options.nMaxOutboundLimit || nMaxOutboundTotalBytesSentInCycle >= m_options.nMaxOutboundLimit - buffer)
             return true;
     }
-    else if (nMaxOutboundTotalBytesSentInCycle >= nMaxOutboundLimit)
+    else if (nMaxOutboundTotalBytesSentInCycle >= m_options.nMaxOutboundLimit)
         return true;
 
     return false;
@@ -2158,10 +2151,10 @@ bool CConnman::OutboundTargetReached(bool historicalBlockServingLimit, uint32_t 
 uint64_t CConnman::GetOutboundTargetBytesLeft()
 {
     LOCK(cs_totalBytesSent);
-    if (nMaxOutboundLimit == 0)
+    if (m_options.nMaxOutboundLimit == 0)
         return 0;
 
-    return (nMaxOutboundTotalBytesSentInCycle >= nMaxOutboundLimit) ? 0 : nMaxOutboundLimit - nMaxOutboundTotalBytesSentInCycle;
+    return (nMaxOutboundTotalBytesSentInCycle >= m_options.nMaxOutboundLimit) ? 0 : m_options.nMaxOutboundLimit - nMaxOutboundTotalBytesSentInCycle;
 }
 
 uint64_t CConnman::GetTotalBytesRecv()
@@ -2178,10 +2171,10 @@ uint64_t CConnman::GetTotalBytesSent()
 
 ServiceFlags CConnman::GetLocalServices() const
 {
-    return nLocalServices;
+    return m_options.nLocalServices;
 }
 
-unsigned int CConnman::GetReceiveFloodSize() const { return nReceiveFloodSize; }
+unsigned int CConnman::GetReceiveFloodSize() const { return m_options.nReceiveFloodSize; }
 
 bool CConnman::NodeFullyConnected(const CNode* pnode)
 {
@@ -2220,7 +2213,7 @@ void CConnman::PushMessage(CNode* pnode, CSerializedNetMsg&& msg)
         pnode->mapSendBytesPerMsgCmd[msg.command] += nTotalSize;
         pnode->nSendSize += nTotalSize;
 
-        if (pnode->nSendSize > nSendBufferMaxSize)
+        if (pnode->nSendSize > m_options.nSendBufferMaxSize)
             pnode->fPauseSend = true;
         pnode->vSendMsg.push_back(std::move(serializedHeader));
         if (nMessageSize)
