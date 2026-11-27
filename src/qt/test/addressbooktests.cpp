@@ -105,7 +105,7 @@ void TestAddAddressesToSendBook()
 
     // Initialize relevant QT models.
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
-    NodeArgsManager node_args(gArgs);
+    NodeArgsManager node_args;
     auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
     AddWallet(wallet);

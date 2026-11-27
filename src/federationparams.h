@@ -16,6 +16,8 @@
 #include <filesystempaths.h>
 #include <util.h>
 
+class ArgsManager;
+
 struct SeedSpec6 {
     uint8_t addr[16];
     uint16_t port;

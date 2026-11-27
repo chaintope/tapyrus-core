@@ -66,17 +66,17 @@ static CFeeRate blockMinFeeRate = CFeeRate(DEFAULT_BLOCK_MIN_TX_FEE);
 
 BlockAssembler MinerTestingSetup::AssemblerForTest() {
     // The next block's full size limit, and the default -blockmintxfee (blockMinFeeRate above).
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-blockmaxsize", std::to_string(m_node.chainman->RulesLatest().MaxBlockSize()));
-    const PolicySettings policy(TestOptionsBuilder::Policy(NodeArgsManager(args)));
+    const PolicySettings policy(TestOptionsBuilder::Policy(args));
     return BlockAssembler(*m_node.chainman, policy);
 }
 
 BlockAssembler::Options MinerTestingSetup::OptionsWithMaxSize(const std::string& max_size)
 {
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-blockmaxsize", max_size);
-    const PolicySettings policy(TestOptionsBuilder::Policy(NodeArgsManager(args)));
+    const PolicySettings policy(TestOptionsBuilder::Policy(args));
     return BlockAssembler::Options(policy, *m_node.chainman);
 }
 

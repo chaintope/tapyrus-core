@@ -12,6 +12,7 @@
 #include <eccverifyhandle.h>
 #include <fs.h>
 #include <key.h>
+#include <nodeargsmanager.h>
 #include <nodecontext.h>
 #include <blockfilemanager.h>
 #include <policy/policysettings.h>
@@ -57,12 +58,12 @@ std::string getTestGenesisBlockHex(const CPubKey& aggregatePubkey,
 void writeTestGenesisBlockToFile(const fs::path& genesisFile);
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof);
 
-/** Selects the federation params and file paths from gArgs, as tapyrusd does once its config file is read. */
+/** Selects the federation params and file paths from args, as tapyrusd does once its config file is read. */
 class TestFederationParams
 {
 public:
     //! @throws std::runtime_error for a -networkid out of range.
-    static void Select(TAPYRUS_OP_MODE mode);
+    static void Select(ArgsManager& args, TAPYRUS_OP_MODE mode);
 };
 // define an implicit conversion here so that uint256 may be used directly in BOOST_CHECK_*
 std::ostream& operator<<(std::ostream& os, const uint256& num);
@@ -72,6 +73,8 @@ std::ostream& operator<<(std::ostream& os, const uint256& num);
  */
 struct BasicTestingSetup {
     ECCVerifyHandle globalVerifyHandle;
+    //! This test's arguments, which it builds the components' options from.
+    NodeArgsManager m_args;
     NodeContext m_node;
 
     explicit BasicTestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD);

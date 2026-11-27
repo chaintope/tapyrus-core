@@ -9,6 +9,7 @@
 #include <outputtype.h>
 #include <policy/policysettings.h>
 #include <util.h>
+#include <utilargs.h>
 #include <utilmoneystr.h>
 #include <validation.h>
 #include <wallet/rpcwallet.h>

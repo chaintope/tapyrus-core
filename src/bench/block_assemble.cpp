@@ -82,8 +82,9 @@ static void AssembleBlock(benchmark::State& state)
 {
     // Switch to dev so we can mine faster
     SelectParams(TAPYRUS_OP_MODE::DEV);
-    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::DEV));
-    SelectFederationParams(TAPYRUS_OP_MODE::DEV, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::DEV), {}, gArgs.BuildFileSystemPaths());
+    // The data directory bench_tapyrus selected, with the DEV network's directory below it.
+    const FileSystemPaths paths = FederationParams().Paths();
+    SelectFederationParams(TAPYRUS_OP_MODE::DEV, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::DEV), {}, paths);
     FederationParams().Paths().CreateDirectories();
     writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
     // Before the manager, which refers to them, so they are destroyed after it.

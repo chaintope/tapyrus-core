@@ -8,6 +8,7 @@
 
 #include <tinyformat.h>
 #include <util.h>
+#include <utilargs.h>
 #include <utilmemory.h>
 #include <utilstrencodings.h>
 #include <tapyrusmodes.h>

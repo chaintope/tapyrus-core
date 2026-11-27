@@ -228,8 +228,6 @@ public:
     void ClearOverrideArgs() { LOCK(cs_args); m_override_args.clear(); }
 };
 
-extern ArgsManager gArgs;
-
 /**
  * @return true if help has been requested via a command-line arg
  */

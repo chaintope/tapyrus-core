@@ -25,13 +25,13 @@ BOOST_FIXTURE_TEST_SUITE(policysettings_tests, BasicTestingSetup)
 /** Builds settings from the given options alone and returns its error, or "" if it starts. */
 static std::string StartupError(const std::vector<std::pair<std::string, std::string>>& options)
 {
-    ArgsManager args;
+    NodeArgsManager args;
     for (const auto& option : options) {
         args.ForceSetArg(option.first, option.second);
     }
     PolicySettings::Options policy_options;
     std::string error;
-    NodeArgsManager(args).BuildPolicyOptions(policy_options, error);
+    args.BuildPolicyOptions(policy_options, error);
     return error;
 }
 
@@ -101,39 +101,39 @@ BOOST_AUTO_TEST_CASE(new_option_ranges)
 BOOST_AUTO_TEST_CASE(max_standard_tx_size_capped_at_block_size)
 {
     // The fixture's history has the genesis block size limit, 1,000,000 bytes.
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-maxstandardtxsize", "4000000");
-    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(NodeArgsManager(args))).MaxStandardTxSize(MaxBlockSize()), ConsensusConstants::MAX_BLOCK_SIZE);
+    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(args)).MaxStandardTxSize(MaxBlockSize()), ConsensusConstants::MAX_BLOCK_SIZE);
     args.ForceSetArg("-maxstandardtxsize", "500000");
-    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(NodeArgsManager(args))).MaxStandardTxSize(MaxBlockSize()), 500000U);
+    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(args)).MaxStandardTxSize(MaxBlockSize()), 500000U);
 }
 
 BOOST_AUTO_TEST_CASE(min_standard_tx_size_checked_against_capped_max)
 {
     // Within the uncapped -maxstandardtxsize, so accepted at start; above the 1,000,000-byte block size limit.
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-maxstandardtxsize", "4000000");
     args.ForceSetArg("-minstandardtxsize", "2000000");
-    const PolicySettings tooLarge(TestOptionsBuilder::Policy(NodeArgsManager(args)));
+    const PolicySettings tooLarge(TestOptionsBuilder::Policy(args));
     BOOST_CHECK_EQUAL(tooLarge.CheckMinStandardTxSize(MaxBlockSize()), "-minstandardtxsize value 2000000 is above the largest standard transaction size 1000000 (-maxstandardtxsize, capped at the block size limit)");
     BOOST_CHECK_EQUAL(tooLarge.MinStandardTxSize(MaxBlockSize()), ConsensusConstants::MAX_BLOCK_SIZE);
 
     args.ForceSetArg("-minstandardtxsize", "1000000");
-    const PolicySettings atLimit(TestOptionsBuilder::Policy(NodeArgsManager(args)));
+    const PolicySettings atLimit(TestOptionsBuilder::Policy(args));
     BOOST_CHECK_EQUAL(atLimit.CheckMinStandardTxSize(MaxBlockSize()), "");
     BOOST_CHECK_EQUAL(atLimit.MinStandardTxSize(MaxBlockSize()), 1000000U);
 }
 
 BOOST_AUTO_TEST_CASE(max_orphan_tx_size_capped_at_max_standard_tx_size)
 {
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-maxorphantxsize", "200000");
-    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(NodeArgsManager(args))).MaxOrphanTxSize(MaxBlockSize()), DEFAULT_MAX_STANDARD_TX_SIZE);
+    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(args)).MaxOrphanTxSize(MaxBlockSize()), DEFAULT_MAX_STANDARD_TX_SIZE);
     args.ForceSetArg("-maxorphantxsize", "50000");
-    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(NodeArgsManager(args))).MaxOrphanTxSize(MaxBlockSize()), 50000U);
+    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(args)).MaxOrphanTxSize(MaxBlockSize()), 50000U);
     // Independent of -maxstandardtxsize below it.
     args.ForceSetArg("-maxstandardtxsize", "1000000");
-    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(NodeArgsManager(args))).MaxOrphanTxSize(MaxBlockSize()), 50000U);
+    BOOST_CHECK_EQUAL(PolicySettings(TestOptionsBuilder::Policy(args)).MaxOrphanTxSize(MaxBlockSize()), 50000U);
 }
 
 BOOST_AUTO_TEST_CASE(bare_multisig_options)

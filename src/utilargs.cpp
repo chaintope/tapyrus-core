@@ -17,8 +17,6 @@
 #include <fstream>
 #include <stdexcept>
 
-ArgsManager gArgs;
-
 /**
  * Interpret a string argument as a boolean.
  *

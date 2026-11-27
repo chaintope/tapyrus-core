@@ -7,6 +7,7 @@
 #include <clientversion.h>
 #include <eccverifyhandle.h>
 #include <util.h>
+#include <utilargs.h>
 #include <federationparams.h>
 #include <networkselection.h>
 #include <genesisblock.h>
@@ -23,51 +24,51 @@
 
 static const int CONTINUE_EXECUTION=-1;
 
-static void SetupTapyrusGenesisArgs()
+static void SetupTapyrusGenesisArgs(ArgsManager& argsman)
 {
-    gArgs.AddArg("-?", "This help message", false, OptionsCategory::OPTIONS);
-    SetupFederationParamsOptions(gArgs);
+    argsman.AddArg("-?", "This help message", false, OptionsCategory::OPTIONS);
+    SetupFederationParamsOptions(argsman);
 
     // Signed Blocks options
-    gArgs.AddArg("-signblockpubkey=<pubkey>", "Sets the aggregate public key for Signed Blocks", false, OptionsCategory::GENESIS);
-    gArgs.AddArg("-signblockprivatekey=<privatekey-WIF>", "Optional. Sets the aggregate private key in WIF to be used to sign genesis block. If it is not set, this command creates no proof in genesis block.", false, OptionsCategory::GENESIS);
+    argsman.AddArg("-signblockpubkey=<pubkey>", "Sets the aggregate public key for Signed Blocks", false, OptionsCategory::GENESIS);
+    argsman.AddArg("-signblockprivatekey=<privatekey-WIF>", "Optional. Sets the aggregate private key in WIF to be used to sign genesis block. If it is not set, this command creates no proof in genesis block.", false, OptionsCategory::GENESIS);
 
     // Genesis Block options
-    gArgs.AddArg("-time=<time>", "Specify genesis block time as UNIX Time. If this don't set, use current time.", false, OptionsCategory::GENESIS);
-    gArgs.AddArg("-address=<pay_to_address>", "Optional. Specify coinbase script pay to address.", false, OptionsCategory::GENESIS);
+    argsman.AddArg("-time=<time>", "Specify genesis block time as UNIX Time. If this don't set, use current time.", false, OptionsCategory::GENESIS);
+    argsman.AddArg("-address=<pay_to_address>", "Optional. Specify coinbase script pay to address.", false, OptionsCategory::GENESIS);
 
     // Dev mode option
-    gArgs.AddArg("-dev", "Specify dev environment.", false, OptionsCategory::GENESIS);
-    gArgs.AddArg("-generatekey", "Generate a public key, private key pair in dev mode.", false, OptionsCategory::GENESIS);
+    argsman.AddArg("-dev", "Specify dev environment.", false, OptionsCategory::GENESIS);
+    argsman.AddArg("-generatekey", "Generate a public key, private key pair in dev mode.", false, OptionsCategory::GENESIS);
 
     // Hidden
-    gArgs.AddArg("-h", "", false, OptionsCategory::HIDDEN);
-    gArgs.AddArg("-help", "", false, OptionsCategory::HIDDEN);
+    argsman.AddArg("-h", "", false, OptionsCategory::HIDDEN);
+    argsman.AddArg("-help", "", false, OptionsCategory::HIDDEN);
 }
 
 //
 // This function returns either one of EXIT_ codes when it's expected to stop the process or
 // CONTINUE_EXECUTION when it's expected to continue further.
 //
-static int AppInit(int argc, char* argv[])
+static int AppInit(ArgsManager& argsman, int argc, char* argv[])
 {
     //
     // Parameters
     //
-    SetupTapyrusGenesisArgs();
+    SetupTapyrusGenesisArgs(argsman);
     std::string error;
-    if (!gArgs.ParseParameters(argc, argv, error)) {
+    if (!argsman.ParseParameters(argc, argv, error)) {
         fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
 
-    if (argc < 2 || HelpRequested(gArgs)) {
+    if (argc < 2 || HelpRequested(argsman)) {
         // First part of help message is specific to this utility
         std::string strUsage = PACKAGE_NAME " tapyrus-genesis utility version " + FormatFullVersion() + "\n\n" +
                                "Usage:   tapyrus-genesis [options]\n" +
                                "         Create hex-encoded tapyrus genesis block\n" +
                                "\n";
-        strUsage += gArgs.GetHelpMessage();
+        strUsage += argsman.GetHelpMessage();
 
         fprintf(stdout, "%s", strUsage.c_str());
 
@@ -79,7 +80,7 @@ static int AppInit(int argc, char* argv[])
     }
 
     // Check for -dev parameter (Params() calls are only valid after this clause)
-    if (!NetworkSelection::Select(gArgs, error)) {
+    if (!NetworkSelection::Select(argsman, error)) {
         fprintf(stderr, "Error: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
@@ -127,7 +128,7 @@ static int generateGenesis(CPubKey aggpubkey, CKey& privatekey, long long blockT
     return EXIT_SUCCESS;
 }
 
-static int CommandLine()
+static int CommandLine(const ArgsManager& argsman)
 {
     // This is for using CKey.sign().
     ECC_Start();
@@ -135,8 +136,8 @@ static int CommandLine()
     // This is for using CPubKey.verify(), and IsFullyValid() below.
     ECCVerifyHandle globalVerifyHandle;
 
-    auto generateKey = gArgs.GetBoolArg("-generatekey", false);
-    if(generateKey && gArgs.GetChainMode() != TAPYRUS_OP_MODE::DEV)
+    auto generateKey = argsman.GetBoolArg("-generatekey", false);
+    if(generateKey && argsman.GetChainMode() != TAPYRUS_OP_MODE::DEV)
     {
         fprintf(stderr, "Error: generateKey is supported only in DEV mode.\n");
         return EXIT_FAILURE;
@@ -144,7 +145,7 @@ static int CommandLine()
 
     CPubKey aggpubkey;
     try {
-        std::string pubkey = gArgs.GetArg("-signblockpubkey", "");
+        std::string pubkey = argsman.GetArg("-signblockpubkey", "");
         if(pubkey.size())
         {
             std::vector<unsigned char> key( ParseHex(pubkey) );
@@ -165,7 +166,7 @@ static int CommandLine()
         return EXIT_FAILURE;
     }
 
-    std::string wif = gArgs.GetArg("-signblockprivatekey", "");
+    std::string wif = argsman.GetArg("-signblockprivatekey", "");
     CKey privatekey(DecodeSecret(wif));
     if(wif.size() && !privatekey.IsValid())
     {
@@ -179,12 +180,12 @@ static int CommandLine()
         return EXIT_FAILURE;
     }
 
-    auto blockTime = gArgs.GetArg("-time", 0);
+    auto blockTime = argsman.GetArg("-time", 0);
     if(!blockTime) {
         blockTime = time(0);
     }
 
-    auto payToAddress = gArgs.GetArg("-address", "");
+    auto payToAddress = argsman.GetArg("-address", "");
      if(payToAddress.size() && !IsValidDestinationString(payToAddress)) {
          fprintf(stderr, "Error: Invalid address specified in -address option.\n");
          return EXIT_FAILURE;
@@ -201,8 +202,9 @@ int main(int argc, char* argv[])
 {
     SetupEnvironment();
 
+    ArgsManager argsman;
     try {
-        int ret = AppInit(argc, argv);
+        int ret = AppInit(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }
@@ -216,7 +218,7 @@ int main(int argc, char* argv[])
 
     int ret = EXIT_FAILURE;
     try {
-        ret = CommandLine();
+        ret = CommandLine(argsman);
     }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, "CommandLine()");

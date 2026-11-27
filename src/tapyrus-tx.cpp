@@ -25,6 +25,7 @@
 #include <script/signaturedata.h>
 #include <univalue.h>
 #include <util.h>
+#include <utilargs.h>
 #include <utilmoneystr.h>
 #include <utilstrencodings.h>
 
@@ -40,76 +41,76 @@ static std::map<std::string,UniValue> registers;
 static const int CONTINUE_EXECUTION=-1;
 
 
-static void SetupBitcoinTxArgs()
+static void SetupBitcoinTxArgs(ArgsManager& argsman)
 {
-    gArgs.AddArg("-?", "This help message", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-create", "Create new, empty TX.", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-json", "Select JSON output", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-txid", "Output only the hex-encoded transaction id of the resultant transaction.", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-scheme=ECDSA/SCHNORR", "Signature scheme to be used to sign this transction", false, OptionsCategory::OPTIONS);
-    SetupFederationParamsOptions(gArgs);
+    argsman.AddArg("-?", "This help message", false, OptionsCategory::OPTIONS);
+    argsman.AddArg("-create", "Create new, empty TX.", false, OptionsCategory::OPTIONS);
+    argsman.AddArg("-json", "Select JSON output", false, OptionsCategory::OPTIONS);
+    argsman.AddArg("-txid", "Output only the hex-encoded transaction id of the resultant transaction.", false, OptionsCategory::OPTIONS);
+    argsman.AddArg("-scheme=ECDSA/SCHNORR", "Signature scheme to be used to sign this transction", false, OptionsCategory::OPTIONS);
+    SetupFederationParamsOptions(argsman);
 
-    gArgs.AddArg("delin=N", "Delete input N from TX", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("delout=N", "Delete output N from TX", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("in=TXID:VOUT(:SEQUENCE_NUMBER)", "Add input to TX", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("locktime=N", "Set TX lock time to N", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("nversion=N", "Set TX version to N", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("outaddr=VALUE:ADDRESS", "Add address-based output to TX", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("outdata=[VALUE:]DATA", "Add data-based output to TX", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("outmultisig=VALUE:REQUIRED:PUBKEYS:PUBKEY1:PUBKEY2:....[:FLAGS]", "Add Pay To n-of-m Multi-sig output to TX. n = REQUIRED, m = PUBKEYS. "
+    argsman.AddArg("delin=N", "Delete input N from TX", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("delout=N", "Delete output N from TX", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("in=TXID:VOUT(:SEQUENCE_NUMBER)", "Add input to TX", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("locktime=N", "Set TX lock time to N", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("nversion=N", "Set TX version to N", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("outaddr=VALUE:ADDRESS", "Add address-based output to TX", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("outdata=[VALUE:]DATA", "Add data-based output to TX", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("outmultisig=VALUE:REQUIRED:PUBKEYS:PUBKEY1:PUBKEY2:....[:FLAGS]", "Add Pay To n-of-m Multi-sig output to TX. n = REQUIRED, m = PUBKEYS. "
         "Optionally add the \"S\" flag to wrap the output in a pay-to-script-hash.", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("outpubkey=VALUE:PUBKEY[:FLAGS]", "Add pay-to-pubkey output to TX. "
+    argsman.AddArg("outpubkey=VALUE:PUBKEY[:FLAGS]", "Add pay-to-pubkey output to TX. "
         "Optionally add the \"S\" flag to wrap the output in a pay-to-script-hash.", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("outscript=VALUE:SCRIPT[:FLAGS]", "Add raw script output to TX. "
+    argsman.AddArg("outscript=VALUE:SCRIPT[:FLAGS]", "Add raw script output to TX. "
         "Optionally add the \"S\" flag to wrap the output in a pay-to-script-hash.", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("replaceable(=N)", "Set RBF opt-in sequence number for input N (if not provided, opt-in all available inputs)", false, OptionsCategory::COMMANDS);
-    gArgs.AddArg("sign=SIGHASH-FLAGS", "Add zero or more signatures to transaction. "
+    argsman.AddArg("replaceable(=N)", "Set RBF opt-in sequence number for input N (if not provided, opt-in all available inputs)", false, OptionsCategory::COMMANDS);
+    argsman.AddArg("sign=SIGHASH-FLAGS", "Add zero or more signatures to transaction. "
         "This command requires JSON registers:"
         "prevtxs=JSON object, "
         "privatekeys=JSON object. "
         "See signrawtransaction docs for format of sighash flags, JSON objects.", false, OptionsCategory::COMMANDS);
 
-    gArgs.AddArg("load=NAME:FILENAME", "Load JSON file FILENAME into register NAME", false, OptionsCategory::REGISTER_COMMANDS);
-    gArgs.AddArg("set=NAME:JSON-STRING", "Set register NAME to given JSON-STRING", false, OptionsCategory::REGISTER_COMMANDS);
+    argsman.AddArg("load=NAME:FILENAME", "Load JSON file FILENAME into register NAME", false, OptionsCategory::REGISTER_COMMANDS);
+    argsman.AddArg("set=NAME:JSON-STRING", "Set register NAME to given JSON-STRING", false, OptionsCategory::REGISTER_COMMANDS);
 
     // Hidden
-    gArgs.AddArg("-h", "", false, OptionsCategory::HIDDEN);
-    gArgs.AddArg("-help", "", false, OptionsCategory::HIDDEN);
+    argsman.AddArg("-h", "", false, OptionsCategory::HIDDEN);
+    argsman.AddArg("-help", "", false, OptionsCategory::HIDDEN);
 }
 
 //
 // This function returns either one of EXIT_ codes when it's expected to stop the process or
 // CONTINUE_EXECUTION when it's expected to continue further.
 //
-static int AppInitRawTx(int argc, char* argv[])
+static int AppInitRawTx(ArgsManager& argsman, int argc, char* argv[])
 {
     //
     // Parameters
     //
-    SetupBitcoinTxArgs();
+    SetupBitcoinTxArgs(argsman);
     std::string error;
-    if (!gArgs.ParseParameters(argc, argv, error)) {
+    if (!argsman.ParseParameters(argc, argv, error)) {
         fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
 
     // Check for -dev parameter (Params() calls are only valid after this clause)
     try {
-        SelectParams(gArgs.GetChainMode());
+        SelectParams(argsman.GetChainMode());
     } catch (const std::exception& e) {
         fprintf(stderr, "Error: %s\n", e.what());
         return EXIT_FAILURE;
     }
 
-    fCreateBlank = gArgs.GetBoolArg("-create", false);
+    fCreateBlank = argsman.GetBoolArg("-create", false);
 
-    if (argc < 2 || HelpRequested(gArgs)) {
+    if (argc < 2 || HelpRequested(argsman)) {
         // First part of help message is specific to this utility
         std::string strUsage = PACKAGE_NAME " tapyrus-tx utility version " + FormatFullVersion() + "\n\n" +
             "Usage:  tapyrus-tx [options] <hex-tx> [commands]  Update hex-encoded tapyrus transaction\n" +
             "or:     tapyrus-tx [options] -create [commands]   Create hex-encoded tapyrus transaction\n" +
             "\n";
-        strUsage += gArgs.GetHelpMessage();
+        strUsage += argsman.GetHelpMessage();
 
         fprintf(stdout, "%s", strUsage.c_str());
 
@@ -533,7 +534,7 @@ static CAmount AmountFromValue(const UniValue& value)
     return amount;
 }
 
-static void MutateTxSign(CMutableTransaction& tx, const std::string& flagStr)
+static void MutateTxSign(const ArgsManager& argsman, CMutableTransaction& tx, const std::string& flagStr)
 {
     int nHashType = SIGHASH_ALL;
     SignatureScheme scheme = SignatureScheme::ECDSA;
@@ -542,7 +543,7 @@ static void MutateTxSign(CMutableTransaction& tx, const std::string& flagStr)
         if (!findSighashFlags(nHashType, flagStr))
             throw std::runtime_error("unknown sighash flag/sign option");
 
-    const std::string schemeStr(gArgs.GetArg("-scheme", "ECDSA"));
+    const std::string schemeStr(argsman.GetArg("-scheme", "ECDSA"));
     if (schemeStr == "ECDSA" )
         scheme  = SignatureScheme::ECDSA;
     else if(schemeStr == "SCHNORR")
@@ -670,7 +671,7 @@ public:
     }
 };
 
-static void MutateTx(CMutableTransaction& tx, const std::string& command,
+static void MutateTx(const ArgsManager& argsman, CMutableTransaction& tx, const std::string& command,
                      const std::string& commandVal)
 {
     std::unique_ptr<Secp256k1Init> ecc;
@@ -705,7 +706,7 @@ static void MutateTx(CMutableTransaction& tx, const std::string& command,
 
     else if (command == "sign") {
         ecc.reset(new Secp256k1Init());
-        MutateTxSign(tx, commandVal);
+        MutateTxSign(argsman, tx, commandVal);
     }
 
     else if (command == "load")
@@ -741,11 +742,11 @@ static void OutputTxHex(const CTransaction& tx)
     fprintf(stdout, "%s\n", strHex.c_str());
 }
 
-static void OutputTx(const CTransaction& tx)
+static void OutputTx(const ArgsManager& argsman, const CTransaction& tx)
 {
-    if (gArgs.GetBoolArg("-json", false))
+    if (argsman.GetBoolArg("-json", false))
         OutputTxJSON(tx);
-    else if (gArgs.GetBoolArg("-txid", false))
+    else if (argsman.GetBoolArg("-txid", false))
         OutputTxHash(tx);
     else
         OutputTxHex(tx);
@@ -776,7 +777,7 @@ static std::string readStdin()
     return ret;
 }
 
-static int CommandLineRawTx(int argc, char* argv[])
+static int CommandLineRawTx(ArgsManager& argsman, int argc, char* argv[])
 {
     std::string strPrint;
     int nRet = 0;
@@ -819,10 +820,10 @@ static int CommandLineRawTx(int argc, char* argv[])
                 value = arg.substr(eqpos + 1);
             }
 
-            MutateTx(tx, key, value);
+            MutateTx(argsman, tx, key, value);
         }
 
-        OutputTx(tx);
+        OutputTx(argsman, tx);
     }
     catch (const std::exception& e) {
         strPrint = std::string("error: ") + e.what();
@@ -847,8 +848,9 @@ int main(int argc, char* argv[])
     // CPubKey, so the verification context must exist for every command.
     const ECCVerifyHandle ecc_verify_handle;
 
+    ArgsManager argsman;
     try {
-        int ret = AppInitRawTx(argc, argv);
+        int ret = AppInitRawTx(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }
@@ -862,7 +864,7 @@ int main(int argc, char* argv[])
 
     int ret = EXIT_FAILURE;
     try {
-        ret = CommandLineRawTx(argc, argv);
+        ret = CommandLineRawTx(argsman, argc, argv);
     }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, "CommandLineRawTx()");

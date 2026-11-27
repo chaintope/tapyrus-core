@@ -87,7 +87,7 @@ static std::string Translate(const char* psz)
     return QCoreApplication::translate("tapyrus-core", psz).toStdString();
 }
 
-static QString GetLangTerritory()
+static QString GetLangTerritory(const ArgsManager& args)
 {
     QSettings settings;
     // Get desired locale (e.g. "de_DE")
@@ -98,12 +98,12 @@ static QString GetLangTerritory()
     if(!lang_territory_qsettings.isEmpty())
         lang_territory = lang_territory_qsettings;
     // 3) -lang command line argument
-    lang_territory = QString::fromStdString(gArgs.GetArg("-lang", lang_territory.toStdString()));
+    lang_territory = QString::fromStdString(args.GetArg("-lang", lang_territory.toStdString()));
     return lang_territory;
 }
 
 /** Set up translations */
-static void initTranslations(QTranslator &qtTranslatorBase, QTranslator &qtTranslator, QTranslator &translatorBase, QTranslator &translator)
+static void initTranslations(const ArgsManager& args, QTranslator &qtTranslatorBase, QTranslator &qtTranslator, QTranslator &translatorBase, QTranslator &translator)
 {
     // Remove old translators
     QApplication::removeTranslator(&qtTranslatorBase);
@@ -113,7 +113,7 @@ static void initTranslations(QTranslator &qtTranslatorBase, QTranslator &qtTrans
 
     // Get desired locale (e.g. "de_DE")
     // 1) System default language
-    QString lang_territory = GetLangTerritory();
+    QString lang_territory = GetLangTerritory(args);
 
     // Convert to "de" only by truncating "_DE"
     QString lang = lang_territory;
@@ -312,7 +312,7 @@ void TapyrusApplication::setupPlatformStyle()
     // This must be done inside the TapyrusApplication constructor, or after it, because
     // PlatformStyle::instantiate requires a QApplication
     std::string platformName;
-    platformName = gArgs.GetArg("-uiplatform", TapyrusGUI::DEFAULT_UIPLATFORM);
+    platformName = m_node.getArg("-uiplatform", TapyrusGUI::DEFAULT_UIPLATFORM);
     platformStyle = PlatformStyle::instantiate(QString::fromStdString(platformName));
     if (!platformStyle) // Fall back to "other" if specified name not found
         platformStyle = PlatformStyle::instantiate("other");
@@ -406,7 +406,7 @@ void TapyrusApplication::parameterSetup()
 {
     // Default printtoconsole to false for the GUI. GUI programs should not
     // print to the console unnecessarily.
-    gArgs.SoftSetBoolArg("-printtoconsole", false);
+    m_node.softSetBoolArg("-printtoconsole", false);
 
     m_node.initLogging();
     m_node.initParameterInteraction();
@@ -513,7 +513,7 @@ void TapyrusApplication::initializeResult(bool success)
 #endif
 
         // If -min option passed, start window minimized.
-        if(gArgs.GetBoolArg("-min", false))
+        if(m_node.getBoolArg("-min", false))
         {
             window->showMinimized();
         }
@@ -582,15 +582,15 @@ WId TapyrusApplication::getMainWinId() const
     return window->winId();
 }
 
-static void SetupUIArgs()
+static void SetupUIArgs(ArgsManager& args)
 {
-    gArgs.AddArg("-choosedatadir", strprintf("Choose data directory on startup (default: %u)", DEFAULT_CHOOSE_DATADIR), false, OptionsCategory::GUI);
-    gArgs.AddArg("-lang=<lang>", "Set language, for example \"de_DE\" (default: system locale)", false, OptionsCategory::GUI);
-    gArgs.AddArg("-min", "Start minimized", false, OptionsCategory::GUI);
-    gArgs.AddArg("-resetguisettings", "Reset all settings changed in the GUI", false, OptionsCategory::GUI);
-    gArgs.AddArg("-rootcertificates=<file>", "Set SSL root certificates for payment request (default: -system-)", false, OptionsCategory::GUI);
-    gArgs.AddArg("-splash", strprintf("Show splash screen on startup (default: %u)", DEFAULT_SPLASHSCREEN), false, OptionsCategory::GUI);
-    gArgs.AddArg("-uiplatform", strprintf("Select platform to customize UI for (one of windows, macosx, other; default: %s)", TapyrusGUI::DEFAULT_UIPLATFORM), true, OptionsCategory::GUI);
+    args.AddArg("-choosedatadir", strprintf("Choose data directory on startup (default: %u)", DEFAULT_CHOOSE_DATADIR), false, OptionsCategory::GUI);
+    args.AddArg("-lang=<lang>", "Set language, for example \"de_DE\" (default: system locale)", false, OptionsCategory::GUI);
+    args.AddArg("-min", "Start minimized", false, OptionsCategory::GUI);
+    args.AddArg("-resetguisettings", "Reset all settings changed in the GUI", false, OptionsCategory::GUI);
+    args.AddArg("-rootcertificates=<file>", "Set SSL root certificates for payment request (default: -system-)", false, OptionsCategory::GUI);
+    args.AddArg("-splash", strprintf("Show splash screen on startup (default: %u)", DEFAULT_SPLASHSCREEN), false, OptionsCategory::GUI);
+    args.AddArg("-uiplatform", strprintf("Select platform to customize UI for (one of windows, macosx, other; default: %s)", TapyrusGUI::DEFAULT_UIPLATFORM), true, OptionsCategory::GUI);
 }
 
 #ifndef BITCOIN_QT_TEST
@@ -602,7 +602,7 @@ int main(int argc, char *argv[])
     NodeContext node_context;
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(node_context);
     g_wallet_init_interface.SetChainInterface(chain.get());
-    NodeArgsManager args(gArgs);
+    NodeArgsManager args;
     std::unique_ptr<interfaces::Node> node = interfaces::MakeNode(node_context, args);
 
     // Do not refer to data directory yet, this can be overridden by Intro::pickDataDirectory
@@ -631,7 +631,7 @@ int main(int argc, char *argv[])
     // Command-line options take precedence:
     std::string error;
     args.RegisterOptions(g_wallet_init_interface);
-    SetupUIArgs();
+    SetupUIArgs(args);
     if (!node->parseParameters(argc, argv, error)) {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
             QObject::tr("Error parsing command line arguments: %1.").arg(QString::fromStdString(error)));
@@ -651,13 +651,13 @@ int main(int argc, char *argv[])
     /// 4. Initialization of translations, so that intro dialog is in user's language
     // Now that QSettings are accessible, initialize translations
     QTranslator qtTranslatorBase, qtTranslator, translatorBase, translator;
-    initTranslations(qtTranslatorBase, qtTranslator, translatorBase, translator);
+    initTranslations(args, qtTranslatorBase, qtTranslator, translatorBase, translator);
     translationInterface.Translate.connect(Translate);
 
     // Show help message immediately after parsing command-line options (for "-lang") and setting locale,
     // but before showing splash screen.
-    if (HelpRequested(gArgs) || gArgs.IsArgSet("-version")) {
-        HelpMessageDialog help(*node, nullptr, gArgs.IsArgSet("-version"));
+    if (HelpRequested(args) || args.IsArgSet("-version")) {
+        HelpMessageDialog help(*node, nullptr, args.IsArgSet("-version"));
         help.showOrPrint();
         return EXIT_SUCCESS;
     }
@@ -669,10 +669,10 @@ int main(int argc, char *argv[])
 
     /// 6. Determine availability of data and blocks directory and parse tapyrus.conf
     /// - Do not call FederationParams() before step 7 finishes
-    if (gArgs.GetDataDirBase().empty())
+    if (args.GetDataDirBase().empty())
     {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
-                              QObject::tr("Error: Specified data directory \"%1\" does not exist.").arg(QString::fromStdString(gArgs.GetArg("-datadir", ""))));
+                              QObject::tr("Error: Specified data directory \"%1\" does not exist.").arg(QString::fromStdString(args.GetArg("-datadir", ""))));
         return EXIT_FAILURE;
     }
     if (!node->readConfigFiles(error)) {
@@ -694,12 +694,12 @@ int main(int argc, char *argv[])
     }
     FederationParams().Paths().CreateDirectories();
 
-    QScopedPointer<const NetworkStyle> networkStyle(NetworkStyle::instantiate(QString::fromStdString(TAPYRUS_MODES::GetChainName(gArgs.GetChainMode()))));
+    QScopedPointer<const NetworkStyle> networkStyle(NetworkStyle::instantiate(QString::fromStdString(TAPYRUS_MODES::GetChainName(args.GetChainMode()))));
     assert(!networkStyle.isNull());
     // Allow for separate UI settings for testnets
     QApplication::setApplicationName(networkStyle->getAppName());
     // Re-initialize translations after changing application name (language in network-specific settings can be different)
-    initTranslations(qtTranslatorBase, qtTranslator, translatorBase, translator);
+    initTranslations(args, qtTranslatorBase, qtTranslator, translatorBase, translator);
 
 #if ENABLE_WALLET
     // Start up the payment server early, too, so impatient users that click on
@@ -719,12 +719,12 @@ int main(int argc, char *argv[])
     // Allow parameter interaction before we create the options model
     app.parameterSetup();
     // Load GUI settings from QSettings
-    app.createOptionsModel(gArgs.GetBoolArg("-resetguisettings", false));
+    app.createOptionsModel(args.GetBoolArg("-resetguisettings", false));
 
     // Subscribe to global signals from core
     std::unique_ptr<interfaces::Handler> handler = node->handleInitMessage(InitMessage);
 
-    if (gArgs.GetBoolArg("-splash", DEFAULT_SPLASHSCREEN) && !gArgs.GetBoolArg("-min", false))
+    if (args.GetBoolArg("-splash", DEFAULT_SPLASHSCREEN) && !args.GetBoolArg("-min", false))
         app.createSplashScreen(networkStyle.data());
 
     int rv = EXIT_SUCCESS;

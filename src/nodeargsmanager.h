@@ -22,6 +22,7 @@
 #include <rpc/server.h>
 #include <torcontrol.h>
 #include <txmempool.h>
+#include <utilargs.h>
 #include <wallet/walletoptions.h>
 #include <zmq/zmqnotificationinterface.h>
 
@@ -32,7 +33,6 @@
 #include <string>
 #include <vector>
 
-class ArgsManager;
 class WalletInitInterface;
 
 /**
@@ -42,7 +42,7 @@ class WalletInitInterface;
  * tapyrus-qt own one for the life of the process; tests make their own to
  * build options the same way.
  */
-class NodeArgsManager
+class NodeArgsManager : public ArgsManager
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -118,12 +118,12 @@ public:
     static constexpr bool DEFAULT_REST_ENABLE = false;
     static constexpr bool DEFAULT_STOPAFTERBLOCKIMPORT = false;
 
-    explicit NodeArgsManager(ArgsManager& args);
+    NodeArgsManager() = default;
 
     NodeArgsManager(const NodeArgsManager&) = delete;
     NodeArgsManager& operator=(const NodeArgsManager&) = delete;
 
-    //! Registers the node's options, and the wallet's through wallet_init, on the arguments; once per process.
+    //! Registers the node's options, and the wallet's through wallet_init; once per process.
     void RegisterOptions(const WalletInitInterface& wallet_init);
 
     /**
@@ -194,8 +194,6 @@ public:
     bool BuildMempoolOptions(bool default_consistency_checks, CTxMemPool::Options& options, std::string& error) const;
 
 private:
-    ArgsManager& m_args;
-
     // Each Parse* below returns false, with error set, for an invalid option.
     /** The fee rate of a -<name>=<amt> option, or its default when it is not set. */
     bool ParseFeeRate(const std::string& name, CAmount defaultFee, CFeeRate& fee_rate, std::string& error) const;

@@ -87,7 +87,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
     try {
         SetupEnvironment();
         SetupNetworking();
-        m_node.cache = std::make_unique<const CacheSettings>(NodeArgsManager(gArgs).BuildCacheOptions());
+        m_node.cache = std::make_unique<const CacheSettings>(m_args.BuildCacheOptions());
         m_node.chainman = std::make_unique<ChainstateManager>();
         ChainstateManager& chainman = *m_node.chainman;
         {
@@ -98,18 +98,18 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
         chainman.SetNotifications(&m_node.notifications);
         SelectParams(TAPYRUS_OP_MODE::PROD);
         SetDataDir("tempdir");
-        TestFederationParams::Select(TAPYRUS_OP_MODE::PROD);
+        TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD);
         writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
         noui_connect();
-        m_node.policy = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(NodeArgsManager(gArgs)));
+        m_node.policy = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(m_args));
         g_policy_settings = m_node.policy.get();
         chainman.InitXFieldHistory();
         pxFieldHistory = &chainman.XFieldHistory();
         chainman.InitOptions(ChainstateOptionsOverride::TestOptions({}));
-        chainman.InitBlockFileManager(TestOptionsBuilder::BlockFiles(NodeArgsManager(gArgs), Params().PruneAfterHeight()));
+        chainman.InitBlockFileManager(TestOptionsBuilder::BlockFiles(m_args, Params().PruneAfterHeight()));
         m_node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-        CTxMemPool::Options mempool_options = TestOptionsBuilder::Mempool(NodeArgsManager(gArgs), /*default_consistency_checks=*/true);
+        CTxMemPool::Options mempool_options = TestOptionsBuilder::Mempool(m_args, /*default_consistency_checks=*/true);
         mempool_options.check_ratio = 1;
         m_node.mempool = std::make_unique<CTxMemPool>(mempool_options);
         // Recreated for each test, as it holds a reference to this test's mempool.
@@ -143,11 +143,11 @@ BasicTestingSetup::~BasicTestingSetup()
 PolicySettingsOverride::PolicySettingsOverride(const std::vector<std::pair<std::string, std::string>>& options)
     : m_previous(g_policy_settings)
 {
-    ArgsManager args;
+    NodeArgsManager args;
     for (const auto& option : options) {
         args.ForceSetArg(option.first, option.second);
     }
-    m_settings = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(NodeArgsManager(args)));
+    m_settings = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(args));
     g_policy_settings = m_settings.get();
 }
 
@@ -182,14 +182,14 @@ CTxMemPool::Options TestOptionsBuilder::Mempool(const NodeArgsManager& args, boo
 
 ChainstateManager::Options ChainstateOptionsOverride::TestOptions(const std::vector<std::pair<std::string, std::string>>& args, uint64_t coinCacheUsage)
 {
-    ArgsManager argsManager;
+    NodeArgsManager argsManager;
     // No script-check worker threads unless asked for: none are started, and
     // checks handed to a missing queue would be dropped.
     argsManager.ForceSetArg("-par", "1");
     for (const auto& arg : args) {
         argsManager.ForceSetArg(arg.first, arg.second);
     }
-    return NodeArgsManager(argsManager).BuildChainstateOptions(/*default_consistency_checks=*/true, coinCacheUsage);
+    return argsManager.BuildChainstateOptions(/*default_consistency_checks=*/true, coinCacheUsage);
 }
 
 ChainstateOptionsOverride::ChainstateOptionsOverride(ChainstateManager& chainman, const ChainstateManager::Options& options)
@@ -212,13 +212,13 @@ fs::path BasicTestingSetup::SetDataDir(const std::string& name)
 {
     fs::path ret = m_path_root / name;
     fs::create_directories(ret);
-    gArgs.ForceSetArg("-datadir", ret.string());
+    m_args.ForceSetArg("-datadir", ret.string());
     return ret;
 }
 
 fs::path BasicTestingSetup::GetDataDir()
 {
-    return gArgs.GetArg("-datadir", "");
+    return m_args.GetArg("-datadir", "");
 }
 
 TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(chainName)
@@ -407,15 +407,15 @@ std::string getTestGenesisBlockHex(const CPubKey& aggregatePubKey, const CKey& a
 /**
  * @writes the hex encoded signed genesis block to a file in the given path
  */
-void TestFederationParams::Select(TAPYRUS_OP_MODE mode)
+void TestFederationParams::Select(ArgsManager& args, TAPYRUS_OP_MODE mode)
 {
-    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
+    args.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
     uint32_t network_id;
     std::string error;
-    if (!gArgs.GetNetworkId(mode, network_id, error)) {
+    if (!args.GetNetworkId(mode, network_id, error)) {
         throw std::runtime_error(error);
     }
-    SelectFederationParams(mode, network_id, gArgs.GetArgs("-addseeder"), gArgs.BuildFileSystemPaths());
+    SelectFederationParams(mode, network_id, args.GetArgs("-addseeder"), args.BuildFileSystemPaths());
     FederationParams().Paths().CreateDirectories();
 }
 

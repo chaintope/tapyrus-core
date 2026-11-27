@@ -176,7 +176,7 @@ void TestGUI()
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
     SendCoinsDialog sendCoinsDialog(platformStyle.get());
     TransactionView transactionView(platformStyle.get());
-    NodeArgsManager node_args(gArgs);
+    NodeArgsManager node_args;
     auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
     AddWallet(wallet);
@@ -301,7 +301,7 @@ void TestGUI_coloredCoin()
 
     // ── Create WalletModel and all GUI widgets ──────────────────────────
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
-    NodeArgsManager node_args(gArgs);
+    NodeArgsManager node_args;
     auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
     AddWallet(wallet);
@@ -722,7 +722,7 @@ void paymentServerTest()
 {
     SelectParams(TAPYRUS_OP_MODE::PROD);
     NodeContext context;
-    NodeArgsManager node_args(gArgs);
+    NodeArgsManager node_args;
     auto node = interfaces::MakeNode(context, node_args);
     OptionsModel optionsModel(*node);
     PaymentServer* server = new PaymentServer(nullptr, false);

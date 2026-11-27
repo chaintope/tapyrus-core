@@ -18,7 +18,6 @@
 #include <logging.h>
 #include <sync.h>
 #include <tinyformat.h>
-#include <utilargs.h>
 #include <utiltime.h>
 #include <utilmemory.h>
 #include <tapyrusmodes.h>

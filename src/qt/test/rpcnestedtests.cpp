@@ -49,7 +49,7 @@ void RPCNestedTests::rpcNestedTests()
     std::string result;
     std::string result2;
     std::string filtered;
-    NodeArgsManager node_args(gArgs);
+    NodeArgsManager node_args;
     auto node = interfaces::MakeNode(m_node, node_args);
 
     RPCConsole::RPCExecuteCommandLine(*node, result, "getblockchaininfo()[mode]", &filtered);

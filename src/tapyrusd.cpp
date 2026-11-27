@@ -70,26 +70,26 @@ static bool AppInit(int argc, char* argv[])
     //
     // If Qt is used, parameters/tapyrus.conf are parsed in qt/tapyrus.cpp's main()
     std::string error;
-    NodeArgsManager args(gArgs);
+    NodeArgsManager args;
     args.RegisterOptions(g_wallet_init_interface);
 
-    if (!gArgs.ParseParameters(argc, argv, error)) {
+    if (!args.ParseParameters(argc, argv, error)) {
         fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
         return false;
     }
 
     // Process help and version before taking care about datadir
-    if (HelpRequested(gArgs) || gArgs.IsArgSet("-version")) {
+    if (HelpRequested(args) || args.IsArgSet("-version")) {
         std::string strUsage = PACKAGE_NAME " Daemon version " + FormatFullVersion() + "\n";
 
-        if (gArgs.IsArgSet("-version"))
+        if (args.IsArgSet("-version"))
         {
             strUsage += FormatParagraph(LicenseInfo());
         }
         else
         {
             strUsage += "\nUsage:  tapyrusd [options]                     Start " PACKAGE_NAME " Daemon\n";
-            strUsage += "\n" + gArgs.GetHelpMessage();
+            strUsage += "\n" + args.GetHelpMessage();
         }
 
         fprintf(stdout, "%s", strUsage.c_str());
@@ -98,12 +98,12 @@ static bool AppInit(int argc, char* argv[])
 
     try
     {
-        if (gArgs.GetDataDirBase().empty())
+        if (args.GetDataDirBase().empty())
         {
-            fprintf(stderr, "Error: Specified data directory \"%s\" does not exist.\n", gArgs.GetArg("-datadir", "").c_str());
+            fprintf(stderr, "Error: Specified data directory \"%s\" does not exist.\n", args.GetArg("-datadir", "").c_str());
             return false;
         }
-        if (!gArgs.ReadConfigFiles(error, true)) {
+        if (!args.ReadConfigFiles(error, true)) {
             fprintf(stderr, "Error reading configuration file: %s\n", error.c_str());
             return false;
         }
@@ -123,7 +123,7 @@ static bool AppInit(int argc, char* argv[])
         }
 
         // -server defaults to true for tapyrusd but not for the GUI so do this here
-        gArgs.SoftSetBoolArg("-server", true);
+        args.SoftSetBoolArg("-server", true);
         // Set this early so that parameter interactions go to console
         InitLogging(args);
         args.InterpretParameters();
@@ -142,7 +142,7 @@ static bool AppInit(int argc, char* argv[])
             // InitError will have been called with detailed error, which ends up on console
             return false;
         }
-        if (gArgs.GetBoolArg("-daemon", false))
+        if (args.GetBoolArg("-daemon", false))
         {
 #if HAVE_DECL_DAEMON
 #if defined(__APPLE__)
