@@ -36,10 +36,10 @@ static void SetupCliArgs()
 
     gArgs.AddArg("-?", "This help message", false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-version", "Print version and exit", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-conf=<file>", strprintf("Specify configuration file. Relative paths will be prefixed by datadir location. (default: %s)", BITCOIN_CONF_FILENAME), false, OptionsCategory::OPTIONS);
+    gArgs.AddArg("-conf=<file>", strprintf("Specify configuration file. Relative paths will be prefixed by datadir location. (default: %s)", FileSystemPaths::DEFAULT_CONF_FILE), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-datadir=<dir>", "Specify data directory", false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-getinfo", "Get general information from the remote server. Note that unlike server-side RPC calls, the results of -getinfo is the result of multiple non-atomic requests. Some entries in the result may represent results from different states (e.g. wallet balance may be as of a different block from the chain state reported)", false, OptionsCategory::OPTIONS);
-    SetupFederationParamsOptions();
+    SetupFederationParamsOptions(gArgs);
     gArgs.AddArg("-named", strprintf("Pass named instead of positional arguments (default: %s)", DEFAULT_NAMED), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-rpcclienttimeout=<n>", strprintf("Timeout in seconds during HTTP requests, or 0 for no timeout. (default: %d)", DEFAULT_HTTP_CLIENT_TIMEOUT), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-rpcconnect=<ip>", strprintf("Send commands to node running on <ip> (default: %s). Use [host] bracket notation for IPv6 (e.g. [::1])", DEFAULT_RPCCONNECT), false, OptionsCategory::OPTIONS);
@@ -121,7 +121,7 @@ static int AppInitRPC(int argc, char* argv[])
         }
         return EXIT_SUCCESS;
     }
-    if (!fs::is_directory(GetDataDir(false))) {
+    if (gArgs.GetDataDirBase().empty()) {
         fprintf(stderr, "Error: Specified data directory \"%s\" does not exist.\n", gArgs.GetArg("-datadir", "").c_str());
         return EXIT_FAILURE;
     }
@@ -130,13 +130,20 @@ static int AppInitRPC(int argc, char* argv[])
         return EXIT_FAILURE;
     }
     // Check for -dev parameter (FederationParams() calls are only valid after this clause)
+    const TAPYRUS_OP_MODE mode = gArgs.GetChainMode();
     try {
-        SelectParams(gArgs.GetChainMode());
-        SelectFederationParams(gArgs.GetChainMode());
+        SelectParams(mode);
     } catch (const std::exception& e) {
         fprintf(stderr, "Error: %s\n", e.what());
         return EXIT_FAILURE;
     }
+    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
+    uint32_t network_id;
+    if (!gArgs.GetNetworkId(mode, network_id, error)) {
+        fprintf(stderr, "Error: %s\n", error.c_str());
+        return EXIT_FAILURE;
+    }
+    SelectFederationParams(mode, network_id, gArgs.GetArgs("-addseeder"), gArgs.BuildFileSystemPaths());
     if (gArgs.GetBoolArg("-rpcssl", false))
     {
         fprintf(stderr, "Error: SSL mode for RPC (-rpcssl) is no longer supported.\n");
@@ -335,7 +342,7 @@ static UniValue CallRPC(BaseRequestHandler *rh, const std::string& strMethod, co
     bool failedToGetAuthCookie = false;
     if (gArgs.GetArg("-rpcpassword", "") == "") {
         // Try fall back to cookie-based authentication if no password is provided
-        if (!GetAuthCookie(&strRPCUserColonPass)) {
+        if (!GetAuthCookie(FederationParams().Paths(), &strRPCUserColonPass)) {
             failedToGetAuthCookie = true;
         }
     } else {
@@ -385,7 +392,7 @@ static UniValue CallRPC(BaseRequestHandler *rh, const std::string& strMethod, co
         if (failedToGetAuthCookie) {
             throw std::runtime_error(strprintf(
                 "Could not locate RPC credentials. No authentication cookie could be found, and RPC password is not set.  See -rpcpassword and -stdinrpcpass.  Configuration file: (%s)",
-                GetConfigFile(gArgs.GetArg("-conf", BITCOIN_CONF_FILENAME)).string().c_str()));
+                FederationParams().Paths().ConfigFile().string().c_str()));
         } else {
             throw std::runtime_error("Authorization failed: Incorrect rpcuser or rpcpassword");
         }

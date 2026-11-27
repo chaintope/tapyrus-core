@@ -27,7 +27,6 @@ static const bool DEFAULT_LOGTIMESTAMPS = true;
 static const bool DEFAULT_LOGTHREADNAMES = false;
 static const bool DEFAULT_LOGSOURCELOCATIONS = false;
 static const bool DEFAULT_LOGLEVELALWAYS = false;
-extern const char * const DEFAULT_DEBUGLOGFILE;
 
 extern bool fLogIPs;
 

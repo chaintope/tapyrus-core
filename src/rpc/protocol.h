@@ -15,6 +15,8 @@
 
 #include <univalue.h>
 
+class FileSystemPaths;
+
 //! HTTP status codes
 enum HTTPStatusCode
 {
@@ -100,11 +102,11 @@ std::string JSONRPCReply(const UniValue& result, const UniValue& error, const Un
 UniValue JSONRPCError(int code, const std::string& message);
 
 /** Generate a new RPC authentication cookie and write it to disk */
-bool GenerateAuthCookie(std::string *cookie_out);
+bool GenerateAuthCookie(const FileSystemPaths& paths, std::string *cookie_out);
 /** Read the RPC authentication cookie from disk */
-bool GetAuthCookie(std::string *cookie_out);
-/** Delete RPC authentication cookie from disk */
-void DeleteAuthCookie();
+bool GetAuthCookie(const FileSystemPaths& paths, std::string *cookie_out);
+/** Delete the RPC authentication cookie this process wrote at cookie_file */
+void DeleteAuthCookie(const fs::path& cookie_file);
 /** Parse JSON-RPC batch reply into a vector */
 std::vector<UniValue> JSONRPCProcessBatchReply(const UniValue &in, size_t num);
 

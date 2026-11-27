@@ -8,18 +8,15 @@
 #define TAPYRUS_GENESISFILE_H
 
 #include <fs.h>
-#include <util.h>
 
 #include <string>
 #include <vector>
 
-const std::string TAPYRUS_GENESIS_FILENAME = "genesis.dat";
-
 /**
- * Reads the genesis block from genesis.dat (genesis.<networkid> with
- * -networkid) and decodes its hex.
+ * Reads the genesis block from genesisPath (FileSystemPaths::GenesisFile())
+ * and decodes its hex.
  * @throws std::runtime_error if the file cannot be read or is not hex.
  */
-std::vector<unsigned char> ReadGenesisBlock(fs::path genesisPath = GetDataDir(false));
+std::vector<unsigned char> ReadGenesisBlock(const fs::path& genesisPath);
 
 #endif // TAPYRUS_GENESISFILE_H

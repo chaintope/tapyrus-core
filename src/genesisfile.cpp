@@ -13,15 +13,8 @@
 #include <fstream>
 #include <stdexcept>
 
-std::vector<unsigned char> ReadGenesisBlock(fs::path genesisPath)
+std::vector<unsigned char> ReadGenesisBlock(const fs::path& genesisPath)
 {
-    std::string genesisFileName(TAPYRUS_GENESIS_FILENAME);
-
-    //if network id was passed read genesis.<networkid>
-    if(gArgs.IsArgSet("-networkid"))
-        genesisFileName.replace(8, 3, std::to_string(gArgs.GetArg("-networkid", 0)));
-    genesisPath /= genesisFileName;
-
     LogPrintf("Reading Genesis Block from [%s]\n", genesisPath.string().c_str());
     std::ifstream stream(genesisPath.string());
     if (!stream.good())

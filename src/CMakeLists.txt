@@ -199,6 +199,7 @@ endif()
 # tapyrus-tx/tapyrus-cli/tapyrus-genesis don't pull tapyrus_wallet/
 # tapyrus_chainstate/leveldb onto their link line just by needing tapyrus_util.
 add_library(tapyrus_util STATIC EXCLUDE_FROM_ALL
+        filesystempaths.cpp
         fs.cpp
         hasher.cpp
         interfaces/handler.cpp
@@ -216,7 +217,6 @@ add_library(tapyrus_util STATIC EXCLUDE_FROM_ALL
         ui_interface.cpp
         util.cpp
         utilargs.cpp
-        utildatadir.cpp
         utilfs.cpp
         utilmoneystr.cpp
         utilstrencodings.cpp

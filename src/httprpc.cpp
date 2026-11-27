@@ -5,6 +5,7 @@
 #include <httprpc.h>
 
 #include <chainparams.h>
+#include <federationparams.h>
 #include <httpserver.h>
 #include <key_io.h>
 #include <rpc/protocol.h>
@@ -25,6 +26,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -74,6 +76,8 @@ private:
 static std::string strRPCUserColonPass;
 /* Stored RPC timer interface (for unregistration) */
 static std::unique_ptr<HTTPRPCTimerInterface> httpRPCTimerInterface;
+//! The cookie this process wrote, so it deletes its own and never another node's.
+static std::optional<fs::path> g_auth_cookie_file;
 /* RPC Auth Whitelist */
 static std::map<std::string, std::set<std::string>> g_rpc_whitelist;
 static bool g_rpc_whitelist_default = false;
@@ -342,12 +346,13 @@ static bool InitRPCAuthentication()
     if (gArgs.GetArg("-rpcpassword", "") == "")
     {
         LogPrintf("No rpcpassword set - using random cookie authentication.\n");
-        if (!GenerateAuthCookie(&strRPCUserColonPass)) {
+        if (!GenerateAuthCookie(FederationParams().Paths(), &strRPCUserColonPass)) {
             uiInterface.ThreadSafeMessageBox(
                 _("Error: A fatal internal error occurred, see debug.log for details"), // Same message as FatalErrorDialog
                 "", CClientUIInterface::MSG_ERROR);
             return false;
         }
+        g_auth_cookie_file = FederationParams().Paths().RpcCookieFile();
     } else {
         LogPrintf("Config options rpcuser and rpcpassword will soon be deprecated. Locally-run instances may remove rpcuser to use cookie-based auth, or may be replaced with rpcauth. Please see share/rpcauth for rpcauth auth generation.\n");
         strRPCUserColonPass = gArgs.GetArg("-rpcuser", "") + ":" + gArgs.GetArg("-rpcpassword", "");
@@ -406,6 +411,10 @@ void InterruptHTTPRPC()
 void StopHTTPRPC()
 {
     LogPrint(BCLog::RPC, "Stopping HTTP RPC server\n");
+    if (g_auth_cookie_file) {
+        DeleteAuthCookie(*g_auth_cookie_file);
+        g_auth_cookie_file.reset();
+    }
     UnregisterHTTPHandler("/", true);
 #if ENABLE_WALLET
     UnregisterHTTPHandler("/wallet/", false);

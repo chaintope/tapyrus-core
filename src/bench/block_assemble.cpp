@@ -11,6 +11,7 @@
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <consensussettings.h>
+#include <federationparams.h>
 #include <genesisfile.h>
 #include <mempoolaccept.h>
 #include <miner.h>
@@ -80,16 +81,18 @@ static CTxIn MineBlock(ChainstateManager& chainman, const CScript& coinbase_scri
 static void AssembleBlock(benchmark::State& state)
 {
     // Switch to dev so we can mine faster
-    writeTestGenesisBlockToFile(GetDataDir(false));
     SelectParams(TAPYRUS_OP_MODE::DEV);
-    SelectFederationParams(TAPYRUS_OP_MODE::DEV);
+    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::DEV));
+    SelectFederationParams(TAPYRUS_OP_MODE::DEV, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::DEV), {}, gArgs.BuildFileSystemPaths());
+    FederationParams().Paths().CreateDirectories();
+    writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
     // Before the manager, which refers to them, so they are destroyed after it.
     NotificationHub notifications;
     CBlockPolicyEstimator fee_estimator;
     CTxMemPool mempool;
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
     ChainstateManager chainman;
-    chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
+    chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
     chainman.InitXFieldHistory();
     // No script-check worker threads are started, so -par=1 checks scripts on the connecting thread.
     gArgs.ForceSetArg("-par", "1");

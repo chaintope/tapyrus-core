@@ -4,6 +4,7 @@
 
 #include <tapyrus-config.h>
 
+#include <federationparams.h>
 #include <qt/paymentserver.h>
 
 #include <qt/tapyrusunits.h>
@@ -55,9 +56,9 @@ static QString ipcServerName()
     QString name("TapyrusQt");
 
     // Append a simple hash of the datadir
-    // Note that GetDataDir(true) returns a different path
+    // Note that NetDataDir() returns a different path
     // for different network ids
-    QString ddir(GUIUtil::pathToQString(GetDataDir(true)));
+    QString ddir(GUIUtil::pathToQString(FederationParams().Paths().NetDataDir()));
     name.append(QString::number(qHash(ddir)));
 
     return name;

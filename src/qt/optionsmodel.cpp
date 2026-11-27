@@ -4,6 +4,7 @@
 
 #include <tapyrus-config.h>
 
+#include <federationparams.h>
 #include <qt/optionsmodel.h>
 
 #include <qt/tapyrusunits.h>
@@ -181,7 +182,7 @@ void OptionsModel::Reset()
     QSettings settings;
 
     // Backup old settings to chain-specific datadir for troubleshooting
-    BackupSettings(GetDataDir(true) / "guisettings.ini.bak", settings);
+    BackupSettings(FederationParams().Paths().GuiSettingsBackupFile(), settings);
 
     // Save the strDataDir setting
     QString dataDir = Intro::getDefaultDataDirectory();

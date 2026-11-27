@@ -6,8 +6,8 @@
 
 #include <tapyrus-config.h>
 
-#include <chainparams.h>
 #include <federationparams.h>
+#include <filesystempaths.h>
 #include <clientversion.h>
 #include <compat.h>
 #include <fs.h>
@@ -96,7 +96,7 @@ static bool AppInit(int argc, char* argv[])
 
     try
     {
-        if (!fs::is_directory(GetDataDir(false)))
+        if (gArgs.GetDataDirBase().empty())
         {
             fprintf(stderr, "Error: Specified data directory \"%s\" does not exist.\n", gArgs.GetArg("-datadir", "").c_str());
             return false;
@@ -105,14 +105,12 @@ static bool AppInit(int argc, char* argv[])
             fprintf(stderr, "Error reading configuration file: %s\n", error.c_str());
             return false;
         }
-        // Check for -dev parameter (Params() calls are only valid after this clause)
-        // SelectFederationParams is done separately in AppInitMain. this call does not validate the usage of FederationParams(). 
-        try {
-            SelectParams(gArgs.GetChainMode());
-        } catch (const std::exception& e) {
-            fprintf(stderr, "Error: %s\n", e.what());
+        // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
+        if (!AppInitSelectNetwork(error)) {
+            fprintf(stderr, "Error: %s\n", error.c_str());
             return false;
         }
+        FederationParams().Paths().CreateDirectories();
 
         // Error out when loose non-argument tokens are encountered on command line
         for (int i = 1; i < argc; i++) {

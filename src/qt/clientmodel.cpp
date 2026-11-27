@@ -4,6 +4,7 @@
 
 #include <qt/clientmodel.h>
 
+#include <federationparams.h>
 #include <qt/bantablemodel.h>
 #include <qt/guiconstants.h>
 #include <qt/guiutil.h>
@@ -173,7 +174,7 @@ QString ClientModel::formatClientStartupTime() const
 
 QString ClientModel::dataDir() const
 {
-    return GUIUtil::pathToQString(GetDataDir());
+    return GUIUtil::pathToQString(FederationParams().Paths().NetDataDir());
 }
 
 void ClientModel::updateBanlist()

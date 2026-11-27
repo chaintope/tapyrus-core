@@ -116,7 +116,8 @@ class OnionWhitelistTest(BitcoinTestFramework):
         self.stop_node(0)
 
         self.log.info("No check when the node does not listen")
-        self.start_node(0, extra_args=["-listen=0", "-proxy=172.17.0.2:9050", "-whitelist=172.17.0.0/16"])
+        # -nobind drops the framework's bind=, which -listen=0 refuses.
+        self.start_node(0, extra_args=["-listen=0", "-nobind", "-proxy=172.17.0.2:9050", "-whitelist=172.17.0.0/16"])
         self.stop_node(0)
 
         self.log.info("Reject an unknown -bind network suffix")
@@ -286,9 +287,9 @@ class OnionWhitelistTest(BitcoinTestFramework):
         self.stop_node(0)
 
         self.log.info("Tor client: -proxy alone or with -listen=0 opens no listener and no Tor control connection")
+        # The test config's listenonion=0 already keeps the Tor control connection off.
         for client_args in (["-proxy=127.0.0.1:1"], ["-proxy=127.0.0.1:1", "-listen=0"]):
             start_up = self.start_node_read_log(node, client_args + tor_args[1:])
-            assert "-listen=0 -> setting -listenonion=0" in start_up
             assert "torcontrol thread start" not in start_up
             self.assert_not_listening([port, default_onion_port])
             self.stop_node(0)

@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <federationparams.h>
 #include <wallet/walletutil.h>
 
 fs::path GetWalletDir()
@@ -16,10 +17,10 @@ fs::path GetWalletDir()
             path = "";
         }
     } else {
-        path = GetDataDir();
-        // If a wallets directory exists, use that, otherwise default to GetDataDir
-        if (fs::is_directory(path / "wallets")) {
-            path /= "wallets";
+        // If a wallets directory exists, use that, otherwise default to the network's data directory
+        path = FederationParams().Paths().WalletsDir();
+        if (!fs::is_directory(path)) {
+            path = FederationParams().Paths().NetDataDir();
         }
     }
 

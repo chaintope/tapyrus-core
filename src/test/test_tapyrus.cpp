@@ -10,6 +10,8 @@
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <crypto/sha256.h>
+#include <federationparams.h>
+#include <filesystempaths.h>
 #include <consensussettings.h>
 #include <genesisfile.h>
 #include <genesisblock.h>
@@ -95,9 +97,9 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
         chainman.SetNotifications(&m_node.notifications);
         SelectParams(TAPYRUS_OP_MODE::PROD);
         SetDataDir("tempdir");
-        writeTestGenesisBlockToFile(GetDataDir());
-        SelectFederationParams(TAPYRUS_OP_MODE::PROD);
-        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
+        TestFederationParams::Select(TAPYRUS_OP_MODE::PROD);
+        writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
+        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
         noui_connect();
         m_node.policy = std::make_unique<const PolicySettings>(gArgs, TAPYRUS_OP_MODE::PROD);
         g_policy_settings = m_node.policy.get();
@@ -132,7 +134,6 @@ BasicTestingSetup::~BasicTestingSetup()
     }
     m_node.chainman.reset();
     pxFieldHistory = nullptr;
-    ClearDatadirCache();
     fs::remove_all(m_path_root);
     ECC_Stop();
     g_ecc_started = false;
@@ -203,7 +204,6 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
         // instead of unit tests, but for now we need these here.
 
         RegisterAllCoreRPCCommands(tableRPC);
-        ClearDatadirCache();
 
         // We have to run a scheduler thread to prevent ActivateBestChain
         // from blocking due to queue overrun.
@@ -382,13 +382,21 @@ std::string getTestGenesisBlockHex(const CPubKey& aggregatePubKey, const CKey& a
 /**
  * @writes the hex encoded signed genesis block to a file in the given path
  */
-void writeTestGenesisBlockToFile(fs::path genesisPath, std::string genesisFileName)
+void TestFederationParams::Select(TAPYRUS_OP_MODE mode)
 {
-    if(genesisFileName.size())
-        genesisPath /= genesisFileName;
-    else
-        genesisPath /= TAPYRUS_GENESIS_FILENAME;
-    std::ofstream stream(genesisPath.string());
+    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
+    uint32_t network_id;
+    std::string error;
+    if (!gArgs.GetNetworkId(mode, network_id, error)) {
+        throw std::runtime_error(error);
+    }
+    SelectFederationParams(mode, network_id, gArgs.GetArgs("-addseeder"), gArgs.BuildFileSystemPaths());
+    FederationParams().Paths().CreateDirectories();
+}
+
+void writeTestGenesisBlockToFile(const fs::path& genesisFile)
+{
+    std::ofstream stream(genesisFile.string());
     CKey privKey;
     privKey.Set(validAggPrivateKey, validAggPrivateKey + 32, true);
     CPubKey pubkey;

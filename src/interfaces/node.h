@@ -52,8 +52,8 @@ public:
     //! Load settings from configuration file.
     virtual bool readConfigFiles(std::string& error) = 0;
 
-    //! Choose network parameters.
-    virtual void selectParams() = 0;
+    //! Choose network parameters and file paths; false, with error set, for an unsupported network.
+    virtual bool selectNetwork(std::string& error) = 0;
 
     //! Get network name.
     virtual std::string getNetwork() = 0;

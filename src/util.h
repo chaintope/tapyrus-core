@@ -46,8 +46,6 @@ public:
 
 extern CTranslationInterface translationInterface;
 
-extern const char * const BITCOIN_CONF_FILENAME;
-extern const char * const BITCOIN_PID_FILENAME;
 
 /**
  * Translation function: Call Translate signal on UI interface, which returns a boost::optional result.
@@ -92,34 +90,10 @@ LockResult LockDirectory(const fs::path& directory, const fs::path& lockfile_nam
 void ReleaseDirectoryLocks();
 
 bool TryCreateDirectories(const fs::path& p);
-fs::path GetDefaultDataDir();
-
-/*
- * Helper function to create data directory name using network mode and network id
-*/
-std::string GetDataDirNameFromNetworkId(const uint32_t networkID);
-const fs::path &GetBlocksDir();
-const fs::path &GetDataDir(bool fNetSpecific = true);
-void ClearDatadirCache();
-fs::path GetConfigFile(const std::string& confPath);
 #ifndef WIN32
-fs::path GetPidFile();
 void CreatePidFile(const fs::path &path, pid_t pid);
 #endif
-#ifdef WIN32
-fs::path GetSpecialFolderPath(int nFolder, bool fCreate = true);
-#endif
 void runCommand(const std::string& strCommand);
-
-/**
- * Most paths passed as configuration arguments are treated as relative to
- * the datadir if they are not absolute.
- *
- * @param path The path to be conditionally prefixed with datadir.
- * @param net_specific Forwarded to GetDataDir().
- * @return The normalized path.
- */
-fs::path AbsPathForConfigVal(const fs::path& path, bool net_specific = true);
 
 inline bool IsSwitchChar(char c)
 {
@@ -148,6 +122,8 @@ enum class OptionsCategory {
 
     HIDDEN // Always the last option to avoid printing these in the help
 };
+
+class FileSystemPaths;
 
 class ArgsManager
 {
@@ -282,6 +258,18 @@ public:
      * @return TAPYRUS_OP_MODE::PROD by default; TAPYRUS_OP_MODE::DEV id -dev was given;
      */
     TAPYRUS_OP_MODE GetChainMode() const;
+
+    /**
+     * Reads -networkid, or the mode's default network id.
+     * @return false, with error set, when it is outside 1 to 4294967295.
+     */
+    bool GetNetworkId(TAPYRUS_OP_MODE mode, uint32_t& network_id, std::string& error) const;
+
+    //! -datadir made absolute, or the platform default; empty when -datadir is not a directory.
+    fs::path GetDataDirBase() const;
+
+    //! The paths -datadir, -blocksdir, -conf, -pid and -rpccookiefile name, outside any network's directory.
+    FileSystemPaths BuildFileSystemPaths() const;
 
     /**
      * Add argument

@@ -16,8 +16,6 @@
 // Application startup time (used for uptime calculation)
 const int64_t nStartupTime = GetTime();
 
-const char * const BITCOIN_CONF_FILENAME = "tapyrus.conf";
-const char * const BITCOIN_PID_FILENAME = "tapyrus.pid";
 
 CTranslationInterface translationInterface;
 

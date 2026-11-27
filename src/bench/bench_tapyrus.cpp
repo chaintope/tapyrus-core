@@ -7,6 +7,7 @@
 
 #include <crypto/sha256.h>
 #include <eccverifyhandle.h>
+#include <federationparams.h>
 #include <genesisfile.h>
 #include <key.h>
 #include <policy/policysettings.h>
@@ -72,8 +73,10 @@ int main(int argc, char** argv)
     RandomInit();
     ECC_Start();
     SetupEnvironment();
-    writeTestGenesisBlockToFile(GetDataDir(false));
-    SelectFederationParams(TAPYRUS_OP_MODE::PROD);
+    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD));
+    SelectFederationParams(TAPYRUS_OP_MODE::PROD, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::PROD), {}, gArgs.BuildFileSystemPaths());
+    FederationParams().Paths().CreateDirectories();
+    writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
     const PolicySettings policy(gArgs, TAPYRUS_OP_MODE::PROD);
     g_policy_settings = &policy;
 

@@ -5,6 +5,7 @@
 
 #include <tapyrus-config.h>
 
+#include <filesystempaths.h>
 #include <fs.h>
 #include <qt/intro.h>
 #include <qt/forms/ui_intro.h>
@@ -183,7 +184,7 @@ void Intro::setDataDirectory(const QString &dataDir)
 
 QString Intro::getDefaultDataDirectory()
 {
-    return GUIUtil::pathToQString(GetDefaultDataDir());
+    return GUIUtil::pathToQString(FileSystemPaths::DefaultDataDir());
 }
 
 bool Intro::pickDataDirectory(interfaces::Node& node)
@@ -214,10 +215,7 @@ bool Intro::pickDataDirectory(interfaces::Node& node)
             }
             dataDir = intro.getDataDirectory();
             try {
-                if (TryCreateDirectories(GUIUtil::qstringToPath(dataDir))) {
-                    // If a new data directory has been created, make wallets subdirectory too
-                    TryCreateDirectories(GUIUtil::qstringToPath(dataDir) / "wallets");
-                }
+                FileSystemPaths::CreateDataDir(GUIUtil::qstringToPath(dataDir));
                 break;
             } catch (const fs::filesystem_error&) {
                 QMessageBox::critical(0, tr(PACKAGE_NAME),

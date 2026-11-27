@@ -134,7 +134,6 @@ const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
 #define MIN_CORE_FILEDESCRIPTORS 150
 #endif
 
-static const char* FEE_ESTIMATES_FILENAME="fee_estimates.dat";
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -227,7 +226,7 @@ void Shutdown(NodeContext& node)
     if (fFeeEstimatesInitialized)
     {
         node.fee_estimator->FlushUnconfirmed();
-        fs::path est_path = GetDataDir() / FEE_ESTIMATES_FILENAME;
+        fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
         CAutoFile est_fileout(fsbridge::fopen(est_path, "wb"), SER_DISK, CLIENT_VERSION);
         if (!est_fileout.IsNull())
             node.fee_estimator->Write(est_fileout);
@@ -284,7 +283,7 @@ void Shutdown(NodeContext& node)
 
 #ifndef WIN32
     try {
-        fs::remove(GetPidFile());
+        fs::remove(FederationParams().Paths().PidFile());
     } catch (const fs::filesystem_error& e) {
         LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
     }
@@ -374,11 +373,11 @@ void SetupServerArgs()
     gArgs.AddArg("-blocknotify=<cmd>", "Execute command when the best block changes (%s in cmd is replaced by block hash)", false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-blockreconstructionextratxn=<n>", strprintf("Extra transactions to keep in memory for compact block reconstructions (default: %u)", DEFAULT_BLOCK_RECONSTRUCTION_EXTRA_TXN), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-blocksonly", strprintf("Whether to operate in a blocks only mode (default: %u)", DEFAULT_BLOCKSONLY), true, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-conf=<file>", strprintf("Specify configuration file. Relative paths will be prefixed by datadir location. (default: %s)", BITCOIN_CONF_FILENAME), false, OptionsCategory::OPTIONS);
+    gArgs.AddArg("-conf=<file>", strprintf("Specify configuration file. Relative paths will be prefixed by datadir location. (default: %s)", FileSystemPaths::DEFAULT_CONF_FILE), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-datadir=<dir>", "Specify data directory", false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-dbbatchsize", strprintf("Maximum database write batch size in bytes (default: %u)", nDefaultDbBatchSize), true, OptionsCategory::OPTIONS);
     gArgs.AddArg("-dbcache=<n>", strprintf("Set database cache size in megabytes (%d to %d, default: %d)", nMinDbCache, nMaxDbCache, nDefaultDbCache), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-debuglogfile=<file>", strprintf("Specify location of debug log file. Relative paths will be prefixed by a net-specific datadir location. (-nodebuglogfile to disable; default: %s)", DEFAULT_DEBUGLOGFILE), false, OptionsCategory::OPTIONS);
+    gArgs.AddArg("-debuglogfile=<file>", strprintf("Specify location of debug log file. Relative paths will be prefixed by a net-specific datadir location. (-nodebuglogfile to disable; default: %s)", FileSystemPaths::DEFAULT_DEBUG_LOG_FILE), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-feefilter", strprintf("Tell other nodes to filter invs to us by our mempool min fee (default: %u)", DEFAULT_FEEFILTER), true, OptionsCategory::OPTIONS);
     gArgs.AddArg("-includeconf=<file>", "Specify additional configuration file, relative to the -datadir path (only useable from configuration file, not command line)", false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-loadblock=<file>", "Imports blocks from external blk000??.dat file on startup", false, OptionsCategory::OPTIONS);
@@ -391,7 +390,7 @@ void SetupServerArgs()
         -GetNumCores(), MAX_SCRIPTCHECK_THREADS, DEFAULT_SCRIPTCHECK_THREADS), false, OptionsCategory::OPTIONS);
     gArgs.AddArg("-persistmempool", strprintf("Whether to save the mempool on shutdown and load on restart (default: %u)", DEFAULT_PERSIST_MEMPOOL), false, OptionsCategory::OPTIONS);
 #ifndef WIN32
-    gArgs.AddArg("-pid=<file>", strprintf("Specify pid file. Relative paths will be prefixed by a net-specific datadir location. (default: %s)", BITCOIN_PID_FILENAME), false, OptionsCategory::OPTIONS);
+    gArgs.AddArg("-pid=<file>", strprintf("Specify pid file. Relative paths will be prefixed by a net-specific datadir location. (default: %s)", FileSystemPaths::DEFAULT_PID_FILE), false, OptionsCategory::OPTIONS);
 #else
     hidden_args.emplace_back("-pid");
 #endif
@@ -493,7 +492,7 @@ void SetupServerArgs()
     gArgs.AddArg("-shrinkdebugfile", "Shrink debug.log file on client startup (default: 1 when no -debug)", false, OptionsCategory::DEBUG_TEST);
     gArgs.AddArg("-uacomment=<cmt>", "Append comment to the user agent string", false, OptionsCategory::DEBUG_TEST);
 
-    SetupFederationParamsOptions();
+    SetupFederationParamsOptions(gArgs);
 
     gArgs.AddArg("-incrementalrelayfee=<amt>", strprintf("Fee rate (in %s/kB) used to define cost of relay, used for mempool limiting and BIP 125 replacement. (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_INCREMENTAL_RELAY_FEE)), true, OptionsCategory::NODE_RELAY);
     gArgs.AddArg("-dustrelayfee=<amt>", strprintf("Fee rate (in %s/kB) used to defined dust, the value of an output such that it will cost more than its value in fees at this fee rate to spend it. (default: %s)", CURRENCY_UNIT, FormatMoney(DUST_RELAY_TX_FEE)), true, OptionsCategory::NODE_RELAY);
@@ -549,6 +548,24 @@ void SetupServerArgs()
 
     // Add the hidden options
     gArgs.AddHiddenArgs(hidden_args);
+}
+
+bool AppInitSelectNetwork(std::string& error)
+{
+    const TAPYRUS_OP_MODE mode = gArgs.GetChainMode();
+    try {
+        SelectParams(mode);
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
+    uint32_t network_id;
+    if (!gArgs.GetNetworkId(mode, network_id, error)) {
+        return false;
+    }
+    SelectFederationParams(mode, network_id, gArgs.GetArgs("-addseeder"), gArgs.BuildFileSystemPaths());
+    return true;
 }
 
 std::string CopyrightInfo()
@@ -662,11 +679,11 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
     }
 
     // hardcoded $DATADIR/bootstrap.dat
-    fs::path pathBootstrap = GetDataDir() / "bootstrap.dat";
+    fs::path pathBootstrap = FederationParams().Paths().BootstrapFile();
     if (fs::exists(pathBootstrap)) {
         FILE *file = fsbridge::fopen(pathBootstrap, "rb");
         if (file) {
-            fs::path pathBootstrapOld = GetDataDir() / "bootstrap.dat.old";
+            fs::path pathBootstrapOld = FederationParams().Paths().BootstrapOldFile();
             LogPrintf("Importing bootstrap.dat...\n");
             chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
             RenameOver(pathBootstrap, pathBootstrapOld);
@@ -837,7 +854,7 @@ static std::string ResolveErrMsg(const char * const optname, const std::string& 
 void InitLogging()
 {
     if (!gArgs.IsArgNegated("-debuglogfile")) {
-        g_debug_log_file = new DebugLogFile(AbsPathForConfigVal(gArgs.GetArg("-debuglogfile", DEFAULT_DEBUGLOGFILE)));
+        g_debug_log_file = new DebugLogFile(FederationParams().Paths().DebugLogFile());
         SetLogInstance(g_debug_log_file);
     }
 
@@ -943,7 +960,7 @@ bool AppInitParameterInteraction(NodeContext& node)
 
     // also see: InitParameterInteraction()
 
-    if (!fs::is_directory(GetBlocksDir())) {
+    if (!fs::is_directory(FederationParams().Paths().BlocksDir())) {
         return InitError(strprintf(_("Specified blocks directory \"%s\" does not exist."), gArgs.GetArg("-blocksdir", "").c_str()));
     }
 
@@ -1089,8 +1106,9 @@ bool AppInitParameterInteraction(NodeContext& node)
 static bool LockDataDirectory(bool probeOnly)
 {
     // Make sure only a single Tapyrus process is using the data directory.
-    fs::path datadir = GetDataDir();
-    switch(LockDirectory(datadir, ".lock", probeOnly))
+    const fs::path lock_file = FederationParams().Paths().LockFile();
+    const fs::path datadir = lock_file.parent_path();
+    switch(LockDirectory(datadir, lock_file.filename(), probeOnly))
     {
         case LockResult::ErrorWrite:
             return InitError(strprintf(_("Cannot write to data directory '%s'; check permissions."), datadir.string()));
@@ -1141,7 +1159,7 @@ bool AppInitMain(NodeContext& node)
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     // ********************************************************* Step 4a: application initialization
 #ifndef WIN32
-    CreatePidFile(GetPidFile(), getpid());
+    CreatePidFile(FederationParams().Paths().PidFile(), getpid());
 #endif
     if (g_debug_log_file) {
         if (gArgs.GetBoolArg("-shrinkdebugfile", g_debug_log_file->DefaultShrink())) {
@@ -1157,9 +1175,9 @@ bool AppInitMain(NodeContext& node)
 
     if (!LogInstance().m_log_timestamps)
         LogPrintf("Startup time: %s\n", FormatISO8601DateTime(GetTime()));
-    LogPrintf("Default data directory %s\n", GetDefaultDataDir().string());
-    LogPrintf("Using data directory %s\n", GetDataDir().string());
-    LogPrintf("Using config file %s\n", GetConfigFile(gArgs.GetArg("-conf", BITCOIN_CONF_FILENAME)).string());
+    LogPrintf("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
+    LogPrintf("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
+    LogPrintf("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
     LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", nMaxConnections, nFD);
 
     // Warn about relative -datadir path.
@@ -1170,15 +1188,12 @@ bool AppInitMain(NodeContext& node)
                   "also be data loss if tapyrus is started while in a temporary directory.\n",
             gArgs.GetArg("-datadir", ""), fs::current_path().string());
     }
-    //Now initialise FederationParams - this contains all the network parameters which are configurable
     //Read genesis block from file now - we are sure that data dir exists.
     try {
-        SelectFederationParams(gArgs.GetChainMode());
-        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(), gArgs.GetChainMode(), FederationParams().NetworkId()));
+        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), gArgs.GetChainMode(), FederationParams().NetworkId()));
         chainman.InitXFieldHistory();
     } catch (const std::exception& e) {
-        fprintf(stderr, "Error: %s\n", e.what());
-        return false;
+        return InitError(e.what());
     }
     LogPrintf("Genesis Block [%s] of Tapyrus network [%s] Loaded successfully\n", chainman.Settings().GenesisBlock().GetHash().ToString(), FederationParams().NetworkIDString());
 
@@ -1582,7 +1597,7 @@ bool AppInitMain(NodeContext& node)
         return InitError(standardSizeError);
     }
 
-    fs::path est_path = GetDataDir() / FEE_ESTIMATES_FILENAME;
+    fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
     CAutoFile est_filein(fsbridge::fopen(est_path, "rb"), SER_DISK, CLIENT_VERSION);
     // Allowed to fail as this file IS missing on first startup.
     if (!est_filein.IsNull())

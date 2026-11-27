@@ -30,8 +30,8 @@ BlockFileManager::Options::Options(const ArgsManager& args, uint32_t pruneAfterH
     : nPruneTarget(ParsePruneTarget(args)),
       fPruneMode(nPruneTarget != 0),
       nPruneAfterHeight(pruneAfterHeight),
-      blocksDir(GetBlocksDir()),
-      dataDir(GetDataDir())
+      blocksDir(FederationParams().Paths().BlocksDir()),
+      dataDir(FederationParams().Paths().NetDataDir())
 {
 }
 

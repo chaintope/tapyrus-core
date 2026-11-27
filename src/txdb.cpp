@@ -6,6 +6,7 @@
 
 #include <txdb.h>
 
+#include <federationparams.h>
 #include <issuedcolorids.h>
 #include <chainparams.h>
 #include <hash.h>
@@ -56,7 +57,7 @@ struct CoinEntry {
 }
 
 CCoinsViewDB::CCoinsViewDB(CIssuedColorIds& issuedColorIds, size_t nCacheSize, bool fMemory, bool fWipe)
-    : db(GetDataDir() / "chainstate", nCacheSize, fMemory, fWipe, true), m_issued_colorids(issuedColorIds)
+    : db(FederationParams().Paths().ChainstateDir(), nCacheSize, fMemory, fWipe, true), m_issued_colorids(issuedColorIds)
 {
 }
 
@@ -169,7 +170,7 @@ bool CCoinsViewDB::LoadIssuedColorIds(std::set<ColorIdentifier>& colorIds)
     return !pcursor->HasError();
 }
 
-CBlockTreeDB::CBlockTreeDB(size_t nCacheSize, bool fMemory, bool fWipe) : CDBWrapper(gArgs.IsArgSet("-blocksdir") ? GetDataDir() / "blocks" / "index" : GetBlocksDir() / "index", nCacheSize, fMemory, fWipe) {
+CBlockTreeDB::CBlockTreeDB(size_t nCacheSize, bool fMemory, bool fWipe) : CDBWrapper(FederationParams().Paths().BlockIndexDir(), nCacheSize, fMemory, fWipe) {
 }
 
 bool CBlockTreeDB::ReadBlockFileInfo(int nFile, CBlockFileInfo &info) {

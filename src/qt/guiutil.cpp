@@ -5,6 +5,7 @@
 
 #include <qt/guiutil.h>
 
+#include <federationparams.h>
 #include <qt/tapyrusaddressvalidator.h>
 #include <qt/tapyrusunits.h>
 #include <qt/qvalidatedlineedit.h>
@@ -395,7 +396,7 @@ bool isObscured(QWidget *w)
 
 void openDebugLogfile()
 {
-    fs::path pathDebug = GetDataDir() / "debug.log";
+    fs::path pathDebug = FederationParams().Paths().DebugLogFile();
 
     /* Open debug.log with the associated application */
     if (fs::exists(pathDebug))
@@ -404,7 +405,7 @@ void openDebugLogfile()
 
 bool openBitcoinConf()
 {
-    fs::path pathConfig = GetConfigFile(gArgs.GetArg("-conf", BITCOIN_CONF_FILENAME));
+    fs::path pathConfig = FederationParams().Paths().ConfigFile();
 
     /* Create the file */
     std::ofstream configFile(pathConfig, std::ios_base::app);
@@ -562,8 +563,8 @@ fs::path static StartupShortcutPath()
 {
     std::string chain = TAPYRUS_MODES::GetChainName(gArgs.GetChainMode());
     if (chain == TAPYRUS_MODES::PROD)
-        return GetSpecialFolderPath(CSIDL_STARTUP) / "Tapyrus.lnk";
-    return GetSpecialFolderPath(CSIDL_STARTUP) / strprintf("Tapyrus (%s).lnk", chain);
+        return FileSystemPaths::SpecialFolderPath(CSIDL_STARTUP) / "Tapyrus.lnk";
+    return FileSystemPaths::SpecialFolderPath(CSIDL_STARTUP) / strprintf("Tapyrus (%s).lnk", chain);
 }
 
 bool GetStartOnSystemStartup()

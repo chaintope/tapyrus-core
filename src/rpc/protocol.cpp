@@ -5,6 +5,7 @@
 
 #include <rpc/protocol.h>
 
+#include <filesystempaths.h>
 #include <random.h>
 #include <tinyformat.h>
 #include <util.h>
@@ -63,20 +64,8 @@ UniValue JSONRPCError(int code, const std::string& message)
  * recognizability in debugging/logging purposes)
  */
 static const std::string COOKIEAUTH_USER = "__cookie__";
-/** Default name for auth cookie file */
-static const std::string COOKIEAUTH_FILE = ".cookie";
 
-/** Get name of RPC authentication cookie file */
-static fs::path GetAuthCookieFile(bool temp=false)
-{
-    std::string arg = gArgs.GetArg("-rpccookiefile", COOKIEAUTH_FILE);
-    if (temp) {
-        arg += ".tmp";
-    }
-    return AbsPathForConfigVal(fs::path(arg));
-}
-
-bool GenerateAuthCookie(std::string *cookie_out)
+bool GenerateAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
 {
     const size_t COOKIE_SIZE = 32;
     unsigned char rand_pwd[COOKIE_SIZE];
@@ -87,7 +76,7 @@ bool GenerateAuthCookie(std::string *cookie_out)
      * these are set to 077 in init.cpp unless overridden with -sysperms.
      */
     std::ofstream file;
-    fs::path filepath_tmp = GetAuthCookieFile(true);
+    fs::path filepath_tmp = paths.RpcCookieFile(/*temp=*/true);
     file.open(filepath_tmp.string().c_str());
     if (!file.is_open()) {
         LogPrintf("Unable to open cookie authentication file %s for writing\n", filepath_tmp.string());
@@ -96,7 +85,7 @@ bool GenerateAuthCookie(std::string *cookie_out)
     file << cookie;
     file.close();
 
-    fs::path filepath = GetAuthCookieFile(false);
+    fs::path filepath = paths.RpcCookieFile();
     if (!RenameOver(filepath_tmp, filepath)) {
         LogPrintf("Unable to rename cookie authentication file %s to %s\n", filepath_tmp.string(), filepath.string());
         return false;
@@ -108,11 +97,11 @@ bool GenerateAuthCookie(std::string *cookie_out)
     return true;
 }
 
-bool GetAuthCookie(std::string *cookie_out)
+bool GetAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
 {
     std::ifstream file;
     std::string cookie;
-    fs::path filepath = GetAuthCookieFile();
+    fs::path filepath = paths.RpcCookieFile();
     file.open(filepath.string().c_str());
     if (!file.is_open())
         return false;
@@ -124,10 +113,10 @@ bool GetAuthCookie(std::string *cookie_out)
     return true;
 }
 
-void DeleteAuthCookie()
+void DeleteAuthCookie(const fs::path& cookie_file)
 {
     try {
-        fs::remove(GetAuthCookieFile());
+        fs::remove(cookie_file);
     } catch (const fs::filesystem_error& e) {
         LogPrintf("%s: Unable to remove random auth cookie file: %s\n", __func__, e.what());
     }

@@ -10,8 +10,6 @@
 #include <cassert>
 #include <optional>
 
-const char * const DEFAULT_DEBUGLOGFILE = "debug.log";
-
 static std::atomic<BCLog::Logger*>& LogInstancePtr()
 {
 /**

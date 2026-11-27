@@ -43,7 +43,6 @@ int main(int argc, char *argv[])
     SetupNetworking();
     SelectParams(TAPYRUS_OP_MODE::PROD);
     noui_connect();
-    ClearDatadirCache();
     fs::path pathTemp = fs::temp_directory_path() / strprintf("test_tapyrus_qt_%lu_%i", (unsigned long)GetTime(), (int)GetRand(100000));
     fs::create_directories(pathTemp);
     gArgs.ForceSetArg("-datadir", pathTemp.string());

@@ -8,7 +8,6 @@
 #include <amount.h>
 #include <blockfilemanager.h>
 #include <blockindex.h>
-#include <chainparams.h>
 #include <chainstatemanager.h>
 #include <consensussettings.h>
 #include <federationparams.h>
@@ -65,9 +64,9 @@ public:
         return gArgs.ParseParameters(argc, argv, error);
     }
     bool readConfigFiles(std::string& error) override { return gArgs.ReadConfigFiles(error, true); }
+    bool selectNetwork(std::string& error) override { return AppInitSelectNetwork(error); }
     bool softSetArg(const std::string& arg, const std::string& value) override { return gArgs.SoftSetArg(arg, value); }
     bool softSetBoolArg(const std::string& arg, bool value) override { return gArgs.SoftSetBoolArg(arg, value); }
-    void selectParams() override { SelectParams(gArgs.GetChainMode()); }
     std::string getNetwork() override { return FederationParams().NetworkIDString(); }
     void initLogging() override { InitLogging(); }
     void initParameterInteraction() override { InitParameterInteraction(); }

@@ -25,7 +25,7 @@ static const int CONTINUE_EXECUTION=-1;
 static void SetupTapyrusGenesisArgs()
 {
     gArgs.AddArg("-?", "This help message", false, OptionsCategory::OPTIONS);
-    SetupFederationParamsOptions();
+    SetupFederationParamsOptions(gArgs);
 
     // Signed Blocks options
     gArgs.AddArg("-signblockpubkey=<pubkey>", "Sets the aggregate public key for Signed Blocks", false, OptionsCategory::GENESIS);
@@ -78,13 +78,20 @@ static int AppInit(int argc, char* argv[])
     }
 
     // Check for -dev parameter (Params() calls are only valid after this clause)
+    const TAPYRUS_OP_MODE mode = gArgs.GetChainMode();
     try {
-        SelectParams(gArgs.GetChainMode());
-        SelectFederationParams(gArgs.GetChainMode());
+        SelectParams(mode);
     } catch (const std::exception& e) {
         fprintf(stderr, "Error: %s\n", e.what());
         return EXIT_FAILURE;
     }
+    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
+    uint32_t network_id;
+    if (!gArgs.GetNetworkId(mode, network_id, error)) {
+        fprintf(stderr, "Error: %s\n", error.c_str());
+        return EXIT_FAILURE;
+    }
+    SelectFederationParams(mode, network_id, gArgs.GetArgs("-addseeder"), gArgs.BuildFileSystemPaths());
 
     return CONTINUE_EXECUTION;
 }

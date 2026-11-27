@@ -34,6 +34,16 @@ Configuration options
   non-standard. If a later MAXBLOCKSIZE xfield change lowers the limit below
   `-minstandardtxsize`, the minimum is capped at the new limit.
 
+- Options in a `[prod]` or `[dev]` section of the configuration file now
+  apply from start-up. Everything the node read before loading the block
+  chain used to ignore them, including the logging, policy, cache, mempool
+  and pruning options and the checks between options, while the rest of the
+  node used them. For example, `bind=` in the `[dev]` section with `-listen=0`
+  now stops the node at start-up, as `-bind` and `-listen=0` together always
+  have. A warning is now logged when an option that applies only in its
+  network's section, such as `-bind`, `-port` or `-wallet`, is set in the
+  default section on dev.
+
 - `-expectedblocktime`, added during development of this release, has been
   removed again. The expected block time is a fixed 15 seconds on every
   network and is used only for estimates and timeouts.

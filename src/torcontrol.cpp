@@ -3,6 +3,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <federationparams.h>
 #include <torcontrol.h>
 #include <utilstrencodings.h>
 #include <netbase.h>
@@ -722,7 +723,7 @@ void TorController::Reconnect()
 
 fs::path TorController::GetPrivateKeyFile()
 {
-    return GetDataDir() / "onion_v3_private_key";
+    return FederationParams().Paths().OnionPrivateKeyFile();
 }
 
 void TorController::reconnect_cb(evutil_socket_t fd, short what, void *arg)

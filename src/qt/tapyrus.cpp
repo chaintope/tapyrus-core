@@ -9,6 +9,7 @@
 
 #include <tapyrusmodes.h>
 #include <chainparams.h>
+#include <federationparams.h>
 #include <qt/clientmodel.h>
 #include <fs.h>
 #include <qt/guiconstants.h>
@@ -665,8 +666,8 @@ int main(int argc, char *argv[])
         return EXIT_SUCCESS;
 
     /// 6. Determine availability of data and blocks directory and parse tapyrus.conf
-    /// - Do not call GetDataDir(true) before this step finishes
-    if (!fs::is_directory(GetDataDir(false)))
+    /// - Do not call FederationParams() before step 7 finishes
+    if (gArgs.GetDataDirBase().empty())
     {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
                               QObject::tr("Error: Specified data directory \"%1\" does not exist.").arg(QString::fromStdString(gArgs.GetArg("-datadir", ""))));
@@ -684,13 +685,12 @@ int main(int argc, char *argv[])
     // - QSettings() will use the new application name after this, resulting in network-specific settings
     // - Needs to be done before createOptionsModel
 
-    // Check for -dev parameter (Params() calls are only valid after this clause)
-    try {
-        node->selectParams();
-    } catch(std::exception &e) {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QObject::tr("Error: %1").arg(e.what()));
+    // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
+    if (!node->selectNetwork(error)) {
+        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QObject::tr("Error: %1").arg(QString::fromStdString(error)));
         return EXIT_FAILURE;
     }
+    FederationParams().Paths().CreateDirectories();
 
     QScopedPointer<const NetworkStyle> networkStyle(NetworkStyle::instantiate(QString::fromStdString(TAPYRUS_MODES::GetChainName(gArgs.GetChainMode()))));
     assert(!networkStyle.isNull());
