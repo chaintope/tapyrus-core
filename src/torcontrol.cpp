@@ -738,54 +738,54 @@ void TorController::reconnect_cb(evutil_socket_t fd, short what, void *arg)
 }
 
 /****** Thread ********/
-static struct event_base *gBase;
-static std::thread torControlThread;
-
-static void TorControlThread(const TorControlOptions& options)
-{
-    TorController ctrl(gBase, options);
-
-    event_base_dispatch(gBase);
-}
 
 std::string TorAddOnionCommand::Build(const std::string& private_key, uint16_t virtual_port, const CService& target)
 {
     return strprintf("ADD_ONION %s Port=%u,%s", private_key.empty() ? NEW_KEY : private_key, virtual_port, target.ToStringIPPort());
 }
 
-void StartTorControl(const TorControlOptions& options)
+TorControl::~TorControl()
 {
-    assert(!gBase);
+    Interrupt();
+    Stop();
+}
+
+void TorControl::Start()
+{
+    assert(!m_base);
 #ifdef WIN32
     evthread_use_windows_threads();
 #else
     evthread_use_pthreads();
 #endif
-    gBase = event_base_new();
-    if (!gBase) {
+    m_base = event_base_new();
+    if (!m_base) {
         LogPrintf("tor: Unable to create event_base\n");
         return;
     }
 
-    torControlThread = std::thread(&TraceThread, "torcontrol", [options] { TorControlThread(options); });
+    m_thread = std::thread(&TraceThread, "torcontrol", [this] {
+        TorController ctrl(m_base, m_options);
+        event_base_dispatch(m_base);
+    });
 }
 
-void InterruptTorControl()
+void TorControl::Interrupt()
 {
-    if (gBase) {
+    if (m_base) {
         LogPrintf("tor: Thread interrupt\n");
         // Break from inside the loop: a loopbreak sent before the thread enters the loop is lost.
-        event_base_once(gBase, -1, EV_TIMEOUT, [](evutil_socket_t, short, void*) {
-            event_base_loopbreak(gBase);
-        }, nullptr, nullptr);
+        event_base_once(m_base, -1, EV_TIMEOUT, [](evutil_socket_t, short, void* base) {
+            event_base_loopbreak(static_cast<struct event_base*>(base));
+        }, m_base, nullptr);
     }
 }
 
-void StopTorControl()
+void TorControl::Stop()
 {
-    if (gBase) {
-        torControlThread.join();
-        event_base_free(gBase);
-        gBase = nullptr;
+    if (m_base) {
+        m_thread.join();
+        event_base_free(m_base);
+        m_base = nullptr;
     }
 }
