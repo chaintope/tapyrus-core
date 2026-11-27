@@ -29,6 +29,7 @@
 #include <rpc/rpctable.h>
 #include <rpc/register.h>
 #include <script/sigcache.h>
+#include <signalsmanager.h>
 #include <xfieldhistory.h>
 #include <util.h>
 #include <cachesettings.h>
@@ -87,8 +88,9 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
     try {
         SetupEnvironment();
         SetupNetworking();
-        m_node.cache = std::make_unique<const CacheSettings>(m_args.BuildCacheOptions());
-        m_node.chainman = std::make_unique<ChainstateManager>();
+        m_node.cache = std::make_unique<const CacheSettings>(m_args);
+        m_node.signals = std::make_unique<SignalsManager>();
+        m_node.chainman = std::make_unique<ChainstateManager>(m_node.signals->ValidationSignals());
         ChainstateManager& chainman = *m_node.chainman;
         {
             LOCK(cs_main);
@@ -102,7 +104,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
         writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
         noui_connect();
-        m_node.policy = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(m_args));
+        m_node.policy = std::make_unique<const PolicySettings>(m_args);
         g_policy_settings = m_node.policy.get();
         chainman.InitXFieldHistory();
         pxFieldHistory = &chainman.XFieldHistory();
@@ -147,21 +149,13 @@ PolicySettingsOverride::PolicySettingsOverride(const std::vector<std::pair<std::
     for (const auto& option : options) {
         args.ForceSetArg(option.first, option.second);
     }
-    m_settings = std::make_unique<const PolicySettings>(TestOptionsBuilder::Policy(args));
+    m_settings = std::make_unique<const PolicySettings>(args);
     g_policy_settings = m_settings.get();
 }
 
 PolicySettingsOverride::~PolicySettingsOverride()
 {
     g_policy_settings = m_previous;
-}
-
-PolicySettings::Options TestOptionsBuilder::Policy(const NodeArgsManager& args)
-{
-    PolicySettings::Options options;
-    std::string error;
-    if (!args.BuildPolicyOptions(options, error)) throw std::runtime_error(error);
-    return options;
 }
 
 BlockFileManager::Options TestOptionsBuilder::BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height)
@@ -232,10 +226,8 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
 
         // We have to run a scheduler thread to prevent ActivateBestChain
         // from blocking due to queue overrun.
-        CScheduler::Function serviceLoop = std::bind(&CScheduler::serviceQueue, &scheduler);
-        scheduler.m_service_thread = std::thread(&TraceThread, "scheduler", serviceLoop);
-        GetMainSignals().RegisterBackgroundSignalScheduler(scheduler);
-        GetMainSignals().RegisterWithMempoolSignals(*m_node.mempool);
+        m_node.signals->Start();
+        m_node.signals->ValidationSignals().RegisterWithMempoolSignals(*m_node.mempool);
         m_node.mempool_fee_listener = std::make_unique<MempoolFeeListener>(*m_node.mempool, *m_node.fee_estimator);
 
         try {
@@ -258,7 +250,7 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
             m_node.chainman->InitOptions(ChainstateOptionsOverride::TestOptions({{"-par", SCRIPT_CHECK_PAR}}));
             m_node.chainman->StartScriptCheckWorkerThreads();
             m_node.connman = std::unique_ptr<CConnman>(new CConnman(0x1337, 0x1337)); // Deterministic randomness for tests.
-            m_node.peerman.reset(new PeerManager(PeerManager::Options{}, *m_node.connman, *m_node.chainman, *m_node.mempool, scheduler, m_node.notifications));
+            m_node.peerman.reset(new PeerManager(PeerManager::Options{}, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
         } catch (...) {
             // ~TestingSetup() never runs for a throwing constructor, so the
             // scheduler thread started above must be stopped here. Left
@@ -276,11 +268,12 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
 void TestingSetup::TearDown()
 {
         BlockIndexMap& blockIndex = m_node.chainman->BlockIndex();
-        scheduler.stop();
-        GetMainSignals().FlushBackgroundCallbacks();
+        CMainSignals& signals = m_node.signals->ValidationSignals();
+        m_node.signals->Stop();
+        signals.FlushBackgroundCallbacks();
         m_node.mempool_fee_listener.reset();
-        GetMainSignals().UnregisterWithMempoolSignals(*m_node.mempool);
-        GetMainSignals().UnregisterBackgroundSignalScheduler();
+        signals.UnregisterWithMempoolSignals(*m_node.mempool);
+        signals.UnregisterBackgroundSignalScheduler();
         m_node.peerman.reset();
         m_node.connman.reset();
         m_node.chainman->UnloadBlockIndex();

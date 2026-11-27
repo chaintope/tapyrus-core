@@ -341,7 +341,7 @@ static UniValue syncwithvalidationinterfacequeue(const JSONRPCRequest& request)
             + HelpExampleRpc("syncwithvalidationinterfacequeue","")
         );
     }
-    SyncWithValidationInterfaceQueue();
+    EnsureChainman(request.context).ValidationSignals().SyncWithValidationInterfaceQueue();
 #if ENABLE_WALLET
     // The node's queue has handed the wallets' events on to the wallet thread; wait for those too.
     g_wallet_init_interface.SyncWalletEvents();
@@ -1327,14 +1327,14 @@ static UniValue getblockstats(const JSONRPCRequest& request)
 
         if (loop_inputs) {
 
-            if (!g_txindex) {
+            if (!request.context.GetTxIndex()) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "One or more of the selected stats requires -txindex enabled");
             }
             CAmount tx_total_in = 0;
             for (const CTxIn& in : tx->vin) {
                 CTransactionRef tx_in;
                 uint256 hashBlock;
-                if (!GetTransaction(chainman, in.prevout.hashMalFix, tx_in, hashBlock, false)) {
+                if (!GetTransaction(chainman, request.context.GetTxIndex(), in.prevout.hashMalFix, tx_in, hashBlock, false)) {
                     throw JSONRPCError(RPC_INTERNAL_ERROR, std::string("Unexpected internal error (tx index seems corrupt)"));
                 }
 
@@ -1485,7 +1485,7 @@ static UniValue getcolor(const JSONRPCRequest& request)
         // Check that the transaction id is valid
         CTransactionRef tx;
         uint256 hashBlock;
-        if (!GetTransaction(chainman, txid, tx, hashBlock, true)) {
+        if (!GetTransaction(chainman, request.context.GetTxIndex(), txid, tx, hashBlock, true)) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid transaction id :") + request.params[1].get_str());
         }
 

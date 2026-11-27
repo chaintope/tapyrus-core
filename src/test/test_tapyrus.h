@@ -19,6 +19,7 @@
 #include <pubkey.h>
 #include <random.h>
 #include <scheduler.h>
+#include <signalsmanager.h>
 #include <txdb.h>
 #include <txmempool.h>
 #include <consensusconstants.h>
@@ -112,7 +113,6 @@ class NodeArgsManager;
 class TestOptionsBuilder
 {
 public:
-    static PolicySettings::Options Policy(const NodeArgsManager& args);
     static BlockFileManager::Options BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height);
     static CTxMemPool::Options Mempool(const NodeArgsManager& args, bool default_consistency_checks);
 };
@@ -148,8 +148,6 @@ struct CConnmanTest {
 struct TestingSetup: public BasicTestingSetup {
     /** -par for the fixture's script-check worker threads; tests that replace the options pass it again. */
     static constexpr const char* SCRIPT_CHECK_PAR{"3"};
-
-    CScheduler scheduler;
 
     explicit TestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD);
     ~TestingSetup();

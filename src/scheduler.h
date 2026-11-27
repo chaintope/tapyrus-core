@@ -7,7 +7,6 @@
 
 
 #include <map>
-#include <thread>
 #include <utility>
 #include <list>
 #include <functional>
@@ -39,9 +38,6 @@ class CScheduler
 public:
     CScheduler();
     ~CScheduler();
-
-    std::thread m_service_thread;
-    std::thread m_load_block;
 
     typedef std::function<void(void)> Function;
 
