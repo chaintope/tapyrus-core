@@ -483,3 +483,142 @@ bool NodeArgsManager::BuildMempoolOptions(bool default_consistency_checks, CTxMe
     options.max_size = nMempoolSizeMax;
     return true;
 }
+
+void NodeArgsManager::InterpretParameters()
+{
+    // when specifying an explicit binding address, you want to listen on it
+    // even when -connect or -proxy is specified
+    if (m_args.IsArgSet("-bind")) {
+        if (m_args.SoftSetBoolArg("-listen", true))
+            LogPrintf("%s: parameter interaction: -bind set -> setting -listen=1\n", __func__);
+    }
+    if (m_args.IsArgSet("-whitebind")) {
+        if (m_args.SoftSetBoolArg("-listen", true))
+            LogPrintf("%s: parameter interaction: -whitebind set -> setting -listen=1\n", __func__);
+    }
+
+    if (m_args.IsArgSet("-connect")) {
+        // when only connecting to trusted nodes, do not seed via DNS, or listen by default
+        if (m_args.SoftSetBoolArg("-dnsseed", false))
+            LogPrintf("%s: parameter interaction: -connect set -> setting -dnsseed=0\n", __func__);
+        if (m_args.SoftSetBoolArg("-listen", false))
+            LogPrintf("%s: parameter interaction: -connect set -> setting -listen=0\n", __func__);
+    }
+
+    if (m_args.IsArgSet("-proxy")) {
+        // to protect privacy, do not listen by default if a default proxy server is specified
+        if (m_args.SoftSetBoolArg("-listen", false))
+            LogPrintf("%s: parameter interaction: -proxy set -> setting -listen=0\n", __func__);
+        // to protect privacy, do not use UPNP when a proxy is set. The user may still specify -listen=1
+        // to listen locally, so don't rely on this happening through -listen below.
+        if (m_args.SoftSetBoolArg("-upnp", false))
+            LogPrintf("%s: parameter interaction: -proxy set -> setting -upnp=0\n", __func__);
+        // to protect privacy, do not discover addresses by default
+        if (m_args.SoftSetBoolArg("-discover", false))
+            LogPrintf("%s: parameter interaction: -proxy set -> setting -discover=0\n", __func__);
+    }
+
+    if (!m_args.GetBoolArg("-listen", DEFAULT_LISTEN)) {
+        // do not map ports or try to retrieve public IP when not listening (pointless)
+        if (m_args.SoftSetBoolArg("-upnp", false))
+            LogPrintf("%s: parameter interaction: -listen=0 -> setting -upnp=0\n", __func__);
+        if (m_args.SoftSetBoolArg("-discover", false))
+            LogPrintf("%s: parameter interaction: -listen=0 -> setting -discover=0\n", __func__);
+        if (m_args.SoftSetBoolArg("-listenonion", false))
+            LogPrintf("%s: parameter interaction: -listen=0 -> setting -listenonion=0\n", __func__);
+    }
+
+    if (m_args.IsArgSet("-externalip")) {
+        // if an explicit public IP is specified, do not try to find others
+        if (m_args.SoftSetBoolArg("-discover", false))
+            LogPrintf("%s: parameter interaction: -externalip set -> setting -discover=0\n", __func__);
+    }
+
+    // disable whitelistrelay in blocksonly mode
+    if (m_args.GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY)) {
+        if (m_args.SoftSetBoolArg("-whitelistrelay", false))
+            LogPrintf("%s: parameter interaction: -blocksonly=1 -> setting -whitelistrelay=0\n", __func__);
+    }
+
+    // Forcing relay from whitelisted hosts implies we will accept relays from them in the first place.
+    if (m_args.GetBoolArg("-whitelistforcerelay", DEFAULT_WHITELISTFORCERELAY)) {
+        if (m_args.SoftSetBoolArg("-whitelistrelay", true))
+            LogPrintf("%s: parameter interaction: -whitelistforcerelay=1 -> setting -whitelistrelay=1\n", __func__);
+    }
+
+    // Warn if network-specific options (-addnode, -connect, etc) are
+    // specified in default section of config file, but not overridden
+    // on the command line or in this network's section of the config file.
+    m_args.WarnForSectionOnlyArgs();
+}
+
+bool NodeArgsManager::CheckParameters(std::string& error) const
+{
+    if (!fs::is_directory(FederationParams().Paths().BlocksDir())) {
+        error = strprintf(_("Specified blocks directory \"%s\" does not exist."), m_args.GetArg("-blocksdir", "").c_str());
+        return false;
+    }
+
+    // if using block pruning, then disallow txindex
+    if (m_args.GetArg("-prune", 0)) {
+        if (m_args.GetBoolArg("-txindex", DEFAULT_TXINDEX)) {
+            error = _("Prune mode is incompatible with -txindex.");
+            return false;
+        }
+    }
+
+    // -bind and -whitebind can't be set when not listening
+    const size_t nUserBind = m_args.GetArgs("-bind").size() + m_args.GetArgs("-whitebind").size();
+    if (nUserBind != 0 && !m_args.GetBoolArg("-listen", DEFAULT_LISTEN)) {
+        error = "Cannot set -bind or -whitebind together with -listen=0";
+        return false;
+    }
+
+    // Check for -debugnet
+    if (m_args.GetBoolArg("-debugnet", false))
+        InitWarning(_("Unsupported argument -debugnet ignored, use -debug=net."));
+    // Check for -socks - as this is a privacy risk to continue, exit here
+    if (m_args.IsArgSet("-socks")) {
+        error = _("Unsupported argument -socks found. Setting SOCKS version isn't possible anymore, only SOCKS5 proxies are supported.");
+        return false;
+    }
+    // Check for -tor - as this is a privacy risk to continue, exit here
+    if (m_args.GetBoolArg("-tor", false)) {
+        error = _("Unsupported argument -tor found, use -onion.");
+        return false;
+    }
+
+    if (m_args.GetBoolArg("-benchmark", false))
+        InitWarning(_("Unsupported argument -benchmark ignored, use -debug=bench."));
+
+    if (m_args.GetBoolArg("-whitelistalwaysrelay", false))
+        InitWarning(_("Unsupported argument -whitelistalwaysrelay ignored, use -whitelistrelay and/or -whitelistforcerelay."));
+
+    if (m_args.IsArgSet("-blockminsize"))
+        InitWarning("Unsupported argument -blockminsize ignored.");
+
+    return true;
+}
+
+BCLog::Logger::Options NodeArgsManager::BuildLoggingOptions() const
+{
+    BCLog::Logger::Options options;
+    options.print_to_file = !m_args.IsArgNegated("-debuglogfile");
+    if (m_args.IsArgSet("-shrinkdebugfile")) {
+        options.shrink_debug_file = m_args.GetBoolArg("-shrinkdebugfile", false);
+    }
+    options.print_to_console = m_args.GetBoolArg("-printtoconsole", !m_args.GetBoolArg("-daemon", false));
+    options.log_timestamps = m_args.GetBoolArg("-logtimestamps", options.log_timestamps);
+    options.log_time_micros = m_args.GetBoolArg("-logtimemicros", options.log_time_micros);
+    options.log_threadnames = m_args.GetBoolArg("-logthreadnames", options.log_threadnames);
+    options.log_sourcelocations = m_args.GetBoolArg("-logsourcelocations", options.log_sourcelocations);
+    options.always_print_category_level = m_args.GetBoolArg("-loglevelalways", options.always_print_category_level);
+    options.log_ips = m_args.GetBoolArg("-logips", options.log_ips);
+    options.rate_limit = m_args.GetBoolArg("-logratelimit", options.rate_limit);
+    if (m_args.IsArgSet("-debug")) {
+        options.debug_categories = m_args.GetArgs("-debug");
+    }
+    options.excluded_categories = m_args.GetArgs("-debugexclude");
+    options.log_levels = m_args.GetArgs("-loglevel");
+    return options;
+}

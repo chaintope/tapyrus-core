@@ -229,7 +229,7 @@ public:
 };
 
 //! Return implementation of Node interface.
-std::unique_ptr<Node> MakeNode(NodeContext& context, const NodeArgsManager& args);
+std::unique_ptr<Node> MakeNode(NodeContext& context, NodeArgsManager& args);
 
 } // namespace interfaces
 

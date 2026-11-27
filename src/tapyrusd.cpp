@@ -125,8 +125,8 @@ static bool AppInit(int argc, char* argv[])
         // -server defaults to true for tapyrusd but not for the GUI so do this here
         gArgs.SoftSetBoolArg("-server", true);
         // Set this early so that parameter interactions go to console
-        InitLogging();
-        InitParameterInteraction();
+        InitLogging(args);
+        args.InterpretParameters();
         if (!AppInitBasicSetup())
         {
             // InitError will have been called with detailed error, which ends up on console
@@ -171,7 +171,7 @@ static bool AppInit(int argc, char* argv[])
             return false;
         }
 
-        fRet = AppInitMain(node);
+        fRet = AppInitMain(node, args);
     }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, "AppInit()");

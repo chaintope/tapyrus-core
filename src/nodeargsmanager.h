@@ -8,6 +8,7 @@
 #include <amount.h>
 #include <blockfilemanager.h>
 #include <cachesettings.h>
+#include <logging.h>
 #include <chainstatemanager.h>
 #include <policy/feerate.h>
 #include <policy/policysettings.h>
@@ -50,6 +51,20 @@ public:
      * @return false, with error set, for an unsupported chain or network id.
      */
     bool SelectNetwork(std::string& error);
+
+    /**
+     * Soft-sets the options other options imply (e.g. -bind implies -listen), and warns about
+     * network-only options in the config file's default section. Call it once the network is selected.
+     */
+    void InterpretParameters();
+    /**
+     * Checks options that contradict each other or are no longer supported, and warns about those
+     * that are ignored.
+     * @return false, with error set, for an option the node cannot start with.
+     */
+    bool CheckParameters(std::string& error) const;
+    //! What the node logs and how.
+    BCLog::Logger::Options BuildLoggingOptions() const;
 
     /**
      * The relay, mempool and block-creation policy for the selected chain.

@@ -12,6 +12,7 @@
 #include <consensussettings.h>
 #include <federationparams.h>
 #include <init.h>
+#include <nodeargsmanager.h>
 #include <interfaces/handler.h>
 #include <interfaces/wallet.h>
 #include <net.h>
@@ -57,7 +58,7 @@ namespace {
 class NodeImpl : public Node
 {
 public:
-    NodeImpl(NodeContext& context, const NodeArgsManager& args) : m_context(context), m_args(args) {}
+    NodeImpl(NodeContext& context, NodeArgsManager& args) : m_context(context), m_args(args) {}
 
     bool parseParameters(int argc, const char* const argv[], std::string& error) override
     {
@@ -67,8 +68,8 @@ public:
     bool softSetArg(const std::string& arg, const std::string& value) override { return gArgs.SoftSetArg(arg, value); }
     bool softSetBoolArg(const std::string& arg, bool value) override { return gArgs.SoftSetBoolArg(arg, value); }
     std::string getNetwork() override { return FederationParams().NetworkIDString(); }
-    void initLogging() override { InitLogging(); }
-    void initParameterInteraction() override { InitParameterInteraction(); }
+    void initLogging() override { InitLogging(m_args); }
+    void initParameterInteraction() override { m_args.InterpretParameters(); }
     std::string getWarnings(const std::string& type) override
     {
         return m_context.notifications.GetWarnings(type);
@@ -79,7 +80,7 @@ public:
         return AppInitBasicSetup() && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
                AppInitLockDataDirectory();
     }
-    bool appInitMain() override { return AppInitMain(m_context); }
+    bool appInitMain() override { return AppInitMain(m_context, m_args); }
     void appShutdown() override
     {
         Interrupt(m_context);
@@ -291,11 +292,11 @@ public:
 
 private:
     NodeContext& m_context;
-    const NodeArgsManager& m_args;
+    NodeArgsManager& m_args;
 };
 
 } // namespace
 
-std::unique_ptr<Node> MakeNode(NodeContext& context, const NodeArgsManager& args) { return MakeUnique<NodeImpl>(context, args); }
+std::unique_ptr<Node> MakeNode(NodeContext& context, NodeArgsManager& args) { return MakeUnique<NodeImpl>(context, args); }
 
 } // namespace interfaces
