@@ -13,7 +13,7 @@
 #include <wallet/rpcwallet.h>
 
 WalletTestingSetup::WalletTestingSetup(const std::string& chainName):
-    TestingSetup(chainName), m_wallet(m_chain.get(), "mock", WalletDatabase::CreateMock())
+    TestingSetup(chainName), m_wallet(m_chain.get(), m_wallet_options, "mock", WalletDatabase::CreateMock())
 {
     bool fFirstRun;
     m_wallet.LoadWallet(fFirstRun);

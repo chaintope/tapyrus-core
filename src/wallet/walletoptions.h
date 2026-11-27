@@ -30,10 +30,8 @@ static const unsigned int DEFAULT_WALLET_DBLOGSIZE = 100;
 static const bool DEFAULT_WALLET_PRIVDB = true;
 static const bool DEFAULT_FLUSHWALLET = true;
 
-/** The wallet options, which NodeArgsManager reads and checks once at start-up. */
+/** The wallet options, which the WalletManager builds once at start-up. */
 struct WalletOptions {
-    //! -disablewallet: no wallet is loaded and the wallet RPCs are not registered.
-    bool disable_wallet{DEFAULT_DISABLE_WALLET};
     //! -wallet: the wallets loaded at start-up.
     std::vector<std::string> wallet_files;
     //! -walletdir, unchecked; FileSystemPaths gives the directory in use.
@@ -70,6 +68,19 @@ struct WalletOptions {
     bool priv_db{DEFAULT_WALLET_PRIVDB};
     //! -dblogsize, in MB.
     int64_t db_log_size{DEFAULT_WALLET_DBLOGSIZE};
+};
+
+/** Builds the wallet options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+class WalletOptionsBuilder
+{
+public:
+    //! -disablewallet: no wallet is loaded and the wallet RPCs are not registered.
+    virtual bool IsWalletDisabled() const = 0;
+    //! @throws OptionsError for an invalid fee amount.
+    virtual WalletOptions BuildWalletOptions() const = 0;
+
+protected:
+    ~WalletOptionsBuilder() = default;
 };
 
 #endif // TAPYRUS_WALLET_WALLETOPTIONS_H

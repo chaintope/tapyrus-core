@@ -321,15 +321,14 @@ endfunction()
 #   NodeContext from tapyrus_peer) is satisfied by linking those for real below.
 # - One chokepoint doesn't reduce this way: rawtransaction.cpp's deprecated
 #   signrawtransaction alias references three wallet/rpcwallet.cpp
-#   functions, and that one translation unit's own needs (GetWallets,
+#   functions, and that one translation unit's own needs (WalletManager,
 #   IssueToken, generateBlocks from mining.cpp, urlDecode from
 #   httpserver.cpp, ...) balloon into effectively the whole daemon --
 #   dozens of CWallet methods, CConnman's full API, libevent's C interface
 #   -- none of it reachable from ParsePsttInputEntries/decodepstt either.
 #   fuzz/rpc_glue_stub.cpp defines just those three functions,
 #   which avoids tapyrus_wallet, tapyrus_zmq, and their start-up code
-#   (wallet/init.cpp's g_wallet_init_interface = WalletInit() static
-#   initializer in particular) entirely.
+#   entirely.
 function(add_pstt_fuzz_target_with_rpc_glue name source)
     add_executable(${name}
         fuzz/fuzz_code/${source}

@@ -34,7 +34,7 @@
 #include <utilmoneystr.h>
 #include <utilstrencodings.h>
 #include <validation.h>
-#include <walletinitinterface.h>
+#include <wallet/walletoptions.h>
 
 #include <boost/algorithm/string.hpp>
 
@@ -43,7 +43,7 @@
 #include <limits>
 #include <stdexcept>
 
-void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
+void NodeArgsManager::RegisterOptions()
 {
     //make sure ParseSignedBlockParameters was called before this call
     const auto defaultChainParams = CreateChainParams(TAPYRUS_OP_MODE::PROD);
@@ -136,8 +136,6 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-whitelist=<IP address or network>", "Whitelist peers connecting from the given IP address (e.g. 1.2.3.4 or 2001:db8::1) or CIDR notated network (e.g. 1.2.3.0/24 or 2001:db8::/32). Can be specified multiple times."
         " Whitelisted peers cannot be DoS banned and their transactions are always relayed, even if they are already in the mempool, useful e.g. for a gateway."
         " Peers connecting to an onion bind (-bind=...=onion) are never whitelisted by this option, as their address is the Tor daemon's.", false, OptionsCategory::CONNECTION);
-
-    wallet_init.AddWalletOptions(*this);
 
 #if ENABLE_ZMQ
     AddArg("-zmqpubhashblock=<address>", "Enable publish hash block in <address> (e.g. tcp://127.0.0.1:28332 or tcp://[::1]:28332)", false, OptionsCategory::ZMQ);
@@ -979,23 +977,23 @@ CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
     return options;
 }
 
-bool NodeArgsManager::ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const
+bool NodeArgsManager::ParseWalletFee(const std::string& name, std::optional<CAmount>& fee) const
 {
     if (!IsArgSet("-" + name)) return true;
     CAmount amount = 0;
-    if (!ParseMoney(GetArg("-" + name, ""), amount)) {
-        error = AmountErrMsg(name.c_str(), GetArg("-" + name, ""));
-        return false;
-    }
+    if (!ParseMoney(GetArg("-" + name, ""), amount)) return false;
     fee = amount;
     return true;
 }
 
-bool NodeArgsManager::BuildWalletOptions(WalletOptions& options, std::string& error) const
+bool NodeArgsManager::IsWalletDisabled() const
 {
-    options.disable_wallet = GetBoolArg("-disablewallet", options.disable_wallet);
-    if (options.disable_wallet) return true;
+    return GetBoolArg("-disablewallet", DEFAULT_DISABLE_WALLET);
+}
 
+WalletOptions NodeArgsManager::BuildWalletOptions() const
+{
+    WalletOptions options;
     options.wallet_files = GetArgs("-wallet");
     if (IsArgSet("-walletdir")) {
         options.wallet_dir = GetArg("-walletdir", "");
@@ -1011,20 +1009,19 @@ bool NodeArgsManager::BuildWalletOptions(WalletOptions& options, std::string& er
         options.use_hd = GetBoolArg("-usehd", true);
     }
 
-    if (!ParseWalletFee("mintxfee", options.min_tx_fee, error)) return false;
-    if (options.min_tx_fee && *options.min_tx_fee == 0) {
-        error = AmountErrMsg("mintxfee", GetArg("-mintxfee", ""));
-        return false;
+    // Messages are translated only on failure: a static test wallet's options are built before the translation signal exists.
+    if (!ParseWalletFee("mintxfee", options.min_tx_fee) || (options.min_tx_fee && *options.min_tx_fee == 0)) {
+        throw OptionsError(AmountErrMsg("mintxfee", GetArg("-mintxfee", "")));
     }
-    if (!ParseWalletFee("fallbackfee", options.fallback_fee, error)) {
-        error = strprintf(_("Invalid amount for -fallbackfee=<amount>: '%s'"), GetArg("-fallbackfee", ""));
-        return false;
+    if (!ParseWalletFee("fallbackfee", options.fallback_fee)) {
+        throw OptionsError(strprintf(_("Invalid amount for -fallbackfee=<amount>: '%s'"), GetArg("-fallbackfee", "")));
     }
-    if (!ParseWalletFee("discardfee", options.discard_fee, error)) {
-        error = strprintf(_("Invalid amount for -discardfee=<amount>: '%s'"), GetArg("-discardfee", ""));
-        return false;
+    if (!ParseWalletFee("discardfee", options.discard_fee)) {
+        throw OptionsError(strprintf(_("Invalid amount for -discardfee=<amount>: '%s'"), GetArg("-discardfee", "")));
     }
-    if (!ParseWalletFee("paytxfee", options.pay_tx_fee, error)) return false;
+    if (!ParseWalletFee("paytxfee", options.pay_tx_fee)) {
+        throw OptionsError(AmountErrMsg("paytxfee", GetArg("-paytxfee", "")));
+    }
 
     options.confirm_target = GetArg("-txconfirmtarget", options.confirm_target);
     options.spend_zero_conf_change = GetBoolArg("-spendzeroconfchange", options.spend_zero_conf_change);
@@ -1039,7 +1036,7 @@ bool NodeArgsManager::BuildWalletOptions(WalletOptions& options, std::string& er
     options.flush_wallet = GetBoolArg("-flushwallet", options.flush_wallet);
     options.priv_db = GetBoolArg("-privdb", options.priv_db);
     options.db_log_size = GetArg("-dblogsize", options.db_log_size);
-    return true;
+    return options;
 }
 
 NodeArgsManager::StartupOptions NodeArgsManager::BuildStartupOptions() const

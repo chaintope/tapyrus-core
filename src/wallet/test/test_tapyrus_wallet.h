@@ -20,6 +20,7 @@ public:
     }
 
     std::unique_ptr<interfaces::Chain> m_chain{interfaces::MakeChain(m_node)};
+    const WalletOptions m_wallet_options = m_args.BuildWalletOptions();
     std::unique_ptr<CWallet> wallet;
 
     bool ImportCoin(const CAmount amount);

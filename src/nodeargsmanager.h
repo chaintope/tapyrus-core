@@ -33,8 +33,6 @@
 #include <string>
 #include <vector>
 
-class WalletInitInterface;
-
 /**
  * The node's arguments: registers every tapyrusd option with its help text
  * and default, and builds each component's options from them, so the
@@ -47,7 +45,8 @@ class NodeArgsManager : public ArgsManager,
                         public CacheSettings::OptionsBuilder,
                         public CZMQNotificationInterface::OptionsBuilder,
                         public HTTPServerManager::OptionsBuilder,
-                        public ChainServicesManager::OptionsBuilder
+                        public ChainServicesManager::OptionsBuilder,
+                        public WalletOptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -119,8 +118,8 @@ public:
     NodeArgsManager(const NodeArgsManager&) = delete;
     NodeArgsManager& operator=(const NodeArgsManager&) = delete;
 
-    //! Registers the node's options, and the wallet's through wallet_init; once per process.
-    void RegisterOptions(const WalletInitInterface& wallet_init);
+    //! Registers the node's options; once per process. The wallet registers its own.
+    void RegisterOptions();
 
     /**
      * Selects the chain and federation params for -dev and -networkid, with
@@ -148,11 +147,6 @@ public:
     NotificationHub::Options BuildNotificationOptions() const;
     ConnectionLimits BuildConnectionLimits() const;
     StartupOptions BuildStartupOptions() const;
-    /**
-     * Reads and checks the wallet options; only -disablewallet without a wallet.
-     * @return false, with error set, for an invalid fee.
-     */
-    bool BuildWalletOptions(WalletOptions& options, std::string& error) const;
     RPCOptions BuildRPCOptions() const;
     PolicySettings::Options BuildPolicyOptions() const override;
     CacheSettings::Options BuildCacheOptions() const override;
@@ -163,6 +157,8 @@ public:
     BlockImporter::Options BuildBlockImportOptions() const override;
     //! -txindex, with the index's share of -dbcache.
     ChainServicesManager::Options BuildChainServicesOptions() const override;
+    bool IsWalletDisabled() const override;
+    WalletOptions BuildWalletOptions() const override;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.
@@ -208,8 +204,8 @@ private:
     //! The proxy -<name> names, resolved; nullopt, with error set, if it does not resolve.
     std::optional<proxyType> ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const;
     std::string ResolveErrMsg(const char* const optname, const std::string& strBind) const;
-    //! Sets fee to the -<name> fee in tapyrus per kB when it is given; false, with error set, when it is not an amount.
-    bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const;
+    //! Sets fee to the -<name> amount when it is given; false when it is not an amount.
+    bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee) const;
 };
 
 #endif // TAPYRUS_NODEARGSMANAGER_H

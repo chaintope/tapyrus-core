@@ -36,7 +36,8 @@ void EnsureWalletIsUnlocked(CWallet *);
 //! A confirmation target, checked against the longest the wallet's node can estimate for;
 //! throws without a node, as there is then no fee estimation.
 unsigned int ParseConfirmTarget(const CWallet& wallet, const UniValue& value);
-bool EnsureWalletIsAvailable(CWallet *, bool avoidException);
+//! False for a help request without a wallet; throws for any other request without one.
+bool EnsureWalletIsAvailable(const JSONRPCRequest& request, CWallet* pwallet);
 
 UniValue getaddressinfo(const JSONRPCRequest& request);
 UniValue signrawtransactionwithwallet(const JSONRPCRequest& request);

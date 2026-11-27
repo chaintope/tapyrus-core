@@ -9,7 +9,10 @@
 #include <chainstatemanager.h>
 #include <interfaces/chain.h>
 #include <notificationhub.h>
+#include <ui_interface.h>
+#include <utilargs.h>
 #include <wallet/wallet.h>
+#include <wallet/walletoptions.h>
 
 #include <memory>
 #include <set>
@@ -25,6 +28,7 @@
 #include <validation.h>
 #include <streams.h>
 #include <wallet/coincontrol.h>
+#include <wallet/walletmanager.h>
 #include <wallet/test/wallet_test_fixture.h>
 #include <utilstrencodings.h>
 
@@ -74,7 +78,8 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // Verify ScanForWalletTransactions picks up transactions in both the old
     // and new block files.
     {
-        CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        const WalletOptions wallet_options = m_args.BuildWalletOptions();
+        CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet.cs_wallet);
             wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -97,7 +102,8 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // Verify ScanForWalletTransactions only picks transactions in the new block
     // file.
     {
-        CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        const WalletOptions wallet_options = m_args.BuildWalletOptions();
+        CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet.cs_wallet);
             wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -117,12 +123,14 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // before the missing block, and success for a key whose creation time is
     // after.
     {
-        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        const WalletOptions wallet_options = m_args.BuildWalletOptions();
+        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
         }
-        AddWallet(wallet);
+        m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(m_node), m_args);
+        WalletManager::FromContext(m_node)->AddWallet(wallet);
         UniValue keys;
         keys.setArray();
         UniValue key;
@@ -153,7 +161,7 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
                       "downloading and rescanning the relevant blocks (see -reindex and -rescan "
                       "options).\"}},{\"success\":true}]",
                               0, oldTip->GetBlockTimeMax(), TIMESTAMP_WINDOW));
-        RemoveWallet(wallet);
+        m_node.wallet.reset();
     }
 }
 
@@ -183,7 +191,8 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
 
     // Import key into wallet and call dumpwallet to create backup file.
     {
-        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        const WalletOptions wallet_options = m_args.BuildWalletOptions();
+        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -195,15 +204,17 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
         JSONRPCRequest request(m_node);
         request.params.setArray();
         request.params.push_back(backup_file);
-        AddWallet(wallet);
+        m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(m_node), m_args);
+        WalletManager::FromContext(m_node)->AddWallet(wallet);
         ::dumpwallet(request);
-        RemoveWallet(wallet);
+        m_node.wallet.reset();
     }
 
     // Call importwallet RPC and verify all blocks with timestamps >= BLOCK_TIME
     // were scanned, and no prior blocks were scanned.
     {
-        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        const WalletOptions wallet_options = m_args.BuildWalletOptions();
+        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -212,9 +223,10 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
         JSONRPCRequest request(m_node);
         request.params.setArray();
         request.params.push_back(backup_file);
-        AddWallet(wallet);
+        m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(m_node), m_args);
+        WalletManager::FromContext(m_node)->AddWallet(wallet);
         ::importwallet(request);
-        RemoveWallet(wallet);
+        m_node.wallet.reset();
 
         LOCK(wallet->cs_wallet);
         BOOST_CHECK_EQUAL(wallet->mapWallet.size(), 3U);
@@ -307,7 +319,7 @@ public:
     ListCoinsTestingSetup()
     {
         CreateAndProcessBlock({}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
-        wallet = MakeUnique<CWallet>(m_chain.get(), "mock", WalletDatabase::CreateMock());
+        wallet = MakeUnique<CWallet>(m_chain.get(), m_wallet_options, "mock", WalletDatabase::CreateMock());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -356,6 +368,7 @@ public:
     }
 
     std::unique_ptr<interfaces::Chain> m_chain{interfaces::MakeChain(m_node)};
+    const WalletOptions m_wallet_options = m_args.BuildWalletOptions();
     std::unique_ptr<CWallet> wallet;
 };
 
@@ -412,7 +425,8 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
 
 BOOST_FIXTURE_TEST_CASE(wallet_disableprivkeys, TestChainSetup)
 {
-    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet->cs_wallet);
         wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -421,6 +435,79 @@ BOOST_FIXTURE_TEST_CASE(wallet_disableprivkeys, TestChainSetup)
     BOOST_CHECK(!wallet->TopUpKeyPool(1000));
     CPubKey pubkey;
     BOOST_CHECK(!wallet->GetKeyFromPool(pubkey, false));
+}
+
+BOOST_FIXTURE_TEST_CASE(wallet_options_from_args, BasicTestingSetup)
+{
+    // No arguments: the defaults, with no fee given.
+    {
+        const WalletOptions options = NodeArgsManager{}.BuildWalletOptions();
+        BOOST_CHECK(options.wallet_files.empty());
+        BOOST_CHECK(!options.wallet_dir);
+        BOOST_CHECK(!options.min_tx_fee && !options.fallback_fee && !options.discard_fee && !options.pay_tx_fee);
+        BOOST_CHECK(!options.upgrade_wallet && !options.use_hd && !options.rescan);
+        BOOST_CHECK(options.zap_keep_metadata);
+        BOOST_CHECK_EQUAL(options.confirm_target, int32_t{DEFAULT_TX_CONFIRM_TARGET});
+        BOOST_CHECK_EQUAL(options.keypool_size, int64_t{DEFAULT_KEYPOOL_SIZE});
+    }
+
+    // Given arguments are read.
+    {
+        NodeArgsManager args;
+        args.ForceSetArg("-mintxfee", "0.0001");
+        args.ForceSetArg("-fallbackfee", "0.0002");
+        args.ForceSetArg("-keypool", "5");
+        args.ForceSetArg("-zapwallettxes", "2");
+        args.ForceSetArg("-upgradewallet", "169900");
+        args.ForceSetArg("-rescan", "0");
+        const WalletOptions options = args.BuildWalletOptions();
+        BOOST_CHECK_EQUAL(*options.min_tx_fee, CAmount{10000});
+        BOOST_CHECK_EQUAL(*options.fallback_fee, CAmount{20000});
+        BOOST_CHECK(!options.discard_fee);
+        BOOST_CHECK_EQUAL(options.keypool_size, int64_t{5});
+        BOOST_CHECK(options.zap_wallet_txes);
+        BOOST_CHECK(!options.zap_keep_metadata);
+        BOOST_CHECK(*options.upgrade_wallet);
+        BOOST_CHECK_EQUAL(options.upgrade_wallet_version, int32_t{169900});
+        BOOST_CHECK(!*options.rescan);
+    }
+
+    // An invalid fee throws OptionsError with its own message, or the generic one.
+    const auto throws = [](const std::string& name, const std::string& value, const std::string& message) {
+        NodeArgsManager args;
+        args.ForceSetArg(name, value);
+        BOOST_CHECK_EXCEPTION(args.BuildWalletOptions(), OptionsError, [&](const OptionsError& e) { return std::string{e.what()} == message; });
+    };
+    throws("-fallbackfee", "abc", "Invalid amount for -fallbackfee=<amount>: 'abc'");
+    throws("-discardfee", "abc", "Invalid amount for -discardfee=<amount>: 'abc'");
+    throws("-paytxfee", "abc", AmountErrMsg("paytxfee", "abc"));
+    throws("-mintxfee", "abc", AmountErrMsg("mintxfee", "abc"));
+    // A zero -mintxfee is refused, while a zero -paytxfee is allowed.
+    throws("-mintxfee", "0", AmountErrMsg("mintxfee", "0"));
+    NodeArgsManager args;
+    args.ForceSetArg("-paytxfee", "0");
+    BOOST_CHECK_EQUAL(*args.BuildWalletOptions().pay_tx_fee, CAmount{0});
+}
+
+BOOST_FIXTURE_TEST_CASE(a_wallet_being_loaded_cannot_be_loaded_again, TestChainSetup)
+{
+    WalletManager manager(interfaces::MakeChain(m_node), m_args);
+    std::string error;
+    std::optional<SalvagedWalletFile> salvaged;
+
+    std::unique_ptr<WalletManager::LoadReservation> first = manager.VerifyWalletFile("reserved", false, error, salvaged);
+    BOOST_REQUIRE(first);
+    // A second load of the same file is refused while the first holds its reservation.
+    BOOST_CHECK(!manager.VerifyWalletFile("reserved", false, error, salvaged));
+    BOOST_CHECK_EQUAL(error, "Error loading wallet reserved. Duplicate -wallet filename specified.");
+    // Another file is not held up.
+    error.clear();
+    BOOST_CHECK(manager.VerifyWalletFile("other", false, error, salvaged));
+    BOOST_CHECK(error.empty());
+
+    // Released, the file may be loaded again.
+    first.reset();
+    BOOST_CHECK(manager.VerifyWalletFile("reserved", false, error, salvaged));
 }
 
 // Check that UniValue generate(const JSONRPCRequest& request) with privkey generate process.
@@ -465,7 +552,8 @@ BOOST_FIXTURE_TEST_CASE(ismine_wallet_tokentx, TestChainSetup) {
     std::vector<unsigned char> vchPubKey2(pubkey2.begin(), pubkey2.end());
 
     // create a dummy wallet add key pubkey
-    CWallet wallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(nullptr, wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -553,7 +641,7 @@ public:
         CPubKey coinbasePubKey = coinbaseKey.GetPubKey();
         CHash160().Write(coinbasePubKey.data(), coinbasePubKey.size()).Finalize(coinbasePubKeyHash.data());
 
-        wallet = MakeUnique<CWallet>(m_chain.get(), "mock", WalletDatabase::CreateMock());
+        wallet = MakeUnique<CWallet>(m_chain.get(), m_wallet_options, "mock", WalletDatabase::CreateMock());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -614,6 +702,7 @@ public:
     }
 
     std::unique_ptr<interfaces::Chain> m_chain{interfaces::MakeChain(m_node)};
+    const WalletOptions m_wallet_options = m_args.BuildWalletOptions();
     std::unique_ptr<CWallet> wallet;
     CWallet *pwallet;
     std::vector<unsigned char> vchPubKey0;
@@ -836,7 +925,8 @@ BOOST_FIXTURE_TEST_CASE(wallet_tx_getdebit_and_getcredit, TestChainSetup)
     LOCK(cs_main);
 
     // Prepare a dummy wallet that has all the coinbase transaction coins from genesis.
-    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -905,7 +995,8 @@ BOOST_FIXTURE_TEST_CASE(wallet_tx_getdebit_and_getcredit_with_watch_only, TestCh
     LOCK(cs_main);
 
     // Prepare a dummy wallet that has all the coinbase transaction coins from genesis.
-    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -991,7 +1082,8 @@ BOOST_FIXTURE_TEST_CASE(wallet_tx_getchange, TestChainSetup)
     LOCK(cs_main);
 
     // Prepare a dummy wallet that has all the coinbase transaction coins from genesis.
-    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -1039,7 +1131,8 @@ BOOST_FIXTURE_TEST_CASE(a_rescanning_wallet_reports_its_transactions, TestChainS
     WalletReports reports;
     m_node.notifications.Subscribe(reports);
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(m_node);
-    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -1059,7 +1152,8 @@ BOOST_FIXTURE_TEST_CASE(a_wallet_without_a_node_reports_nothing, TestChainSetup)
 {
     WalletReports reports;
     m_node.notifications.Subscribe(reports);
-    CWallet wallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(nullptr, wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -1074,7 +1168,8 @@ BOOST_FIXTURE_TEST_CASE(a_wallet_without_a_node_reports_nothing, TestChainSetup)
 
 BOOST_FIXTURE_TEST_CASE(a_wallet_without_a_node_cannot_submit, TestChainSetup)
 {
-    CWallet wallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(nullptr, wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet.cs_wallet);
         wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -1117,7 +1212,8 @@ BOOST_FIXTURE_TEST_CASE(key_birth_times_come_from_the_wallets_last_block_when_it
     const CScript script{CScript() << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG};
     for (int i = 0; i < 150; ++i) CreateAndProcessBlock({}, script);
 
-    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    const WalletOptions wallet_options = m_args.BuildWalletOptions();
+    CWallet wallet(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
     CKey key;
     key.MakeNewKey(true);
     LOCK2(cs_main, wallet.cs_wallet);
