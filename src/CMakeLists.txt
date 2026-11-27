@@ -70,8 +70,8 @@
 #   tapyrus_types       -- tapyrus_crypto
 #
 # tapyrus_rpc links tapyrus_wallet, one-directionally: wallet/rpcwallet.cpp,
-# wallet/rpcdump.cpp and WalletInit (wallet/init.cpp) compile into tapyrus_rpc,
-# not tapyrus_wallet, since WalletInit registers the wallet RPCs.
+# wallet/rpcdump.cpp and WalletManager (wallet/walletmanager.cpp) compile into
+# tapyrus_rpc, not tapyrus_wallet, since WalletManager registers the wallet RPCs.
 
 include(AddWindowsResources)
 
@@ -448,9 +448,9 @@ if(ENABLE_WALLET)
 endif()
 
 # JSON-RPC and REST server functionality used by `tapyrusd` and
-# `tapyrus-qt`. The wallet RPCs and WalletInit compile here, not into
-# tapyrus_wallet: WalletInit registers the wallet RPCs, and the wallet RPCs
-# load wallets through WalletInit.
+# `tapyrus-qt`. The wallet RPCs and WalletManager compile here, not into
+# tapyrus_wallet: WalletManager registers the wallet RPCs, and the wallet RPCs
+# load wallets through WalletManager.
 set(TAPYRUS_RPC_SOURCES
   httprpc.cpp
   httpserver.cpp
@@ -469,7 +469,7 @@ set(TAPYRUS_RPC_SOURCES
 )
 if(ENABLE_WALLET)
   list(APPEND TAPYRUS_RPC_SOURCES
-    wallet/init.cpp
+    wallet/walletmanager.cpp
     wallet/rpcdump.cpp
     wallet/rpcwallet.cpp
   )

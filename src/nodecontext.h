@@ -24,6 +24,7 @@ class ChainServicesManager;
 class HTTPServerManager;
 class TxIndex;
 class SignalsManager;
+class WalletManagerInterface;
 #if ENABLE_ZMQ
 class CZMQNotificationInterface;
 #endif
@@ -60,6 +61,9 @@ struct NodeContext {
 #endif
     std::unique_ptr<CConnman> connman;
     std::unique_ptr<PeerManager> peerman;
+    //! The loaded wallets; null without wallet support or with -disablewallet. Its chain
+    //! interface reads the members above, so it comes after them.
+    std::unique_ptr<WalletManagerInterface> wallet;
     //! The HTTP, RPC and REST servers; null without -server. Their requests read
     //! every member above, so it comes last and is destroyed first.
     std::unique_ptr<HTTPServerManager> http_server;

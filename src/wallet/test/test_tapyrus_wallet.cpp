@@ -56,7 +56,7 @@ void TestWalletSetup::initWallet()
     CHash160().Write(coinbasePubKey.data(), coinbasePubKey.size()).Finalize(
             coinbasePubKeyHash.data());
 
-    wallet = MakeUnique<CWallet>(m_chain.get(), "mock", WalletDatabase::CreateMock());
+    wallet = MakeUnique<CWallet>(m_chain.get(), m_wallet_options, "mock", WalletDatabase::CreateMock());
     {
         LOCK(wallet->cs_wallet);
         wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());

@@ -25,6 +25,7 @@
 #include <genesisfile.h>
 #include <consensus/validation.h>
 #include <fs.h>
+#include <interfaces/chain.h>
 #include <key.h>
 #include <notificationhub.h>
 #include <validation.h>
@@ -56,7 +57,7 @@
 #include <ui_interface.h>
 #include <util.h>
 #include <validationinterface.h>
-#include <walletinitinterface.h>
+#include <walletmanagerinterface.h>
 #include <stdexcept>
 #include <stdint.h>
 #include <stdio.h>
@@ -87,26 +88,12 @@ bool fFeeEstimatesInitialized = false;
 static DebugLogFile* g_debug_log_file = nullptr;
 
 #if !defined(ENABLE_WALLET) || !(ENABLE_WALLET)
-class DummyWalletInit : public WalletInitInterface {
-public:
+std::unique_ptr<WalletManagerInterface> WalletManagerInterface::Make(std::unique_ptr<interfaces::Chain> chain, const WalletOptionsBuilder& builder)
+{
+    return nullptr;
+}
 
-    void AddWalletOptions(ArgsManager& args) const override;
-    void SetOptions(const WalletOptions& options) const override {}
-    const WalletOptions& GetOptions() const override { static const WalletOptions options; return options; }
-    void RegisterRPC(CRPCTable &) const override {}
-    bool Verify() const override {return true;}
-    void SetChainInterface(interfaces::Chain* chain) const override {}
-    interfaces::Chain* GetChainInterface() const override {return nullptr;}
-    WalletEvents* GetWalletEvents() const override {return nullptr;}
-    void SyncWalletEvents() const override {}
-    bool Open() const override {LogPrintf("No wallet support compiled in!\n"); return true;}
-    void Start() const override {}
-    void Flush() const override {}
-    void Stop() const override {}
-    void Close() const override {}
-};
-
-void DummyWalletInit::AddWalletOptions(ArgsManager& args) const
+void WalletManagerInterface::RegisterOptions(ArgsManager& args)
 {
     std::vector<std::string> opts = {"-addresstype", "-changetype", "-disablewallet", "-discardfee=<amt>", "-fallbackfee=<amt>",
         "-keypool=<n>", "-mintxfee=<amt>", "-paytxfee=<amt>", "-rescan", "-salvagewallet", "-spendzeroconfchange",  "-txconfirmtarget=<n>",
@@ -114,8 +101,6 @@ void DummyWalletInit::AddWalletOptions(ArgsManager& args) const
         "-dblogsize=<n>", "-flushwallet", "-privdb", "-walletrejectlongchains"};
     args.AddHiddenArgs(opts);
 }
-
-const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
 #endif
 
 
@@ -175,7 +160,7 @@ void Shutdown(NodeContext& node)
         // The GUI console runs RPCs without a server; its timers, such as walletpassphrase's relock, go here.
         StopRPC();
     }
-    g_wallet_init_interface.Flush();
+    if (node.wallet) node.wallet->Flush();
 
     // Because these depend on each-other, we make sure that neither can be
     // using the other before destroying them.
@@ -225,7 +210,7 @@ void Shutdown(NodeContext& node)
     // CValidationInterface callbacks, flush them...
     if (node.signals) node.signals->ValidationSignals().FlushBackgroundCallbacks();
     // Delivers the events just flushed to the wallet thread while the chainstate still exists.
-    g_wallet_init_interface.Stop();
+    if (node.wallet) node.wallet->Stop();
 
     // Any future callbacks will be dropped. This should absolutely be safe - if
     // missing a callback results in an unrecoverable situation, unclean shutdown
@@ -268,9 +253,7 @@ void Shutdown(NodeContext& node)
         if (node.mempool) signals.UnregisterWithMempoolSignals(*node.mempool);
     }
     node.mempool_fee_listener.reset();
-    g_wallet_init_interface.Close();
-    // The chain interface reads the NodeContext, which the caller destroys after this.
-    g_wallet_init_interface.SetChainInterface(nullptr);
+    if (node.wallet) node.wallet->Close();
     // The chainstate refers to the node's mempool, and the manager to the
     // notifications; both outlive it.
     node.chainman.reset();
@@ -523,12 +506,7 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 
     // ********************************************************* Step 3: parameter-to-internal-flags
 
-    // Set before the wallet RPCs are registered; wallets loaded later by RPC use them too.
-    WalletOptions wallet_options;
-    if (!args.BuildWalletOptions(wallet_options, error)) {
-        return InitError(error);
-    }
-    g_wallet_init_interface.SetOptions(wallet_options);
+    node.wallet = WalletManagerInterface::Make(interfaces::MakeChain(node), args);
 
     node.policy = std::make_unique<const PolicySettings>(args);
     g_policy_settings = node.policy.get();
@@ -715,7 +693,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
      * available in the GUI RPC console even if external calls are disabled.
      */
     RegisterAllCoreRPCCommands(tableRPC);
-    g_wallet_init_interface.RegisterRPC(tableRPC);
+    if (node.wallet) node.wallet->RegisterRPC(tableRPC);
 #if ENABLE_ZMQ
     RegisterZMQRPCCommands(tableRPC);
 #endif
@@ -738,7 +716,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
     // ********************************************************* Step 5: verify wallet database integrity
-    if (!g_wallet_init_interface.Verify()) return false;
+    if (node.wallet && !node.wallet->Verify()) return false;
 
     // ********************************************************* Step 6: network initialization
     // Note that we absolutely cannot open any actual connections
@@ -1015,7 +993,15 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
 
     // ********************************************************* Step 9: load wallet
-    if (!g_wallet_init_interface.Open()) return false;
+    if (node.wallet) {
+        if (!node.wallet->Open()) return false;
+    } else {
+#if ENABLE_WALLET
+        LogPrintf("Wallet disabled!\n");
+#else
+        LogPrintf("No wallet support compiled in!\n");
+#endif
+    }
 
     // ********************************************************* Step 10: data directory maintenance
 
@@ -1089,7 +1075,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     SetRPCWarmupFinished();
     uiInterface.InitMessage(_("Done loading"));
 
-    g_wallet_init_interface.Start();
+    if (node.wallet) node.wallet->Start();
 
     return true;
 }

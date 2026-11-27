@@ -33,8 +33,6 @@
 #include <string>
 #include <vector>
 
-class WalletInitInterface;
-
 /**
  * The node's arguments: registers every tapyrusd option with its help text
  * and default, and builds each component's options from them, so the
@@ -49,7 +47,8 @@ class NodeArgsManager : public ArgsManager,
                         public HTTPServerManager::OptionsBuilder,
                         public ChainServicesManager::OptionsBuilder,
                         public CConnman::OptionsBuilder,
-                        public PeerManager::OptionsBuilder
+                        public PeerManager::OptionsBuilder,
+                        public WalletOptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -123,8 +122,8 @@ public:
     NodeArgsManager(const NodeArgsManager&) = delete;
     NodeArgsManager& operator=(const NodeArgsManager&) = delete;
 
-    //! Registers the node's options, and the wallet's through wallet_init; once per process.
-    void RegisterOptions(const WalletInitInterface& wallet_init);
+    //! Registers the node's options; once per process. The wallet registers its own.
+    void RegisterOptions();
 
     /**
      * Selects the chain and federation params for -dev and -networkid, with
@@ -153,11 +152,6 @@ public:
     //! @throws OptionsError when too few file descriptors are available.
     ConnectionLimits BuildConnectionLimits() const;
     StartupOptions BuildStartupOptions() const;
-    /**
-     * Reads and checks the wallet options; only -disablewallet without a wallet.
-     * @return false, with error set, for an invalid fee.
-     */
-    bool BuildWalletOptions(WalletOptions& options, std::string& error) const;
     RPCOptions BuildRPCOptions() const;
     PolicySettings::Options BuildPolicyOptions() const override;
     CacheSettings::Options BuildCacheOptions() const override;
@@ -171,6 +165,8 @@ public:
     //! Also the services offered, the connection limit, and the onion service.
     CConnman::Options BuildConnmanOptions() const override;
     PeerManager::Options BuildPeerManagerOptions() const override;
+    bool IsWalletDisabled() const override;
+    WalletOptions BuildWalletOptions() const override;
     /**
      * Resolves and checks the node-wide network options; CConnman and PeerManager read their own.
      * @return false, with error set, for an option the node cannot start with.
@@ -220,8 +216,8 @@ private:
     ServiceFlags LocalServices() const;
     //! The proxies' addresses, which Tor may connect from: -proxy for IPv4, and -onion, or else -proxy, for onion addresses.
     std::vector<CNetAddr> ProxyAddresses(bool name_lookup) const;
-    //! Sets fee to the -<name> fee in tapyrus per kB when it is given; false, with error set, when it is not an amount.
-    bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const;
+    //! Sets fee to the -<name> amount when it is given; false when it is not an amount.
+    bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee) const;
 };
 
 #endif // TAPYRUS_NODEARGSMANAGER_H

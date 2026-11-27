@@ -20,6 +20,7 @@
 #include <zmq/zmqnotificationinterface.h>
 #endif
 #include <txmempool.h>
+#include <walletmanagerinterface.h>
 
 NodeContext::NodeContext() = default;
 

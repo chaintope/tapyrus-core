@@ -328,9 +328,14 @@ bool BerkeleyBatch::VerifyEnvironment(const fs::path& file_path, std::string& er
         return false;
     }
 
-    if (!env->Open(true /* retry */)) {
-        errorStr = strprintf(_("Error initializing wallet database environment %s!"), walletDir);
-        return false;
+    // Verifications of files in one directory can overlap now that no global wallet lock covers them; as in
+    // the BerkeleyBatch constructor, the environment opens under cs_db so only one of them does the opening.
+    {
+        LOCK(cs_db);
+        if (!env->Open(true /* retry */)) {
+            errorStr = strprintf(_("Error initializing wallet database environment %s!"), walletDir);
+            return false;
+        }
     }
 
     return true;

@@ -39,7 +39,7 @@
 #include <utilstrencodings.h>
 #include <validationinterface.h>
 #if ENABLE_WALLET
-#include <walletinitinterface.h>
+#include <walletmanagerinterface.h>
 #endif
 #include <xfieldindex.h>
 #include <verifydb.h>
@@ -342,10 +342,8 @@ static UniValue syncwithvalidationinterfacequeue(const JSONRPCRequest& request)
         );
     }
     EnsureChainman(request.context).ValidationSignals().SyncWithValidationInterfaceQueue();
-#if ENABLE_WALLET
     // The node's queue has handed the wallets' events on to the wallet thread; wait for those too.
-    g_wallet_init_interface.SyncWalletEvents();
-#endif
+    if (request.context.wallet) request.context.wallet->SyncWalletEvents();
     return NullUniValue;
 }
 

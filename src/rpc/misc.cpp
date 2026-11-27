@@ -9,6 +9,7 @@
 #include <validation.h>
 #include <httpserver.h>
 #include <netbase.h>
+#include <nodecontext.h>
 #include <outputtype.h>
 #include <rpc/protocol.h>
 #include <rpc/server.h>
@@ -17,6 +18,7 @@
 #include <rpc/util.h>
 #include <util.h>
 #include <utilstrencodings.h>
+#include <walletmanagerinterface.h>
 #if ENABLE_WALLET
 #include <wallet/rpcwallet.h>
 #include <wallet/wallet.h>
@@ -64,7 +66,7 @@ static UniValue validateaddress(const JSONRPCRequest& request)
     {
 
 #if ENABLE_WALLET
-        if (HasWallets() && IsDeprecatedRPCEnabled("validateaddress")) {
+        if (request.context.wallet && request.context.wallet->HasWallets() && IsDeprecatedRPCEnabled("validateaddress")) {
             ret.pushKVs(getaddressinfo(request));
         }
 #endif

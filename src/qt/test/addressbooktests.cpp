@@ -5,6 +5,7 @@
 #include <qt/test/util.h>
 #include <test/test_tapyrus.h>
 
+#include <interfaces/chain.h>
 #include <interfaces/node.h>
 #include <nodeargsmanager.h>
 #include <qt/addressbookpage.h>
@@ -20,6 +21,7 @@
 #include <pubkey.h>
 #include <key_io.h>
 #include <wallet/wallet.h>
+#include <wallet/walletmanager.h>
 
 #include <QTimer>
 #include <QMessageBox>
@@ -60,7 +62,8 @@ void EditAddressAndSubmit(
 void TestAddAddressesToSendBook()
 {
     TestChainSetup test;
-    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, "mock", WalletDatabase::CreateMock());
+    const WalletOptions wallet_options = test.m_args.BuildWalletOptions();
+    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, wallet_options, "mock", WalletDatabase::CreateMock());
     bool firstRun;
     wallet->LoadWallet(firstRun);
 
@@ -108,9 +111,9 @@ void TestAddAddressesToSendBook()
     NodeArgsManager node_args;
     auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
-    AddWallet(wallet);
+    test.m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(test.m_node), test.m_args);
+    WalletManager::FromContext(test.m_node)->AddWallet(wallet);
     WalletModel walletModel(std::move(node->getWallets()[0]), *node, platformStyle.get(), &optionsModel);
-    RemoveWallet(wallet);
     EditAddressDialog editAddressDialog(EditAddressDialog::NewSendingAddress);
     editAddressDialog.setModel(walletModel.getAddressTableModel());
 
