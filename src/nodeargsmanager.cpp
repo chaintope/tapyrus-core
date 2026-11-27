@@ -622,3 +622,11 @@ BCLog::Logger::Options NodeArgsManager::BuildLoggingOptions() const
     options.log_levels = m_args.GetArgs("-loglevel");
     return options;
 }
+
+NotificationHub::Options NodeArgsManager::BuildNotificationOptions() const
+{
+    NotificationHub::Options options;
+    options.alert_notify = m_args.GetArg("-alertnotify", options.alert_notify);
+    options.wallet_notify = m_args.GetArg("-walletnotify", options.wallet_notify);
+    return options;
+}

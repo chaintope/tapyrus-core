@@ -155,8 +155,8 @@ BOOST_AUTO_TEST_CASE(the_chain_reports_set_and_clear_the_fork_warnings)
 BOOST_AUTO_TEST_CASE(alertnotify_runs_once_per_fork)
 {
     const fs::path file{GetDataDir() / "alert.txt"};
-    gArgs.ForceSetArg("-alertnotify", "echo %s >> " + file.string());
     NotificationHub notifications;
+    notifications.InitOptions({.alert_notify = "echo %s >> " + file.string()});
 
     notifications.ReportLargeWorkFork(uint256S("01"));
     notifications.ReportLargeWorkFork(uint256S("01"));
@@ -168,8 +168,6 @@ BOOST_AUTO_TEST_CASE(alertnotify_runs_once_per_fork)
     // A second run for the first fork would have written by now.
     std::this_thread::sleep_for(std::chrono::milliseconds{200});
     BOOST_CHECK_EQUAL(AlertLines(file, 2).size(), 2U);
-    // Before any requirement can end the case, so later tests run no command.
-    gArgs.ForceSetArg("-alertnotify", "");
     BOOST_REQUIRE_EQUAL(lines.size(), 2U);
     BOOST_CHECK(lines[0].find(uint256S("01").ToString()) != std::string::npos);
     BOOST_CHECK(lines[1].find(uint256S("02").ToString()) != std::string::npos);
@@ -257,13 +255,11 @@ BOOST_AUTO_TEST_CASE(every_fee_setting_has_its_own_warning)
 BOOST_AUTO_TEST_CASE(walletnotify_runs_for_each_changed_transaction)
 {
     const fs::path file{GetDataDir() / "wallet.txt"};
-    gArgs.ForceSetArg("-walletnotify", "echo %s >> " + file.string());
     NotificationHub notifications;
+    notifications.InitOptions({.wallet_notify = "echo %s >> " + file.string()});
     notifications.ReportTransactionChanged("w", uint256S("01"));
     notifications.ReportTransactionChanged("w", uint256S("02"));
     const std::vector<std::string> lines{AlertLines(file, 2)};
-    // Before any requirement can end the case, so later tests run no command.
-    gArgs.ForceSetArg("-walletnotify", "");
     BOOST_REQUIRE_EQUAL(lines.size(), 2U);
     BOOST_CHECK(std::count(lines.begin(), lines.end(), uint256S("01").GetHex()) == 1);
     BOOST_CHECK(std::count(lines.begin(), lines.end(), uint256S("02").GetHex()) == 1);

@@ -9,6 +9,7 @@
 #include <blockfilemanager.h>
 #include <cachesettings.h>
 #include <logging.h>
+#include <notificationhub.h>
 #include <chainstatemanager.h>
 #include <policy/feerate.h>
 #include <policy/policysettings.h>
@@ -65,6 +66,8 @@ public:
     bool CheckParameters(std::string& error) const;
     //! What the node logs and how.
     BCLog::Logger::Options BuildLoggingOptions() const;
+    //! -alertnotify and -walletnotify.
+    NotificationHub::Options BuildNotificationOptions() const;
 
     /**
      * The relay, mempool and block-creation policy for the selected chain.

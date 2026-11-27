@@ -678,6 +678,7 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     if (!args.CheckParameters(error)) {
         return InitError(error);
     }
+    node.notifications.InitOptions(args.BuildNotificationOptions());
 
     size_t nUserBind = gArgs.GetArgs("-bind").size() + gArgs.GetArgs("-whitebind").size();
 
