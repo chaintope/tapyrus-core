@@ -31,7 +31,7 @@ const CFederationParams& FederationParams()
 
 std::unique_ptr<CFederationParams> CreateFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
 {
-    return MakeUnique<CFederationParams>(networkId, TAPYRUS_MODES::GetChainName(mode) + "-" + std::to_string(networkId), seeds, paths);
+    return MakeUnique<CFederationParams>(mode, networkId, TAPYRUS_MODES::GetChainName(mode) + "-" + std::to_string(networkId), seeds, paths);
 }
 
 void SelectFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
@@ -39,8 +39,8 @@ void SelectFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId
     globalChainFederationParams = CreateFederationParams(mode, networkId, seeds, paths);
 }
 
-CFederationParams::CFederationParams(const uint32_t networkId, const std::string& dataDirName, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
-    : nNetworkId(networkId), strNetworkID(std::to_string(networkId)), dataDir(dataDirName), vSeeds(seeds), m_paths(paths, dataDirName) {
+CFederationParams::CFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::string& dataDirName, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
+    : m_mode(mode), nNetworkId(networkId), strNetworkID(std::to_string(networkId)), dataDir(dataDirName), vSeeds(seeds), m_paths(paths, dataDirName) {
 
     /**
      * The message start string is designed to be unlikely to occur in normal data.

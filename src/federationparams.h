@@ -36,13 +36,16 @@ public:
     /** Return the list of hostnames to look up for DNS seeds */
     const std::vector<std::string>& DNSSeeds() const { return vSeeds; }
     const FileSystemPaths& Paths() const { return m_paths; }
+    //! The mode the node runs in: -dev selects DEV.
+    TAPYRUS_OP_MODE Mode() const { return m_mode; }
     /** Expected spacing between blocks in seconds, one fixed value for every network; used only for estimates and timeouts. */
     static constexpr int64_t EXPECTED_BLOCK_TIME = 15;
 
     //! paths gets dataDirName below its data and blocks directories.
-    CFederationParams(const uint32_t networkId, const std::string& dataDirName, const std::vector<std::string>& seeds, const FileSystemPaths& paths);
+    CFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::string& dataDirName, const std::vector<std::string>& seeds, const FileSystemPaths& paths);
 
 private:
+    TAPYRUS_OP_MODE m_mode;
     uint32_t nNetworkId;
     CMessageHeader::MessageStartChars pchMessageStart;
     std::string strNetworkID;

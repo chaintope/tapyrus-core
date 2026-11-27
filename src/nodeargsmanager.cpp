@@ -429,6 +429,10 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_
     options.nMaxTipAge = m_args.GetArg("-maxtipage", options.nMaxTipAge);
     options.nScriptCheckThreads = ParseScriptCheckThreads();
     options.nCoinCacheUsage = coin_cache_usage;
+    options.nStopAtHeight = m_args.GetArg("-stopatheight", options.nStopAtHeight);
+    options.db_options.force_compact = m_args.GetBoolArg("-forcecompactdb", options.db_options.force_compact);
+    options.coins_view_options.batch_write_bytes = m_args.GetArg("-dbbatchsize", options.coins_view_options.batch_write_bytes);
+    options.coins_view_options.simulate_crash_ratio = m_args.GetArg("-dbcrashratio", options.coins_view_options.simulate_crash_ratio);
     return options;
 }
 

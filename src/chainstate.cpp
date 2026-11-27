@@ -127,7 +127,8 @@ void ChainstateManager::NotifyHeaderTip() {
 void Chainstate::InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool should_wipe)
 {
     LOCK(cs_main);
-    m_coins_views = std::make_unique<CoinsViews>(m_chainman.IssuedColorIds(), cache_size_bytes, in_memory, should_wipe, m_chainman.Notifications());
+    const ChainstateManager::Options& options = m_chainman.GetOptions();
+    m_coins_views = std::make_unique<CoinsViews>(m_chainman.IssuedColorIds(), cache_size_bytes, in_memory, should_wipe, options.db_options, options.coins_view_options, m_chainman.Notifications());
 }
 
 void Chainstate::CheckMempool()
@@ -1084,7 +1085,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
 
     CBlockIndex *pindexMostWork = nullptr;
     CBlockIndex *pindexNewTip = nullptr;
-    int nStopAtHeight = gArgs.GetArg("-stopatheight", DEFAULT_STOPATHEIGHT);
+    const int32_t nStopAtHeight = m_chainman.GetOptions().nStopAtHeight;
     do {
         if (GetMainSignals().CallbacksPending() > CMainSignals::MAX_PENDING_CALLBACKS) {
             // Block until the validation queue drains. This should largely

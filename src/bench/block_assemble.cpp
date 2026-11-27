@@ -124,7 +124,7 @@ static void AssembleBlock(benchmark::State& state)
     {
         {
             LOCK(cs_main);
-            blockIndex.OpenDB(1 << 20, true, false);
+            blockIndex.OpenDB(1 << 20, true, false, chainman.GetOptions().db_options);
             Chainstate& chainstate = chainman.ActiveChainstate();
             chainstate.InitCoinsDB(1 << 23, true, false);
             chainstate.InitCoinsCache();

@@ -56,8 +56,8 @@ struct CoinEntry {
 
 }
 
-CCoinsViewDB::CCoinsViewDB(CIssuedColorIds& issuedColorIds, size_t nCacheSize, bool fMemory, bool fWipe)
-    : db(FederationParams().Paths().ChainstateDir(), nCacheSize, fMemory, fWipe, true), m_issued_colorids(issuedColorIds)
+CCoinsViewDB::CCoinsViewDB(CIssuedColorIds& issuedColorIds, size_t nCacheSize, bool fMemory, bool fWipe, const DBOptions& db_options, const CoinsViewOptions& options)
+    : db(FederationParams().Paths().ChainstateDir(), nCacheSize, fMemory, fWipe, true, db_options), m_issued_colorids(issuedColorIds), m_options(options)
 {
 }
 
@@ -88,8 +88,8 @@ bool CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256 &hashB
     CDBBatch batch(db);
     size_t count = 0;
     size_t changed = 0;
-    size_t batch_size = (size_t)gArgs.GetArg("-dbbatchsize", nDefaultDbBatchSize);
-    int crash_simulate = gArgs.GetArg("-dbcrashratio", 0);
+    const size_t batch_size = m_options.batch_write_bytes;
+    const int32_t crash_simulate = m_options.simulate_crash_ratio;
     assert(!hashBlock.IsNull());
 
     uint256 old_tip = GetBestBlock();
@@ -170,7 +170,7 @@ bool CCoinsViewDB::LoadIssuedColorIds(std::set<ColorIdentifier>& colorIds)
     return !pcursor->HasError();
 }
 
-CBlockTreeDB::CBlockTreeDB(size_t nCacheSize, bool fMemory, bool fWipe) : CDBWrapper(FederationParams().Paths().BlockIndexDir(), nCacheSize, fMemory, fWipe) {
+CBlockTreeDB::CBlockTreeDB(size_t nCacheSize, bool fMemory, bool fWipe, const DBOptions& db_options) : CDBWrapper(FederationParams().Paths().BlockIndexDir(), nCacheSize, fMemory, fWipe, /*obfuscate=*/false, db_options) {
 }
 
 bool CBlockTreeDB::ReadBlockFileInfo(int nFile, CBlockFileInfo &info) {

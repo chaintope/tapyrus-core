@@ -9,6 +9,7 @@
 #include <blockindexmap.h>
 #include <consensussettings.h>
 #include <cs_main.h>
+#include <dboptions.h>
 #include <heightderivedconsensusrules.h>
 #include <issuedcolorids.h>
 #include <sync.h>
@@ -44,6 +45,8 @@ static const bool DEFAULT_CHECKPOINTS_ENABLED = true;
 static const int MAX_SCRIPTCHECK_THREADS = 16;
 /** -par default (number of script-checking threads, 0 = auto) */
 static const int DEFAULT_SCRIPTCHECK_THREADS = 0;
+/** Default for -stopatheight */
+static const int DEFAULT_STOPATHEIGHT = 0;
 
 /**
  * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does.
@@ -74,6 +77,12 @@ public:
         int32_t nScriptCheckThreads{0};
         /** Bytes the in-memory coins cache may use: what -dbcache leaves after the databases. */
         uint64_t nCoinCacheUsage{0};
+        /** -stopatheight: the node shuts down once the chain reaches this height; 0 never. */
+        int32_t nStopAtHeight{DEFAULT_STOPATHEIGHT};
+        /** What the coins, block index and index databases are opened with. */
+        DBOptions db_options;
+        /** How the coins database writes its changes. */
+        CoinsViewOptions coins_view_options;
     };
 
     //! Declared here and defined in the .cpp, so this header needs only a

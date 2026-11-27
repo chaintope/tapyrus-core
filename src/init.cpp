@@ -1194,7 +1194,7 @@ bool AppInitMain(NodeContext& node)
                 // Close the previous loop's block tree database; opening one that
                 // wipes deletes the existing files, which fails while they are open.
                 blockIndex.CloseDB();
-                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree);
+                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.GetOptions().db_options);
 
                 if (wipeBlockTree) {
                     blockIndex.DB().WriteReindexing(true);

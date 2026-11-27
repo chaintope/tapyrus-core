@@ -18,6 +18,8 @@
 class CCoinsViewDB;
 class ChainNotifications;
 class CIssuedColorIds;
+struct CoinsViewOptions;
+struct DBOptions;
 
 /**
  * Shuts the node down on LevelDB read errors from the chainstate, reporting
@@ -42,7 +44,7 @@ private:
 class CoinsViews
 {
 public:
-    CoinsViews(CIssuedColorIds& issuedColorIds, size_t cache_size_bytes, bool in_memory, bool should_wipe, ChainNotifications& notifications);
+    CoinsViews(CIssuedColorIds& issuedColorIds, size_t cache_size_bytes, bool in_memory, bool should_wipe, const DBOptions& db_options, const CoinsViewOptions& options, ChainNotifications& notifications);
     //! Defined in the .cpp, so this header needs only a forward declaration of CCoinsViewDB.
     ~CoinsViews();
 

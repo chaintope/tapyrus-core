@@ -241,7 +241,7 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
         try {
             {
                 LOCK(cs_main);
-                blockIndex.OpenDB(1 << 20, true, false);
+                blockIndex.OpenDB(1 << 20, true, false, m_node.chainman->GetOptions().db_options);
                 Chainstate& chainstate = m_node.chainman->ActiveChainstate();
                 chainstate.InitCoinsDB(1 << 23, true, false);
                 chainstate.InitCoinsCache();

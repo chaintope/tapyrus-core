@@ -25,6 +25,7 @@ class CBlockFileInfo;
 class CBlockHeader;
 class CBlockIndex;
 class CBlockTreeDB;
+struct DBOptions;
 
 typedef std::unordered_map<uint256, CBlockIndex*, BlockHasher> BlockMap;
 
@@ -63,7 +64,7 @@ public:
     size_t UnlinkedCount() const EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_unlinked.size(); }
 
     /** Opens the block tree database, replacing one already open; wipe empties it first. */
-    void OpenDB(size_t cache_size, bool in_memory, bool wipe) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    void OpenDB(size_t cache_size, bool in_memory, bool wipe, const DBOptions& db_options) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Closes the block tree database. */
     void CloseDB() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** The block tree database; open between OpenDB and CloseDB. */
