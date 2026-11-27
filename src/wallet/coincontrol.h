@@ -39,8 +39,8 @@ public:
     boost::optional<unsigned int> m_confirm_target;
     //! Override the wallet's m_signal_rbf if set
     boost::optional<bool> m_signal_bip125_rbf;
-    //! Avoid partial use of funds sent to a given address
-    bool m_avoid_partial_spends;
+    //! Avoid partial use of funds sent to a given address; overrides the wallet's -avoidpartialspends if set
+    boost::optional<bool> m_avoid_partial_spends;
     //! Fee estimation mode to control arguments to estimateSmartFee
     FeeEstimateMode m_fee_mode;
     //! Colored transaction type to identify token issue and token burn transactions for special processing

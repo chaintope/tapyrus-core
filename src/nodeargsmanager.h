@@ -22,6 +22,7 @@
 #include <rpc/server.h>
 #include <torcontrol.h>
 #include <txmempool.h>
+#include <wallet/walletoptions.h>
 #include <zmq/zmqnotificationinterface.h>
 
 #include <cstddef>
@@ -133,6 +134,11 @@ public:
     //! -alertnotify and -walletnotify.
     NotificationHub::Options BuildNotificationOptions() const;
     ConnectionLimits BuildConnectionLimits() const;
+    /**
+     * Reads and checks the wallet options; only -disablewallet without a wallet.
+     * @return false, with error set, for an invalid fee.
+     */
+    bool BuildWalletOptions(WalletOptions& options, std::string& error) const;
     //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
     CZMQNotificationInterface::Options BuildZMQOptions() const;
     /**
@@ -190,6 +196,8 @@ private:
     //! The proxy -<name> names, resolved; nullopt, with error set, if it does not resolve.
     std::optional<proxyType> ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const;
     std::string ResolveErrMsg(const char* const optname, const std::string& strBind) const;
+    //! Sets fee to the -<name> fee in tapyrus per kB when it is given; false, with error set, when it is not an amount.
+    bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const;
 };
 
 #endif // TAPYRUS_NODEARGSMANAGER_H

@@ -12,18 +12,18 @@
 class WalletInit : public WalletInitInterface {
 public:
 
-    //! Return the wallets help message.
-    void AddWalletOptions() const override;
+    //! Register the wallet options.
+    void AddWalletOptions(ArgsManager& args) const override;
 
-    //! Wallets parameter interaction
-    bool ParameterInteraction() const override;
+    void SetOptions(const WalletOptions& options) const override;
+    const WalletOptions& GetOptions() const override { return m_options; }
 
     //! Register wallet RPCs.
     void RegisterRPC(CRPCTable &tableRPC) const override;
 
     //! Responsible for reading and validating the -wallet arguments and verifying the wallet database.
     //  This function will perform salvage on the wallet if requested, as long as only one wallet is
-    //  being loaded (WalletParameterInteraction forbids -salvagewallet, -zapwallettxes or -upgradewallet with multiwallet).
+    //  being loaded (NodeArgsManager::CheckParameters forbids -salvagewallet, -zapwallettxes or -upgradewallet with multiwallet).
     bool Verify() const override;
 
     void SetChainInterface(interfaces::Chain* chain) const override { m_chain = chain; }
@@ -49,6 +49,7 @@ public:
 private:
     //! Mutable because the program holds WalletInit as a const reference.
     mutable interfaces::Chain* m_chain{nullptr};
+    mutable WalletOptions m_options;
     //! The wallet thread and its queue; started when the wallets open.
     mutable WalletEventQueue m_events;
 };

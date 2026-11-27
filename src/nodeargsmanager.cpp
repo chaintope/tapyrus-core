@@ -138,7 +138,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
         " Whitelisted peers cannot be DoS banned and their transactions are always relayed, even if they are already in the mempool, useful e.g. for a gateway."
         " Peers connecting to an onion bind (-bind=...=onion) are never whitelisted by this option, as their address is the Tor daemon's.", false, OptionsCategory::CONNECTION);
 
-    wallet_init.AddWalletOptions();
+    wallet_init.AddWalletOptions(m_args);
 
 #if ENABLE_ZMQ
     m_args.AddArg("-zmqpubhashblock=<address>", "Enable publish hash block in <address> (e.g. tcp://127.0.0.1:28332 or tcp://[::1]:28332)", false, OptionsCategory::ZMQ);
@@ -550,6 +550,35 @@ void NodeArgsManager::InterpretParameters()
             LogPrintf("%s: parameter interaction: -whitelistforcerelay=1 -> setting -whitelistrelay=1\n", __func__);
     }
 
+#if ENABLE_WALLET
+    if (m_args.GetBoolArg("-disablewallet", DEFAULT_DISABLE_WALLET)) {
+        for (const std::string& wallet : m_args.GetArgs("-wallet")) {
+            LogPrintf("%s: parameter interaction: -disablewallet -> ignoring -wallet=%s\n", __func__, wallet);
+        }
+    } else {
+        // With no -wallet, the default wallet loads.
+        m_args.SoftSetArg("-wallet", "");
+
+        if (m_args.GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY) && m_args.SoftSetBoolArg("-walletbroadcast", false)) {
+            LogPrintf("%s: parameter interaction: -blocksonly=1 -> setting -walletbroadcast=0\n", __func__);
+        }
+        // Rewrite just private keys: rescan to find transactions
+        if (m_args.GetBoolArg("-salvagewallet", false) && m_args.SoftSetBoolArg("-rescan", true)) {
+            LogPrintf("%s: parameter interaction: -salvagewallet=1 -> setting -rescan=1\n", __func__);
+        }
+        if (m_args.GetBoolArg("-zapwallettxes", false)) {
+            // -zapwallettxes implies dropping the mempool on startup
+            if (m_args.SoftSetBoolArg("-persistmempool", false)) {
+                LogPrintf("%s: parameter interaction: -zapwallettxes enabled -> setting -persistmempool=0\n", __func__);
+            }
+            // -zapwallettxes implies a rescan
+            if (m_args.SoftSetBoolArg("-rescan", true)) {
+                LogPrintf("%s: parameter interaction: -zapwallettxes enabled -> setting -rescan=1\n", __func__);
+            }
+        }
+    }
+#endif
+
     // Warn if network-specific options (-addnode, -connect, etc) are
     // specified in default section of config file, but not overridden
     // on the command line or in this network's section of the config file.
@@ -605,6 +634,26 @@ bool NodeArgsManager::CheckParameters(std::string& error) const
         error = "DNS seeding is disabled. But DNS seeders are configured in -addseeder.";
         return false;
     }
+
+#if ENABLE_WALLET
+    if (!m_args.GetBoolArg("-disablewallet", DEFAULT_DISABLE_WALLET)) {
+        const bool is_multiwallet = m_args.GetArgs("-wallet").size() > 1;
+        for (const char* single_wallet_option : {"-salvagewallet", "-zapwallettxes", "-upgradewallet"}) {
+            if (is_multiwallet && m_args.GetBoolArg(single_wallet_option, false)) {
+                error = strprintf("%s is only allowed with a single wallet file", single_wallet_option);
+                return false;
+            }
+        }
+        if (m_args.GetBoolArg("-sysperms", false)) {
+            error = "-sysperms is not allowed in combination with enabled wallet functionality";
+            return false;
+        }
+        if (m_args.GetArg("-prune", 0) && m_args.GetBoolArg("-rescan", false)) {
+            error = _("Rescans are not possible in pruned mode. You will need to use -reindex which will download the whole blockchain again.");
+            return false;
+        }
+    }
+#endif
 
     return true;
 }
@@ -958,4 +1007,67 @@ CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
         if (m_args.IsArgSet(arg)) options.publish_addresses[type] = m_args.GetArg(arg, "");
     }
     return options;
+}
+
+bool NodeArgsManager::ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const
+{
+    if (!m_args.IsArgSet("-" + name)) return true;
+    CAmount amount = 0;
+    if (!ParseMoney(m_args.GetArg("-" + name, ""), amount)) {
+        error = AmountErrMsg(name.c_str(), m_args.GetArg("-" + name, ""));
+        return false;
+    }
+    fee = amount;
+    return true;
+}
+
+bool NodeArgsManager::BuildWalletOptions(WalletOptions& options, std::string& error) const
+{
+    options.disable_wallet = m_args.GetBoolArg("-disablewallet", options.disable_wallet);
+    if (options.disable_wallet) return true;
+
+    options.wallet_files = m_args.GetArgs("-wallet");
+    if (m_args.IsArgSet("-walletdir")) {
+        options.wallet_dir = m_args.GetArg("-walletdir", "");
+    }
+    options.salvage_wallet = m_args.GetBoolArg("-salvagewallet", options.salvage_wallet);
+    options.zap_wallet_txes = m_args.GetBoolArg("-zapwallettxes", options.zap_wallet_txes);
+    options.zap_keep_metadata = m_args.GetArg("-zapwallettxes", "1") != "2";
+    if (m_args.IsArgSet("-upgradewallet")) {
+        options.upgrade_wallet = m_args.GetBoolArg("-upgradewallet", false);
+        options.upgrade_wallet_version = m_args.GetArg("-upgradewallet", 0);
+    }
+    if (m_args.IsArgSet("-usehd")) {
+        options.use_hd = m_args.GetBoolArg("-usehd", true);
+    }
+
+    if (!ParseWalletFee("mintxfee", options.min_tx_fee, error)) return false;
+    if (options.min_tx_fee && *options.min_tx_fee == 0) {
+        error = AmountErrMsg("mintxfee", m_args.GetArg("-mintxfee", ""));
+        return false;
+    }
+    if (!ParseWalletFee("fallbackfee", options.fallback_fee, error)) {
+        error = strprintf(_("Invalid amount for -fallbackfee=<amount>: '%s'"), m_args.GetArg("-fallbackfee", ""));
+        return false;
+    }
+    if (!ParseWalletFee("discardfee", options.discard_fee, error)) {
+        error = strprintf(_("Invalid amount for -discardfee=<amount>: '%s'"), m_args.GetArg("-discardfee", ""));
+        return false;
+    }
+    if (!ParseWalletFee("paytxfee", options.pay_tx_fee, error)) return false;
+
+    options.confirm_target = m_args.GetArg("-txconfirmtarget", options.confirm_target);
+    options.spend_zero_conf_change = m_args.GetBoolArg("-spendzeroconfchange", options.spend_zero_conf_change);
+    options.signal_rbf = m_args.GetBoolArg("-walletrbf", options.signal_rbf);
+    if (m_args.IsArgSet("-rescan")) {
+        options.rescan = m_args.GetBoolArg("-rescan", false);
+    }
+    options.broadcast = m_args.GetBoolArg("-walletbroadcast", options.broadcast);
+    options.keypool_size = m_args.GetArg("-keypool", options.keypool_size);
+    options.reject_long_chains = m_args.GetBoolArg("-walletrejectlongchains", options.reject_long_chains);
+    options.avoid_partial_spends = m_args.GetBoolArg("-avoidpartialspends", options.avoid_partial_spends);
+    options.flush_wallet = m_args.GetBoolArg("-flushwallet", options.flush_wallet);
+    options.priv_db = m_args.GetBoolArg("-privdb", options.priv_db);
+    options.db_log_size = m_args.GetArg("-dblogsize", options.db_log_size);
+    return true;
 }

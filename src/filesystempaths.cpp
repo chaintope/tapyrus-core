@@ -71,7 +71,8 @@ FileSystemPaths::FileSystemPaths(const Options& options)
       m_pid_file(options.pid_file),
       m_rpc_cookie_file(options.rpc_cookie_file),
       m_debug_log_file(options.debug_log_file),
-      m_genesis_network_id(options.genesis_network_id)
+      m_genesis_network_id(options.genesis_network_id),
+      m_wallet_dir(options.wallet_dir)
 {
     m_config_file = AbsPathForConfigVal(options.config_file, /*net_specific=*/false);
 }
@@ -109,6 +110,14 @@ fs::path FileSystemPaths::RpcCookieFile(bool temp) const
         file += RPC_COOKIE_TEMP_SUFFIX;
     }
     return AbsPathForConfigVal(file);
+}
+
+fs::path FileSystemPaths::WalletDir() const
+{
+    if (m_wallet_dir) {
+        return fs::is_directory(*m_wallet_dir) ? *m_wallet_dir : fs::path();
+    }
+    return fs::is_directory(WalletsDir()) ? WalletsDir() : m_net_data_dir;
 }
 
 fs::path FileSystemPaths::GenesisFile() const

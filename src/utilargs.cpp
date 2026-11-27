@@ -740,5 +740,8 @@ FileSystemPaths ArgsManager::BuildFileSystemPaths() const
     if (IsArgSet("-networkid")) {
         options.genesis_network_id = GetArg("-networkid", 0);
     }
+    if (IsArgSet("-walletdir")) {
+        options.wallet_dir = fs::path(GetArg("-walletdir", ""));
+    }
     return FileSystemPaths(options);
 }

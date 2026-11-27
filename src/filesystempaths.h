@@ -40,6 +40,8 @@ public:
         fs::path debug_log_file;
         //! -networkid when it is set, which names the genesis file after it.
         std::optional<int64_t> genesis_network_id;
+        //! -walletdir when it is set.
+        std::optional<fs::path> wallet_dir;
     };
 
     //! The platform's default data directory, which may not exist yet.
@@ -77,6 +79,11 @@ public:
     fs::path LockFile() const { return m_net_data_dir / LOCK_FILE; }
     //! This network's wallets directory, which the wallet uses when it exists.
     fs::path WalletsDir() const { return m_net_data_dir / WALLETS_DIR; }
+    /**
+     * Where the wallets are: -walletdir, or else the wallets directory if it exists, or else the network's
+     * directory. Empty, deliberately invalid, when -walletdir is not a directory.
+     */
+    fs::path WalletDir() const;
     fs::path MempoolFile() const { return m_net_data_dir / MEMPOOL_FILE; }
     //! Where a new mempool file is written before it replaces the old one.
     fs::path MempoolTempFile() const { return m_net_data_dir / MEMPOOL_TEMP_FILE; }
@@ -127,6 +134,7 @@ private:
     fs::path m_rpc_cookie_file;
     fs::path m_debug_log_file;
     std::optional<int64_t> m_genesis_network_id;
+    std::optional<fs::path> m_wallet_dir;
     fs::path m_net_data_dir;
     fs::path m_blocks_dir;
 };

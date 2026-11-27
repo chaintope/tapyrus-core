@@ -95,8 +95,9 @@ static DebugLogFile* g_debug_log_file = nullptr;
 class DummyWalletInit : public WalletInitInterface {
 public:
 
-    void AddWalletOptions() const override;
-    bool ParameterInteraction() const override {return true;}
+    void AddWalletOptions(ArgsManager& args) const override;
+    void SetOptions(const WalletOptions& options) const override {}
+    const WalletOptions& GetOptions() const override { static const WalletOptions options; return options; }
     void RegisterRPC(CRPCTable &) const override {}
     bool Verify() const override {return true;}
     void SetChainInterface(interfaces::Chain* chain) const override {}
@@ -110,13 +111,13 @@ public:
     void Close() const override {}
 };
 
-void DummyWalletInit::AddWalletOptions() const
+void DummyWalletInit::AddWalletOptions(ArgsManager& args) const
 {
     std::vector<std::string> opts = {"-addresstype", "-changetype", "-disablewallet", "-discardfee=<amt>", "-fallbackfee=<amt>",
         "-keypool=<n>", "-mintxfee=<amt>", "-paytxfee=<amt>", "-rescan", "-salvagewallet", "-spendzeroconfchange",  "-txconfirmtarget=<n>",
         "-upgradewallet", "-wallet=<path>", "-walletbroadcast", "-walletdir=<dir>", "-walletnotify=<cmd>", "-walletrbf", "-zapwallettxes=<mode>",
         "-dblogsize=<n>", "-flushwallet", "-privdb", "-walletrejectlongchains"};
-    gArgs.AddHiddenArgs(opts);
+    args.AddHiddenArgs(opts);
 }
 
 const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
@@ -695,9 +696,12 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 
     // ********************************************************* Step 3: parameter-to-internal-flags
 
-    // The wallet's parameter interaction may soft-set -persistmempool, so the
-    // policy is read after it.
-    if (!g_wallet_init_interface.ParameterInteraction()) return false;
+    // Set before the wallet RPCs are registered; wallets loaded later by RPC use them too.
+    WalletOptions wallet_options;
+    if (!args.BuildWalletOptions(wallet_options, error)) {
+        return InitError(error);
+    }
+    g_wallet_init_interface.SetOptions(wallet_options);
 
     PolicySettings::Options policy_options;
     if (!args.BuildPolicyOptions(policy_options, error)) {

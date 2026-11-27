@@ -33,7 +33,7 @@
 #include <utilmoneystr.h>
 #include <wallet/fees.h>
 #include <wallet/walletnotifications.h>
-#include <wallet/walletutil.h>
+#include <federationparams.h>
 #include <trace.h>
 
 #include <algorithm>
@@ -2554,17 +2554,18 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
 
     // form groups from remaining coins; note that preset coins will not
     // automatically have their associated (same address) coins included
-    if (coin_control.m_avoid_partial_spends && vCoins.size() > OUTPUT_GROUP_MAX_ENTRIES) {
+    const bool avoid_partial_spends = coin_control.m_avoid_partial_spends.get_value_or(m_options.avoid_partial_spends);
+    if (avoid_partial_spends && vCoins.size() > OUTPUT_GROUP_MAX_ENTRIES) {
         // Cases where we have 11+ outputs all pointing to the same destination may result in
         // privacy leaks as they will potentially be deterministically sorted. We solve that by
         // explicitly shuffling the outputs before processing
         std::shuffle(vCoins.begin(), vCoins.end(), FastRandomContext());
     }
-    std::vector<OutputGroup> groups = GroupOutputs(vCoins, !coin_control.m_avoid_partial_spends);
+    std::vector<OutputGroup> groups = GroupOutputs(vCoins, !avoid_partial_spends);
 
     size_t max_ancestors = (size_t)std::max<int64_t>(1, g_policy_settings->ancestorLimit);
     size_t max_descendants = (size_t)std::max<int64_t>(1, g_policy_settings->descendantLimit);
-    bool fRejectLongChains = gArgs.GetBoolArg("-walletrejectlongchains", DEFAULT_WALLET_REJECT_LONG_CHAINS);
+    bool fRejectLongChains = m_options.reject_long_chains;
 
     bool res = nTargetValue <= nValueFromPresetInputs ||
         SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, CoinEligibilityFilter(1, 6, 0), groups, setCoinsRet, nValueRet, coin_selection_params, bnb_used, colorId) ||
@@ -3153,7 +3154,7 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CTransac
         }
     }
 
-    if (HaveChain() && gArgs.GetBoolArg("-walletrejectlongchains", DEFAULT_WALLET_REJECT_LONG_CHAINS)) {
+    if (HaveChain() && m_options.reject_long_chains) {
         // Lastly, ensure this tx will pass the mempool's chain limits
         if (!chain().checkChainLimits(tx)) {
             strFailReason = _("Transaction has too long of a mempool chain");
@@ -3466,7 +3467,7 @@ bool CWallet::TopUpKeyPool(unsigned int kpSize)
         if (kpSize > 0)
             nTargetSize = kpSize;
         else
-            nTargetSize = std::max(gArgs.GetArg("-keypool", DEFAULT_KEYPOOL_SIZE), (int64_t) 0);
+            nTargetSize = std::max(m_options.keypool_size, (int64_t) 0);
 
         // count amount of available keys (internal, external)
         // make sure the keypool of external and internal keys fits the user selected target (-keypool)
@@ -4096,7 +4097,7 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& 
     // 3. Path to a symlink to a directory.
     // 4. For backwards compatibility, the name of a data file in -walletdir.
     LOCK(cs_wallets);
-    fs::path wallet_path = fs::path(GetWalletDir() / fs::path(wallet_file));
+    fs::path wallet_path = fs::path(FederationParams().Paths().WalletDir() / fs::path(wallet_file));
     fs::file_type path_type = fs::symlink_status(wallet_path).type();
     if (!(path_type == std::filesystem::file_type::not_found ||
           path_type == std::filesystem::file_type::directory ||
@@ -4106,13 +4107,13 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& 
               "Invalid -wallet path '%s'. -wallet path should point to a directory where wallet.dat and "
               "database/log.?????????? files can be stored, a location where such a directory could be created, "
               "or (for backwards compatibility) the name of an existing data file in -walletdir (%s)",
-              wallet_file, GetWalletDir());
+              wallet_file, FederationParams().Paths().WalletDir());
         return false;
     }
 
     // Make sure that the wallet path doesn't clash with an existing wallet path
     for (auto wallet : GetWallets()) {
-        if (fs::path(GetWalletDir() / wallet->GetName()) == wallet_path) {
+        if (fs::path(FederationParams().Paths().WalletDir() / wallet->GetName()) == wallet_path) {
             error_string = strprintf("Error loading wallet %s. Duplicate -wallet filename specified.", wallet_file);
             return false;
         }
@@ -4139,7 +4140,7 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& 
     return WalletBatch::VerifyDatabaseFile(wallet_path, salvaged, error_string);
 }
 
-std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain, WalletEvents& events, const std::string& name, const fs::path& path, uint64_t wallet_creation_flags)
+std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain, WalletEvents& events, const std::string& name, const fs::path& path, const WalletOptions& options, uint64_t wallet_creation_flags)
 {
     const std::string& walletFile = name;
     WalletNotifications* notifications = chain ? &chain->notifications() : nullptr;
@@ -4147,7 +4148,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     // needed to restore wallet transaction meta data after -zapwallettxes
     std::vector<CWalletTx> vWtx;
 
-    if (gArgs.GetBoolArg("-zapwallettxes", false)) {
+    if (options.zap_wallet_txes) {
         uiInterface.InitMessage(_("Zapping all transactions from wallet..."));
 
         std::unique_ptr<CWallet> tempWallet = MakeUnique<CWallet>(chain, name, WalletDatabase::Create(path));
@@ -4165,6 +4166,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     // TODO: Can't use std::make_shared because we need a custom deleter but
     // should be possible to use std::allocate_shared.
     std::shared_ptr<CWallet> walletInstance(new CWallet(chain, name, WalletDatabase::Create(path)), ReleaseWallet);
+    walletInstance->m_options = options;
     DBErrors nLoadWalletRet = walletInstance->LoadWallet(fFirstRun);
     if (nLoadWalletRet != DBErrors::LOAD_OK)
     {
@@ -4192,9 +4194,9 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     }
 
     int prev_version = walletInstance->nWalletVersion;
-    if (gArgs.GetBoolArg("-upgradewallet", fFirstRun))
+    if (options.upgrade_wallet.value_or(fFirstRun))
     {
-        int nMaxVersion = gArgs.GetArg("-upgradewallet", 0);
+        int nMaxVersion = options.upgrade_wallet_version;
         if (nMaxVersion == 0) // the -upgradewallet without argument case
         {
             walletInstance->WalletLogPrintf("Performing wallet upgrade to %i\n", FEATURE_LATEST);
@@ -4211,7 +4213,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     }
 
     // Upgrade to HD if explicit upgrade
-    if (gArgs.GetBoolArg("-upgradewallet", false)) {
+    if (options.upgrade_wallet.value_or(false)) {
         LOCK(walletInstance->cs_wallet);
 
         bool hd_upgrade = false;
@@ -4247,7 +4249,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     if (fFirstRun)
     {
         // ensure this wallet.dat can only be opened by clients supporting HD with chain split and expects no default key
-        if (!gArgs.GetBoolArg("-usehd", true)) {
+        if (!options.use_hd.value_or(true)) {
             InitError(strprintf(_("Error creating %s: You can't create non-HD wallets with this version."), walletFile));
             return nullptr;
         }
@@ -4278,8 +4280,8 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
         if (!walletInstance->mapKeys.empty() || !walletInstance->mapCryptedKeys.empty()) {
             if (notifications) notifications->ReportPrivateKeysInDisabledWallet(walletFile);
         }
-    } else if (gArgs.IsArgSet("-usehd")) {
-        bool useHD = gArgs.GetBoolArg("-usehd", true);
+    } else if (options.use_hd) {
+        bool useHD = *options.use_hd;
         if (walletInstance->IsHDEnabled() && !useHD) {
             InitError(strprintf(_("Error loading %s: You can't disable HD on an already existing HD wallet"), walletFile));
             return nullptr;
@@ -4289,61 +4291,41 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
             return nullptr;
         }
     }
-    if (gArgs.IsArgSet("-mintxfee")) {
-        CAmount n = 0;
-        if (!ParseMoney(gArgs.GetArg("-mintxfee", ""), n) || 0 == n) {
-            InitError(AmountErrMsg("mintxfee", gArgs.GetArg("-mintxfee", "")));
-            return nullptr;
-        }
-        if (n > HIGH_TX_FEE_PER_KB) {
+    if (options.min_tx_fee) {
+        if (*options.min_tx_fee > HIGH_TX_FEE_PER_KB) {
             if (notifications) notifications->ReportFeeSettingHigh(WalletFeeSetting::MIN_TX_FEE);
         }
-        walletInstance->m_min_fee = CFeeRate(n);
+        walletInstance->m_min_fee = CFeeRate(*options.min_tx_fee);
     }
 
     walletInstance->m_allow_fallback_fee = Params().IsFallbackFeeEnabled();
-    if (gArgs.IsArgSet("-fallbackfee")) {
-        CAmount nFeePerK = 0;
-        if (!ParseMoney(gArgs.GetArg("-fallbackfee", ""), nFeePerK)) {
-            InitError(strprintf(_("Invalid amount for -fallbackfee=<amount>: '%s'"), gArgs.GetArg("-fallbackfee", "")));
-            return nullptr;
-        }
-        if (nFeePerK > HIGH_TX_FEE_PER_KB) {
+    if (options.fallback_fee) {
+        if (*options.fallback_fee > HIGH_TX_FEE_PER_KB) {
             if (notifications) notifications->ReportFeeSettingHigh(WalletFeeSetting::FALLBACK_FEE);
         }
-        walletInstance->m_fallback_fee = CFeeRate(nFeePerK);
-        walletInstance->m_allow_fallback_fee = nFeePerK != 0; //disable fallback fee in case value was set to 0, enable if non-null value
+        walletInstance->m_fallback_fee = CFeeRate(*options.fallback_fee);
+        walletInstance->m_allow_fallback_fee = *options.fallback_fee != 0; //disable fallback fee in case value was set to 0, enable if non-null value
     }
-    if (gArgs.IsArgSet("-discardfee")) {
-        CAmount nFeePerK = 0;
-        if (!ParseMoney(gArgs.GetArg("-discardfee", ""), nFeePerK)) {
-            InitError(strprintf(_("Invalid amount for -discardfee=<amount>: '%s'"), gArgs.GetArg("-discardfee", "")));
-            return nullptr;
-        }
-        if (nFeePerK > HIGH_TX_FEE_PER_KB) {
+    if (options.discard_fee) {
+        if (*options.discard_fee > HIGH_TX_FEE_PER_KB) {
             if (notifications) notifications->ReportFeeSettingHigh(WalletFeeSetting::DISCARD_FEE);
         }
-        walletInstance->m_discard_rate = CFeeRate(nFeePerK);
+        walletInstance->m_discard_rate = CFeeRate(*options.discard_fee);
     }
-    if (gArgs.IsArgSet("-paytxfee")) {
-        CAmount nFeePerK = 0;
-        if (!ParseMoney(gArgs.GetArg("-paytxfee", ""), nFeePerK)) {
-            InitError(AmountErrMsg("paytxfee", gArgs.GetArg("-paytxfee", "")));
-            return nullptr;
-        }
-        if (nFeePerK > HIGH_TX_FEE_PER_KB) {
+    if (options.pay_tx_fee) {
+        if (*options.pay_tx_fee > HIGH_TX_FEE_PER_KB) {
             if (notifications) notifications->ReportFeeSettingHigh(WalletFeeSetting::PAY_TX_FEE);
         }
-        walletInstance->m_pay_tx_fee = CFeeRate(nFeePerK, 1000);
+        walletInstance->m_pay_tx_fee = CFeeRate(*options.pay_tx_fee, 1000);
         if (walletInstance->m_pay_tx_fee < g_policy_settings->minRelayTxFee) {
             InitError(strprintf(_("Invalid amount for -paytxfee=<amount>: '%s' (must be at least %s)"),
-                gArgs.GetArg("-paytxfee", ""), g_policy_settings->minRelayTxFee.ToString()));
+                FormatMoney(*options.pay_tx_fee), g_policy_settings->minRelayTxFee.ToString()));
             return nullptr;
         }
     }
-    walletInstance->m_confirm_target = gArgs.GetArg("-txconfirmtarget", DEFAULT_TX_CONFIRM_TARGET);
-    walletInstance->m_spend_zero_conf_change = gArgs.GetBoolArg("-spendzeroconfchange", DEFAULT_SPEND_ZEROCONF_CHANGE);
-    walletInstance->m_signal_rbf = gArgs.GetBoolArg("-walletrbf", DEFAULT_WALLET_RBF);
+    walletInstance->m_confirm_target = options.confirm_target;
+    walletInstance->m_spend_zero_conf_change = options.spend_zero_conf_change;
+    walletInstance->m_signal_rbf = options.signal_rbf;
 
     walletInstance->WalletLogPrintf("Wallet completed loading in %15dms\n", GetTimeMillis() - nStart);
 
@@ -4359,7 +4341,8 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
 
     interfaces::Chain& wallet_chain = walletInstance->chain();
     int rescan_height = 0;
-    if (!gArgs.GetBoolArg("-rescan", false))
+    // A bad transaction record makes the wallet rescan unless -rescan says otherwise.
+    if (!options.rescan.value_or(walletInstance->m_bad_tx_record))
     {
         WalletBatch batch(*walletInstance->database);
         CBlockLocator locator;
@@ -4425,7 +4408,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
         walletInstance->database->IncrementUpdateCounter();
 
         // Restore wallet transaction metadata after -zapwallettxes=1
-        if (gArgs.GetBoolArg("-zapwallettxes", false) && gArgs.GetArg("-zapwallettxes", "1") != "2")
+        if (options.zap_wallet_txes && options.zap_keep_metadata)
         {
             WalletBatch batch(*walletInstance->database);
 
@@ -4459,7 +4442,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
 
     uiInterface.LoadWallet(walletInstance);
 
-    walletInstance->SetBroadcastTransactions(gArgs.GetBoolArg("-walletbroadcast", DEFAULT_WALLETBROADCAST));
+    walletInstance->SetBroadcastTransactions(options.broadcast);
 
     {
         LOCK(walletInstance->cs_wallet);
