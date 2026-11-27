@@ -949,3 +949,13 @@ bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) c
     http_rpc.whitelist_default = m_args.GetBoolArg("-rpcwhitelistdefault", m_args.IsArgSet("-rpcwhitelist"));
     return true;
 }
+
+CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
+{
+    CZMQNotificationInterface::Options options;
+    for (const char* type : {"pubhashblock", "pubhashtx", "pubrawblock", "pubrawtx"}) {
+        const std::string arg{std::string{"-zmq"} + type};
+        if (m_args.IsArgSet(arg)) options.publish_addresses[type] = m_args.GetArg(arg, "");
+    }
+    return options;
+}

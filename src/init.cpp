@@ -972,7 +972,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
 #if ENABLE_ZMQ
-    g_zmq_notification_interface = CZMQNotificationInterface::Create(
+    g_zmq_notification_interface = CZMQNotificationInterface::Create(args.BuildZMQOptions(),
         [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
 
     if (g_zmq_notification_interface) {

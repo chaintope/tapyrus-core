@@ -22,6 +22,7 @@
 #include <rpc/server.h>
 #include <torcontrol.h>
 #include <txmempool.h>
+#include <zmq/zmqnotificationinterface.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -132,6 +133,8 @@ public:
     //! -alertnotify and -walletnotify.
     NotificationHub::Options BuildNotificationOptions() const;
     ConnectionLimits BuildConnectionLimits() const;
+    //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
+    CZMQNotificationInterface::Options BuildZMQOptions() const;
     /**
      * Reads the RPC options, and with -server checks them.
      * @return false, with error set, for an invalid -rpcallowip or -rpcport, or the unsupported -rpcssl.
