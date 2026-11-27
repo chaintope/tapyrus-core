@@ -6,6 +6,7 @@
 
 #include <tapyrus-config.h>
 
+#include <nodeargsmanager.h>
 #include <federationparams.h>
 #include <filesystempaths.h>
 #include <clientversion.h>
@@ -69,7 +70,7 @@ static bool AppInit(int argc, char* argv[])
     //
     // If Qt is used, parameters/tapyrus.conf are parsed in qt/tapyrus.cpp's main()
     std::string error;
-    SetupServerArgs();
+    NodeArgsManager args(gArgs);
 
     if (!gArgs.ParseParameters(argc, argv, error)) {
         fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
@@ -106,7 +107,7 @@ static bool AppInit(int argc, char* argv[])
             return false;
         }
         // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
-        if (!AppInitSelectNetwork(error)) {
+        if (!args.SelectNetwork(error)) {
             fprintf(stderr, "Error: %s\n", error.c_str());
             return false;
         }

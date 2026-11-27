@@ -52,9 +52,6 @@ public:
     //! Load settings from configuration file.
     virtual bool readConfigFiles(std::string& error) = 0;
 
-    //! Choose network parameters and file paths; false, with error set, for an unsupported network.
-    virtual bool selectNetwork(std::string& error) = 0;
-
     //! Get network name.
     virtual std::string getNetwork() = 0;
 
@@ -84,9 +81,6 @@ public:
 
     //! Return whether shutdown was requested.
     virtual bool shutdownRequested() = 0;
-
-    //! Setup arguments
-    virtual void setupServerArgs() = 0;
 
     //! Map port.
     virtual void mapPort(bool use_upnp) = 0;

@@ -8,6 +8,7 @@
 #include <eccverifyhandle.h>
 #include <util.h>
 #include <federationparams.h>
+#include <networkselection.h>
 #include <genesisblock.h>
 #include <chainparams.h>
 #include <utilstrencodings.h>
@@ -78,20 +79,10 @@ static int AppInit(int argc, char* argv[])
     }
 
     // Check for -dev parameter (Params() calls are only valid after this clause)
-    const TAPYRUS_OP_MODE mode = gArgs.GetChainMode();
-    try {
-        SelectParams(mode);
-    } catch (const std::exception& e) {
-        fprintf(stderr, "Error: %s\n", e.what());
-        return EXIT_FAILURE;
-    }
-    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
-    uint32_t network_id;
-    if (!gArgs.GetNetworkId(mode, network_id, error)) {
+    if (!NetworkSelection::Select(gArgs, error)) {
         fprintf(stderr, "Error: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
-    SelectFederationParams(mode, network_id, gArgs.GetArgs("-addseeder"), gArgs.BuildFileSystemPaths());
 
     return CONTINUE_EXECUTION;
 }

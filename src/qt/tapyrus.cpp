@@ -8,6 +8,7 @@
 #include <qt/tapyrusgui.h>
 
 #include <tapyrusmodes.h>
+#include <nodeargsmanager.h>
 #include <chainparams.h>
 #include <federationparams.h>
 #include <qt/clientmodel.h>
@@ -628,7 +629,7 @@ int main(int argc, char *argv[])
     /// 2. Parse command-line options. We do this after qt in order to show an error if there are problems parsing these
     // Command-line options take precedence:
     std::string error;
-    node->setupServerArgs();
+    NodeArgsManager args(gArgs);
     SetupUIArgs();
     if (!node->parseParameters(argc, argv, error)) {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
@@ -686,7 +687,7 @@ int main(int argc, char *argv[])
     // - Needs to be done before createOptionsModel
 
     // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
-    if (!node->selectNetwork(error)) {
+    if (!args.SelectNetwork(error)) {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QObject::tr("Error: %1").arg(QString::fromStdString(error)));
         return EXIT_FAILURE;
     }

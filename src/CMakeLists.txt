@@ -256,6 +256,7 @@ target_include_directories(tapyrus_util
 add_library(tapyrus_global STATIC EXCLUDE_FROM_ALL
   chainparams.cpp
   federationparams.cpp
+  networkselection.cpp
 )
 target_link_libraries(tapyrus_global
   PUBLIC
@@ -514,11 +515,13 @@ target_link_libraries(tapyrus_wallet_interface
 )
 
 # tapyrus Core tapyrusd. init.cpp and noui.cpp wire the libraries together
-# at start-up and shutdown, and debuglogfile.cpp is the debug.log writer
-# init.cpp installs; none of them has a use outside this executable.
+# at start-up and shutdown, nodeargsmanager.cpp holds the node's options, and
+# debuglogfile.cpp is the debug.log writer init.cpp installs; none of them
+# has a use outside this executable.
 if(BUILD_DAEMON)
   add_executable(tapyrusd
     tapyrusd.cpp
+    nodeargsmanager.cpp
     debuglogfile.cpp
     init.cpp
     noui.cpp

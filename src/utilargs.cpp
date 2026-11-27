@@ -4,9 +4,12 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include <util.h>
+#include <utilargs.h>
 
 #include <filesystempaths.h>
+#include <logging.h>
+#include <tinyformat.h>
+
 #include <utilstrencodings.h>
 
 #include <charconv>
@@ -452,7 +455,7 @@ void ArgsManager::AddHiddenArgs(const std::vector<std::string>& names)
 
 std::string ArgsManager::GetHelpMessage() const
 {
-    const bool show_debug = gArgs.GetBoolArg("-help-debug", false);
+    const bool show_debug = GetBoolArg("-help-debug", false);
 
     std::string usage = "";
     for (const auto& arg_map : m_available_args) {

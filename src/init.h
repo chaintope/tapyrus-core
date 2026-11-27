@@ -57,20 +57,6 @@ bool AppInitLockDataDirectory();
  */
 bool AppInitMain(NodeContext& node);
 
-/**
- * Setup the arguments for gArgs
- */
-void SetupServerArgs();
-
-/**
- * Selects the chain and federation params for -dev and -networkid, with the
- * file paths, and the config file's section for the chain. Call it once the
- * config file is read; Params() and FederationParams() are valid after it
- * succeeds.
- * @return false, with error set, for an unsupported chain or network id.
- */
-bool AppInitSelectNetwork(std::string& error);
-
 /** Returns licensing information (for -version) */
 std::string LicenseInfo();
 
