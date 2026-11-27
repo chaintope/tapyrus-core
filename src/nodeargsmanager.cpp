@@ -432,6 +432,8 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_
     options.nScriptCheckThreads = ParseScriptCheckThreads();
     options.nCoinCacheUsage = coin_cache_usage;
     options.nStopAtHeight = m_args.GetArg("-stopatheight", options.nStopAtHeight);
+    options.nCheckBlocks = m_args.GetArg("-checkblocks", options.nCheckBlocks);
+    options.nCheckLevel = m_args.GetArg("-checklevel", options.nCheckLevel);
     options.db_options.force_compact = m_args.GetBoolArg("-forcecompactdb", options.db_options.force_compact);
     options.coins_view_options.batch_write_bytes = m_args.GetArg("-dbbatchsize", options.coins_view_options.batch_write_bytes);
     options.coins_view_options.simulate_crash_ratio = m_args.GetArg("-dbcrashratio", options.coins_view_options.simulate_crash_ratio);
@@ -906,4 +908,44 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
 std::string NodeArgsManager::ResolveErrMsg(const char* const optname, const std::string& strBind) const
 {
     return strprintf(_("Cannot resolve -%s address: '%s'"), optname, strBind);
+}
+
+bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) const
+{
+    options.server = m_args.GetBoolArg("-server", options.server);
+    options.rest = m_args.GetBoolArg("-rest", options.rest);
+    // The GUI's RPC console runs RPCs without the server.
+    options.rpc.deprecated_rpcs = m_args.GetArgs("-deprecatedrpc");
+    // The rest only matters, and is only checked, when the server runs.
+    if (!options.server) return true;
+
+    if (m_args.GetBoolArg("-rpcssl", false)) {
+        error = "SSL mode for RPC (-rpcssl) is no longer supported.";
+        return false;
+    }
+    HTTPServerOptions& http = options.http;
+    if (!ParseInRange("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max(), http.port, error)) {
+        return false;
+    }
+    for (const std::string& strAllow : m_args.GetArgs("-rpcallowip")) {
+        CSubNet subnet;
+        LookupSubNet(strAllow.c_str(), subnet);
+        if (!subnet.IsValid()) {
+            error = strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow);
+            return false;
+        }
+        http.allow_subnets.push_back(subnet);
+    }
+    http.binds = m_args.GetArgs("-rpcbind");
+    http.timeout = m_args.GetArg("-rpcservertimeout", http.timeout);
+    http.work_queue_depth = m_args.GetArg("-rpcworkqueue", http.work_queue_depth);
+    http.threads = m_args.GetArg("-rpcthreads", http.threads);
+
+    HTTPRPCOptions& http_rpc = options.http_rpc;
+    http_rpc.user = m_args.GetArg("-rpcuser", "");
+    http_rpc.password = m_args.GetArg("-rpcpassword", "");
+    http_rpc.auth = m_args.GetArgs("-rpcauth");
+    http_rpc.whitelist = m_args.GetArgs("-rpcwhitelist");
+    http_rpc.whitelist_default = m_args.GetBoolArg("-rpcwhitelistdefault", m_args.IsArgSet("-rpcwhitelist"));
+    return true;
 }

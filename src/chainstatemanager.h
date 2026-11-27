@@ -47,6 +47,10 @@ static const int MAX_SCRIPTCHECK_THREADS = 16;
 static const int DEFAULT_SCRIPTCHECK_THREADS = 0;
 /** Default for -stopatheight */
 static const int DEFAULT_STOPATHEIGHT = 0;
+/** Default for -checkblocks */
+static const signed int DEFAULT_CHECKBLOCKS = 6;
+/** Default for -checklevel */
+static const unsigned int DEFAULT_CHECKLEVEL = 3;
 
 /**
  * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does.
@@ -79,6 +83,10 @@ public:
         uint64_t nCoinCacheUsage{0};
         /** -stopatheight: the node shuts down once the chain reaches this height; 0 never. */
         int32_t nStopAtHeight{DEFAULT_STOPATHEIGHT};
+        /** -checkblocks: blocks verified at start-up and by default in verifychain; 0 all. */
+        int32_t nCheckBlocks{DEFAULT_CHECKBLOCKS};
+        /** -checklevel: how thoroughly they are verified (0-4). */
+        int32_t nCheckLevel{DEFAULT_CHECKLEVEL};
         /** What the coins, block index and index databases are opened with. */
         DBOptions db_options;
         /** How the coins database writes its changes. */

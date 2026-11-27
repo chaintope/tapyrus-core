@@ -162,7 +162,7 @@ static bool ClientAllowed(const CNetAddr& netaddr)
 }
 
 /** Initialize ACL list for HTTP server */
-static bool InitHTTPAllowList()
+static void InitHTTPAllowList(const std::vector<CSubNet>& allow_subnets)
 {
     rpc_allow_subnets.clear();
     CNetAddr localv4;
@@ -174,22 +174,11 @@ static bool InitHTTPAllowList()
     // equivalent loopback /8 in IPv6, so the asymmetry here is intentional.
     rpc_allow_subnets.push_back(CSubNet(localv4, 8));      // always allow IPv4 local subnet (127.0.0.0/8)
     rpc_allow_subnets.push_back(CSubNet(localv6));         // always allow IPv6 localhost (::1/128)
-    for (const std::string& strAllow : gArgs.GetArgs("-rpcallowip")) {
-        CSubNet subnet;
-        LookupSubNet(strAllow.c_str(), subnet);
-        if (!subnet.IsValid()) {
-            uiInterface.ThreadSafeMessageBox(
-                strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow),
-                "", CClientUIInterface::MSG_ERROR);
-            return false;
-        }
-        rpc_allow_subnets.push_back(subnet);
-    }
+    rpc_allow_subnets.insert(rpc_allow_subnets.end(), allow_subnets.begin(), allow_subnets.end());
     std::string strAllowed;
     for (const CSubNet& subnet : rpc_allow_subnets)
         strAllowed += subnet.ToString() + " ";
     LogPrint(BCLog::HTTP, "Allowing HTTP connections from: %s\n", strAllowed);
-    return true;
 }
 
 /** HTTP request method as string - use for logging only */
@@ -298,20 +287,20 @@ static bool ThreadHTTP(struct event_base* base)
 }
 
 /** Bind HTTP server to specified addresses */
-static bool HTTPBindAddresses(struct evhttp* http)
+static bool HTTPBindAddresses(struct evhttp* http, const HTTPServerOptions& options)
 {
-    int defaultPort = gArgs.GetArg("-rpcport", Params().GetRPCPort());
+    int defaultPort = options.port;
     std::vector<std::pair<std::string, uint16_t> > endpoints;
 
     // Determine what addresses to bind to
-    if (!gArgs.IsArgSet("-rpcallowip")) { // Default to loopback if not allowing external IPs
+    if (options.allow_subnets.empty()) { // Default to loopback if not allowing external IPs
         endpoints.push_back(std::make_pair("::1", defaultPort));
         endpoints.push_back(std::make_pair("127.0.0.1", defaultPort));
-        if (gArgs.IsArgSet("-rpcbind")) {
+        if (!options.binds.empty()) {
             LogPrintf("WARNING: option -rpcbind was ignored because -rpcallowip was not specified, refusing to allow everyone to connect\n");
         }
-    } else if (gArgs.IsArgSet("-rpcbind")) { // Specific bind address
-        for (const std::string& strRPCBind : gArgs.GetArgs("-rpcbind")) {
+    } else if (!options.binds.empty()) { // Specific bind address
+        for (const std::string& strRPCBind : options.binds) {
             int port = defaultPort;
             std::string host;
             SplitHostPort(strRPCBind, port, host);
@@ -358,17 +347,9 @@ static void libevent_log_cb(int severity, const char *msg)
         LogPrint(BCLog::LIBEVENT, "libevent: %s\n", msg);
 }
 
-bool InitHTTPServer()
+bool InitHTTPServer(const HTTPServerOptions& options)
 {
-    if (!InitHTTPAllowList())
-        return false;
-
-    if (gArgs.GetBoolArg("-rpcssl", false)) {
-        uiInterface.ThreadSafeMessageBox(
-            "SSL mode for RPC (-rpcssl) is no longer supported.",
-            "", CClientUIInterface::MSG_ERROR);
-        return false;
-    }
+    InitHTTPAllowList(options.allow_subnets);
 
     // Redirect libevent's logging to our own log
     event_set_log_callback(&libevent_log_cb);
@@ -395,18 +376,18 @@ bool InitHTTPServer()
         return false;
     }
 
-    evhttp_set_timeout(http, gArgs.GetArg("-rpcservertimeout", DEFAULT_HTTP_SERVER_TIMEOUT));
+    evhttp_set_timeout(http, options.timeout);
     evhttp_set_max_headers_size(http, MAX_HEADERS_SIZE);
     evhttp_set_max_body_size(http, MAX_SIZE);
     evhttp_set_gencb(http, http_request_cb, nullptr);
 
-    if (!HTTPBindAddresses(http)) {
+    if (!HTTPBindAddresses(http, options)) {
         LogPrintf("Unable to bind any endpoint for RPC server\n");
         return false;
     }
 
     LogPrint(BCLog::HTTP, "Initialized HTTP server\n");
-    int workQueueDepth = std::max((long)gArgs.GetArg("-rpcworkqueue", DEFAULT_HTTP_WORKQUEUE), 1L);
+    int workQueueDepth = std::max(options.work_queue_depth, 1);
     LogPrintf("HTTP: creating work queue of depth %d\n", workQueueDepth);
 
     workQueue = new WorkQueue<HTTPClosure>(workQueueDepth);
@@ -434,10 +415,10 @@ std::thread threadHTTP;
 std::future<bool> threadResult;
 static std::vector<std::thread> g_thread_http_workers;
 
-void StartHTTPServer()
+void StartHTTPServer(const HTTPServerOptions& options)
 {
     LogPrint(BCLog::HTTP, "Starting HTTP server\n");
-    int rpcThreads = std::max((long)gArgs.GetArg("-rpcthreads", DEFAULT_HTTP_THREADS), 1L);
+    int rpcThreads = std::max(options.threads, 1);
     LogPrintf("HTTP: starting %d worker threads\n", rpcThreads);
     std::packaged_task<bool(event_base*)> task(ThreadHTTP);
     threadResult = task.get_future();

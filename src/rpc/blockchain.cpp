@@ -5,6 +5,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <consensussettings.h>
+#include <federationparams.h>
 #include <rpc/blockchain.h>
 #include <chainstatemanager.h>
 #include <cs_main.h>
@@ -52,6 +53,7 @@
 
 #include <boost/algorithm/string.hpp>
 
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <condition_variable>
@@ -675,8 +677,9 @@ UniValue gettxout(const JSONRPCRequest& request)
 
 static UniValue verifychain(const JSONRPCRequest& request)
 {
-    int nCheckLevel = gArgs.GetArg("-checklevel", DEFAULT_CHECKLEVEL);
-    int nCheckDepth = gArgs.GetArg("-checkblocks", DEFAULT_CHECKBLOCKS);
+    ChainstateManager& chainman = EnsureChainman(request.context);
+    int nCheckLevel = chainman.GetOptions().nCheckLevel;
+    int nCheckDepth = chainman.GetOptions().nCheckBlocks;
     if (request.fHelp || request.params.size() > 2)
         throw std::runtime_error(
             "verifychain ( checklevel nblocks )\n"
@@ -698,7 +701,6 @@ static UniValue verifychain(const JSONRPCRequest& request)
     if (!request.params[1].isNull())
         nCheckDepth = request.params[1].get_int();
 
-    ChainstateManager& chainman = EnsureChainman(request.context);
     return CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsTip(), nCheckLevel, nCheckDepth);
 }
 
@@ -749,7 +751,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
 
     UniValue obj(UniValue::VOBJ);
     obj.pushKV("chain",                 FederationParams().NetworkIDString());
-    obj.pushKV("mode",                  TAPYRUS_MODES::GetChainName(gArgs.GetChainMode()));
+    obj.pushKV("mode",                  TAPYRUS_MODES::GetChainName(FederationParams().Mode()));
     ChainstateManager& chainman = EnsureChainman(request.context);
     obj.pushKV("blocks",                (int)chainman.ActiveChain().Height());
     obj.pushKV("headers",               chainman.BestHeader() ? chainman.BestHeader()->nHeight : -1);
@@ -769,7 +771,8 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
         obj.pushKV("pruneheight",        block->nHeight);
 
         // if 0, execution bypasses the whole if block.
-        bool automatic_pruning = (gArgs.GetArg("-prune", 0) != 1);
+        // -prune=1 asks for manual pruning, which targets the most it can.
+        bool automatic_pruning = (chainman.GetBlockFileManager().GetOptions().nPruneTarget != std::numeric_limits<uint64_t>::max());
         obj.pushKV("automatic_pruning",  automatic_pruning);
         if (automatic_pruning) {
             obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().GetOptions().nPruneTarget);

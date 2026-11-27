@@ -74,6 +74,8 @@ private:
 
 /* Pre-base64-encoded authentication token */
 static std::string strRPCUserColonPass;
+/* -rpcauth entries */
+static std::vector<std::string> g_rpc_auth;
 /* Stored RPC timer interface (for unregistration) */
 static std::unique_ptr<HTTPRPCTimerInterface> httpRPCTimerInterface;
 //! The cookie this process wrote, so it deletes its own and never another node's.
@@ -133,7 +135,7 @@ static bool multiUserAuthorized(std::string strUserPass)
     std::string strUser = strUserPass.substr(0, strUserPass.find(':'));
     std::string strPass = strUserPass.substr(strUserPass.find(':') + 1);
 
-    for (const std::string& strRPCAuth : gArgs.GetArgs("-rpcauth")) {
+    for (const std::string& strRPCAuth : g_rpc_auth) {
         //Search for multi-user login/pass "rpcauth" from config
         std::vector<std::string> vFields;
         boost::split(vFields, strRPCAuth, boost::is_any_of(":$"));
@@ -341,9 +343,9 @@ bool HTTPRPCHandler::operator()(HTTPRequest* req, const std::string&) const
     return true;
 }
 
-static bool InitRPCAuthentication()
+static bool InitRPCAuthentication(const HTTPRPCOptions& options)
 {
-    if (gArgs.GetArg("-rpcpassword", "") == "")
+    if (options.password == "")
     {
         LogPrintf("No rpcpassword set - using random cookie authentication.\n");
         if (!GenerateAuthCookie(FederationParams().Paths(), &strRPCUserColonPass)) {
@@ -355,15 +357,16 @@ static bool InitRPCAuthentication()
         g_auth_cookie_file = FederationParams().Paths().RpcCookieFile();
     } else {
         LogPrintf("Config options rpcuser and rpcpassword will soon be deprecated. Locally-run instances may remove rpcuser to use cookie-based auth, or may be replaced with rpcauth. Please see share/rpcauth for rpcauth auth generation.\n");
-        strRPCUserColonPass = gArgs.GetArg("-rpcuser", "") + ":" + gArgs.GetArg("-rpcpassword", "");
+        strRPCUserColonPass = options.user + ":" + options.password;
     }
-    if (gArgs.GetArg("-rpcauth","") != "")
+    g_rpc_auth = options.auth;
+    if (!g_rpc_auth.empty() && g_rpc_auth.back() != "")
     {
         LogPrintf("Using rpcauth authentication.\n");
     }
 
-    g_rpc_whitelist_default = gArgs.GetBoolArg("-rpcwhitelistdefault", gArgs.IsArgSet("-rpcwhitelist"));
-    for (const std::string& strRPCWhitelist : gArgs.GetArgs("-rpcwhitelist")) {
+    g_rpc_whitelist_default = options.whitelist_default;
+    for (const std::string& strRPCWhitelist : options.whitelist) {
         auto pos = strRPCWhitelist.find(':');
         std::string strUser = strRPCWhitelist.substr(0, pos);
         bool intersect = g_rpc_whitelist.count(strUser);
@@ -385,10 +388,10 @@ static bool InitRPCAuthentication()
     return true;
 }
 
-bool StartHTTPRPC(NodeContext& node)
+bool StartHTTPRPC(NodeContext& node, const HTTPRPCOptions& options)
 {
     LogPrint(BCLog::RPC, "Starting HTTP RPC server\n");
-    if (!InitRPCAuthentication())
+    if (!InitRPCAuthentication(options))
         return false;
 
     const HTTPRPCHandler handle_rpc(node);

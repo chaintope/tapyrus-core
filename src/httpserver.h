@@ -5,9 +5,12 @@
 #ifndef BITCOIN_HTTPSERVER_H
 #define BITCOIN_HTTPSERVER_H
 
+#include <netaddress.h>
+
 #include <string>
 #include <stdint.h>
 #include <functional>
+#include <vector>
 
 static const int DEFAULT_HTTP_THREADS=4;
 static const int DEFAULT_HTTP_WORKQUEUE=16;
@@ -18,15 +21,31 @@ struct event_base;
 class CService;
 class HTTPRequest;
 
+/** The HTTP server's options, which NodeArgsManager reads and checks once at start-up. */
+struct HTTPServerOptions {
+    //! -rpcport, 1 to 65535.
+    uint16_t port{0};
+    //! -rpcallowip: the subnets allowed besides the loopback ones; the server binds beyond loopback only when there are some.
+    std::vector<CSubNet> allow_subnets;
+    //! -rpcbind: host[:port] addresses to bind to, used only with -rpcallowip.
+    std::vector<std::string> binds;
+    //! -rpcservertimeout, in seconds.
+    int32_t timeout{DEFAULT_HTTP_SERVER_TIMEOUT};
+    //! -rpcworkqueue: requests queued for the worker threads.
+    int32_t work_queue_depth{DEFAULT_HTTP_WORKQUEUE};
+    //! -rpcthreads: worker threads.
+    int32_t threads{DEFAULT_HTTP_THREADS};
+};
+
 /** Initialize HTTP server.
  * Call this before RegisterHTTPHandler or EventBase().
  */
-bool InitHTTPServer();
+bool InitHTTPServer(const HTTPServerOptions& options);
 /** Start HTTP server.
  * This is separate from InitHTTPServer to give users race-condition-free time
  * to register their handlers between InitHTTPServer and StartHTTPServer.
  */
-void StartHTTPServer();
+void StartHTTPServer(const HTTPServerOptions& options);
 /** Interrupt HTTP server threads */
 void InterruptHTTPServer();
 /** Stop HTTP server */

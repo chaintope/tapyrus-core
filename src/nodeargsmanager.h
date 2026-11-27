@@ -10,6 +10,8 @@
 #include <cachesettings.h>
 #include <chainstatemanager.h>
 #include <connman.h>
+#include <httprpc.h>
+#include <httpserver.h>
 #include <logging.h>
 #include <net_processing.h>
 #include <netaddress.h>
@@ -17,6 +19,7 @@
 #include <notificationhub.h>
 #include <policy/feerate.h>
 #include <policy/policysettings.h>
+#include <rpc/server.h>
 #include <torcontrol.h>
 #include <txmempool.h>
 
@@ -75,6 +78,17 @@ public:
         PeerManager::Options peerman;
     };
 
+    /** The RPC and REST servers' options. */
+    struct RPCOptions {
+        //! -server: run the RPC server.
+        bool server{false};
+        //! -rest: also serve the REST interface.
+        bool rest{DEFAULT_REST_ENABLE};
+        HTTPServerOptions http;
+        HTTPRPCOptions http_rpc;
+        RPCServerOptions rpc;
+    };
+
     /** What the file descriptor limit is raised for: -maxconnections and the -bind and -whitebind count. */
     struct ConnectionLimits {
         int32_t max_connections;
@@ -118,6 +132,11 @@ public:
     //! -alertnotify and -walletnotify.
     NotificationHub::Options BuildNotificationOptions() const;
     ConnectionLimits BuildConnectionLimits() const;
+    /**
+     * Reads the RPC options, and with -server checks them.
+     * @return false, with error set, for an invalid -rpcallowip or -rpcport, or the unsupported -rpcssl.
+     */
+    bool BuildRPCOptions(RPCOptions& options, std::string& error) const;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.

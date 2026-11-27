@@ -5,6 +5,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <amount.h>
+#include <federationparams.h>
 #include <blockindex.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
@@ -125,7 +126,7 @@ static UniValue generatetoaddress(const JSONRPCRequest& request)
 
     // Skip IBD check in DEV mode
     ChainstateManager& chainman = EnsureChainman(request.context);
-    if (gArgs.GetChainMode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
+    if (FederationParams().Mode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Tapyrus is in initial sync and waiting for blocks...");
     }
 
@@ -172,7 +173,7 @@ UniValue getnewblock(const JSONRPCRequest& request)
 
     // Skip IBD check in DEV mode
     ChainstateManager& chainman = EnsureChainman(request.context);
-    if (gArgs.GetChainMode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
+    if (FederationParams().Mode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Tapyrus is in initial sync and waiting for blocks...");
     }
 

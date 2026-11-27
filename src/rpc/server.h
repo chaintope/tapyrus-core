@@ -12,6 +12,7 @@
 #include <list>
 #include <map>
 #include <string>
+#include <vector>
 #include <functional>
 
 #include <univalue.h>
@@ -84,6 +85,14 @@ extern CAmount TokenAmountFromValue(const UniValue& value);
 extern std::string HelpExampleCli(const std::string& methodname, const std::string& args);
 extern std::string HelpExampleRpc(const std::string& methodname, const std::string& args);
 
+/** The RPC server's options, which NodeArgsManager reads once at start-up. */
+struct RPCServerOptions {
+    //! -deprecatedrpc: deprecated methods that still run.
+    std::vector<std::string> deprecated_rpcs;
+};
+
+//! Applies options whether or not the server starts: the GUI's RPC console runs RPCs without it.
+void SetRPCServerOptions(const RPCServerOptions& options);
 void StartRPC();
 void InterruptRPC();
 void StopRPC();

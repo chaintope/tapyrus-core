@@ -536,18 +536,18 @@ static bool InitSanityCheck(void)
     return true;
 }
 
-static bool AppInitServers(NodeContext& node)
+static bool AppInitServers(NodeContext& node, const NodeArgsManager::RPCOptions& options)
 {
     RPCServer::OnStarted(&OnRPCStarted);
     RPCServer::OnStopped([&node] { OnRPCStopped(node); });
-    if (!InitHTTPServer())
+    if (!InitHTTPServer(options.http))
         return false;
     StartRPC();
-    if (!StartHTTPRPC(node))
+    if (!StartHTTPRPC(node, options.http_rpc))
         return false;
-    if (gArgs.GetBoolArg("-rest", NodeArgsManager::DEFAULT_REST_ENABLE) && !StartREST(node))
+    if (options.rest && !StartREST(node))
         return false;
-    StartHTTPServer();
+    StartHTTPServer(options.http);
     return true;
 }
 
@@ -896,10 +896,16 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
      * that the server is there and will be ready later).  Warmup mode will
      * be disabled when initialisation is finished.
      */
-    if (gArgs.GetBoolArg("-server", false))
+    NodeArgsManager::RPCOptions rpc_options;
+    std::string rpc_error;
+    if (!args.BuildRPCOptions(rpc_options, rpc_error)) {
+        return InitError(rpc_error);
+    }
+    SetRPCServerOptions(rpc_options.rpc);
+    if (rpc_options.server)
     {
         uiInterface.InitMessage.connect(SetRPCWarmupStatus);
-        if (!AppInitServers(node))
+        if (!AppInitServers(node, rpc_options))
             return InitError(_("Unable to start HTTP server. See debug log for details."));
     }
 
@@ -1125,7 +1131,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
                 if (!is_coinsview_empty) {
                     uiInterface.InitMessage(_("Verifying blocks..."));
-                    if (chainman.HavePruned() && gArgs.GetArg("-checkblocks", DEFAULT_CHECKBLOCKS) > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
+                    if (chainman.HavePruned() && int64_t{chainman.GetOptions().nCheckBlocks} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
                         LogPrintf("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
                             BlockFileManager::MIN_BLOCKS_TO_KEEP);
                     }
@@ -1139,8 +1145,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         break;
                     }
 
-                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), gArgs.GetArg("-checklevel", DEFAULT_CHECKLEVEL),
-                                  gArgs.GetArg("-checkblocks", DEFAULT_CHECKBLOCKS))) {
+                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.GetOptions().nCheckLevel,
+                                  chainman.GetOptions().nCheckBlocks)) {
                         strLoadError = _("Corrupted block database detected");
                         break;
                     }
