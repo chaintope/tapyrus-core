@@ -46,6 +46,7 @@
 #include <uint256.h>
 #include <utilstrencodings.h>
 #include <blockfilemanager.h>
+#include <walletinitinterface.h>
 
 #if ENABLE_WALLET
 #include <wallet/rpcwallet.h>
@@ -1241,6 +1242,10 @@ static UniValue sendrawtransaction(const JSONRPCRequest& request)
     } // cs_main
 
     promise.get_future().wait();
+#if ENABLE_WALLET
+    // The node's queue has handed the wallets' events on to the wallet thread; wait for those too.
+    g_wallet_init_interface.SyncWalletEvents();
+#endif
 
     assert(request.context.connman);
     CConnman& connman = *request.context.connman;
