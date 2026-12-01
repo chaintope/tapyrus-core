@@ -9,6 +9,7 @@
 #include <nodeargsmanager.h>
 
 #include <blockfilemanager.h>
+#include <blockimporter.h>
 #include <cachesettings.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
@@ -156,7 +157,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-checkpoints", strprintf("Disable expensive verification for known chain history (default: %u)", DEFAULT_CHECKPOINTS_ENABLED), true, OptionsCategory::DEBUG_TEST);
     AddArg("-deprecatedrpc=<method>", "Allows deprecated RPC method(s) to be used", true, OptionsCategory::DEBUG_TEST);
     AddArg("-dropmessagestest=<n>", "Randomly drop 1 of every <n> network messages", true, OptionsCategory::DEBUG_TEST);
-    AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT), true, OptionsCategory::DEBUG_TEST);
+    AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", BlockImporter::DEFAULT_STOP_AFTER_IMPORT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-stopatheight", strprintf("Stop running after reaching the given height in the main chain (default: %u)", DEFAULT_STOPATHEIGHT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-limitancestorcount=<n>", strprintf("Do not accept transactions if number of in-mempool ancestors is <n> or more (default: %u)", DEFAULT_ANCESTOR_LIMIT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-limitancestorsize=<n>", strprintf("Do not accept transactions whose size with all in-mempool ancestors exceeds <n> kilobytes (default: %u)", DEFAULT_ANCESTOR_SIZE_LIMIT), true, OptionsCategory::DEBUG_TEST);
@@ -1048,10 +1049,27 @@ NodeArgsManager::StartupOptions NodeArgsManager::BuildStartupOptions() const
     }
     options.reindex = GetBoolArg("-reindex", options.reindex);
     options.txindex = GetBoolArg("-txindex", options.txindex);
+    options.block_notify = GetArg("-blocknotify", options.block_notify);
+    return options;
+}
+
+BlockImporter::Options NodeArgsManager::BuildBlockImportOptions() const
+{
+    BlockImporter::Options options;
     for (const std::string& file : GetArgs("-loadblock")) {
         options.load_blocks.push_back(file);
     }
-    options.stop_after_block_import = GetBoolArg("-stopafterblockimport", options.stop_after_block_import);
-    options.block_notify = GetArg("-blocknotify", options.block_notify);
+    options.stop_after_import = GetBoolArg("-stopafterblockimport", options.stop_after_import);
+    options.persist_mempool = GetBoolArg("-persistmempool", options.persist_mempool);
+    options.bootstrap_file = FederationParams().Paths().BootstrapFile();
+    options.bootstrap_old_file = FederationParams().Paths().BootstrapOldFile();
+    return options;
+}
+
+ChainServicesManager::Options NodeArgsManager::BuildChainServicesOptions() const
+{
+    ChainServicesManager::Options options;
+    options.txindex = GetBoolArg("-txindex", options.txindex);
+    options.txindex_cache_size = static_cast<uint64_t>(CacheSettings(*this).nTxIndexCache);
     return options;
 }

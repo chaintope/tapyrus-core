@@ -7,8 +7,11 @@
 #include <chainstatemanager.h>
 #include <index/txindex.h>
 
-ChainServicesManager::ChainServicesManager(const Options& options, ChainstateManager& chainman, IndexNotifications& notifications)
+ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, IndexNotifications& notifications)
+    : m_importer(builder, chainman)
 {
+    // Only the index's construction reads them.
+    const Options options = builder.BuildChainServicesOptions();
     if (options.txindex) {
         m_txindex = std::make_unique<TxIndex>(chainman, notifications, options.txindex_cache_size, false, chainman.IsReindexing());
     }
@@ -19,10 +22,10 @@ ChainServicesManager::~ChainServicesManager()
     Stop();
 }
 
-void ChainServicesManager::Start(std::function<void()> import)
+void ChainServicesManager::Start()
 {
     if (m_txindex) m_txindex->Start();
-    m_import_thread = std::thread(std::move(import));
+    m_import_thread = std::thread(&BlockImporter::Import, &m_importer);
 }
 
 void ChainServicesManager::Interrupt()

@@ -14,7 +14,6 @@
 #include <blockfilemanager.h>
 #include <blockindex.h>
 #include <cachesettings.h>
-#include <diskblockpos.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
 #include <debuglogfile.h>
@@ -208,11 +207,13 @@ void Shutdown(NodeContext& node)
     // After the threads that potentially access these pointers have been stopped,
     // destruct and reset all to nullptr.
     node.peerman.reset();
+    // Read before the import that loaded the mempool goes.
+    const bool mempool_loaded{node.chain_services && node.chain_services->IsMempoolLoaded()};
     // Closes the transaction index's database.
     node.chain_services.reset();
     node.connman.reset();
 
-    if (node.mempool && node.mempool_loaded && node.policy && node.policy->persistMempool) {
+    if (node.mempool && mempool_loaded && node.policy && node.policy->persistMempool) {
         DumpMempool(*node.mempool);
     }
 
@@ -398,119 +399,6 @@ static void BlockNotifyGenesisWait(bool, const CBlockIndex *pBlockIndex, double)
         }
         condvar_GenesisWait.notify_all();
     }
-}
-
-struct CImportingNow
-{
-    explicit CImportingNow(BlockFileManager& block_files) : m_block_files(block_files) {
-        assert(m_block_files.IsImporting() == false);
-        m_block_files.SetImporting(true);
-    }
-
-    ~CImportingNow() {
-        assert(m_block_files.IsImporting() == true);
-        m_block_files.SetImporting(false);
-    }
-
-    BlockFileManager& m_block_files;
-};
-
-
-static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, bool stop_after_block_import)
-{
-    ChainstateManager& chainman = *node.chainman;
-    BlockIndexMap& blockIndex = chainman.BlockIndex();
-    RenameThread("tapyrus-loadblk");
-    ScheduleBatchPriority();
-    CTempXFieldHistory tempXFieldHistory(chainman.XFieldHistory());
-
-    {
-    CImportingNow imp{chainman.GetBlockFileManager()};
-    std::vector<XFieldAggpubkey> xFieldList;
-
-    // -reindex
-    BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    if (chainman.ShouldWipeBlockTree()) {
-        // To avoid ending up in a situation without genesis block, initialize it:
-        chainman.ActiveChainstate().LoadGenesisBlock();
-
-        int nFile = 0;
-        while (true) {
-            CDiskBlockPos pos(nFile, 0);
-            if (!fs::exists(blockFileManager.GetBlockPosFilename(pos, "blk")))
-                break; // No block files left to reindex
-            FILE *file = blockFileManager.OpenBlockFile(pos, true);
-            if (!file)
-                break; // This error is logged in OpenBlockFile
-            LogPrintf("Reindexing block file blk%05u.dat...\n", (unsigned int)nFile);
-            chainman.LoadExternalBlockFile(file, &pos, &tempXFieldHistory);
-            nFile++;
-        }
-        {
-            LOCK(cs_main);
-            blockIndex.DB().WriteReindexing(false);
-        }
-        chainman.SetReindexing(false);
-        LogPrintf("Reindexing finished\n");
-    }
-
-    // hardcoded $DATADIR/bootstrap.dat
-    fs::path pathBootstrap = FederationParams().Paths().BootstrapFile();
-    if (fs::exists(pathBootstrap)) {
-        FILE *file = fsbridge::fopen(pathBootstrap, "rb");
-        if (file) {
-            fs::path pathBootstrapOld = FederationParams().Paths().BootstrapOldFile();
-            LogPrintf("Importing bootstrap.dat...\n");
-            chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
-            RenameOver(pathBootstrap, pathBootstrapOld);
-        } else {
-            LogPrintf("Warning: Could not open bootstrap file %s\n", pathBootstrap.string());
-        }
-    }
-
-    // -loadblock=
-    for (const fs::path& path : vImportFiles) {
-        FILE *file = fsbridge::fopen(path, "rb");
-        if (file) {
-            LogPrintf("Importing blocks file %s...\n", path.string());
-            chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
-        } else {
-            LogPrintf("Warning: Could not open blocks file %s\n", path.string());
-        }
-    }
-
-    // scan for better chains in the block chain database, that are not yet connected in the active best chain
-    CValidationState state;
-    if (!chainman.ActiveChainstate().ActivateBestChain(state, nullptr)) {
-        LogPrintf("Failed to connect best block (%s)\n", FormatStateMessage(state));
-        StartShutdown();
-        return;
-    }
-
-    if (chainman.GetOptions().fReloadXField) {
-        // Rebuild the persisted xfield list from the active chain only.
-        // tempXFieldHistory was populated from all processed blocks including orphans;
-        // after ActivateBestChain the chain's CXFieldHistory only contains active-chain entries.
-        CXFieldHistory& xfieldHistory = chainman.XFieldHistory();
-        for (const auto& type : XFIELDTYPES_INIT_LIST) {
-            XFieldChangeList changes = xfieldHistory.GetListCopy(type);
-            if (!changes.empty()) {
-                LOCK(cs_main);
-                blockIndex.DB().RewriteXField(changes);
-            }
-        }
-    }
-
-    if (stop_after_block_import) {
-        LogPrintf("Stopping after block import\n");
-        StartShutdown();
-        return;
-    }
-    } // End scope of CImportingNow
-    if (g_policy_settings->persistMempool) {
-        chainman.ActiveChainstate().LoadMempool();
-    }
-    node.mempool_loaded = !ShutdownRequested();
 }
 
 /** Sanity checks
@@ -1025,7 +913,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // At this point blocktree args are consistent with what's on disk.
                 // If we're not mid-reindex (based on disk + args), add a genesis block on disk
                 // (otherwise we use the one already on disk).
-                // This is called again in ThreadImport after the reindex completes.
+                // This is called again by the block import after the reindex completes.
                 if (!chainman.IsReindexing() && !chainman.ActiveChainstate().LoadGenesisBlock()) {
                     strLoadError = _("Error initializing block database");
                     break;
@@ -1181,7 +1069,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     fFeeEstimatesInitialized = true;
 
     // ********************************************************* Step 8: open the indexes, which start with the block import
-    node.chain_services = std::make_unique<ChainServicesManager>(ChainServicesManager::Options{startup.txindex, static_cast<uint64_t>(cache.nTxIndexCache)}, chainman, node.notifications);
+    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
 
     // ********************************************************* Step 9: load wallet
     if (!g_wallet_init_interface.Open()) return false;
@@ -1218,15 +1106,13 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         });
     }
 
-    node.chain_services->Start([&node, files = startup.load_blocks, stop_after = startup.stop_after_block_import] {
-        ThreadImport(node, files, stop_after);
-    });
+    node.chain_services->Start();
 
     // Wait for genesis block to be processed
     {
         WaitableLock lock(cs_GenesisWait);
         // We previously could hang here if StartShutdown() is called prior to
-        // ThreadImport getting started, so instead we just wait on a timer to
+        // the block import getting started, so instead we just wait on a timer to
         // check ShutdownRequested() regularly.
         while (!fHaveGenesis && !ShutdownRequested()) {
             condvar_GenesisWait.wait_for(lock, std::chrono::milliseconds(500));

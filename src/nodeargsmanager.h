@@ -8,6 +8,7 @@
 #include <amount.h>
 #include <blockfilemanager.h>
 #include <cachesettings.h>
+#include <chainservicesmanager.h>
 #include <chainstatemanager.h>
 #include <connman.h>
 #include <httpservermanager.h>
@@ -45,7 +46,8 @@ class NodeArgsManager : public ArgsManager,
                         public PolicySettings::OptionsBuilder,
                         public CacheSettings::OptionsBuilder,
                         public CZMQNotificationInterface::OptionsBuilder,
-                        public HTTPServerManager::OptionsBuilder
+                        public HTTPServerManager::OptionsBuilder,
+                        public ChainServicesManager::OptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -100,9 +102,6 @@ public:
         std::string relative_data_dir;
         bool reindex{false};
         bool txindex{DEFAULT_TXINDEX};
-        //! -loadblock: block files imported at start-up.
-        std::vector<fs::path> load_blocks;
-        bool stop_after_block_import{DEFAULT_STOPAFTERBLOCKIMPORT};
         //! -blocknotify: run with %s replaced by each new tip's hash; empty for none.
         std::string block_notify;
     };
@@ -114,7 +113,6 @@ public:
     };
 
     static constexpr bool DEFAULT_PROXYRANDOMIZE = true;
-    static constexpr bool DEFAULT_STOPAFTERBLOCKIMPORT = false;
 
     NodeArgsManager() = default;
 
@@ -161,6 +159,10 @@ public:
     //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
     CZMQNotificationInterface::Options BuildZMQOptions() const override;
     HTTPServerManager::Options BuildHTTPServerOptions() const override;
+    //! -loadblock, -stopafterblockimport, -persistmempool, and the federation's bootstrap files.
+    BlockImporter::Options BuildBlockImportOptions() const override;
+    //! -txindex, with the index's share of -dbcache.
+    ChainServicesManager::Options BuildChainServicesOptions() const override;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.
