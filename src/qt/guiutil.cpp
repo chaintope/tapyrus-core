@@ -708,7 +708,7 @@ bool SetStartOnSystemStartup(bool fAutoStart)
             optionFile << "Name=Tapyrus\n";
         else
             optionFile << strprintf("Name=Tapyrus (%s)\n", chain);
-        optionFile << "Exec=" << pszExePath << strprintf(" -min  -dec=%d\n", FederationParams().Mode() == TAPYRUS_OP_MODE::DEV);
+        optionFile << "Exec=" << pszExePath << strprintf(" -min  -dev=%d\n", FederationParams().Mode() == TAPYRUS_OP_MODE::DEV);
         optionFile << "Terminal=false\n";
         optionFile << "Hidden=false\n";
         optionFile.close();
