@@ -6,6 +6,8 @@
 #ifndef TAPYRUS_NODECONTEXT_H
 #define TAPYRUS_NODECONTEXT_H
 
+#include <tapyrus-config.h>
+
 #include <notificationhub.h>
 
 #include <atomic>
@@ -22,6 +24,9 @@ struct PolicySettings;
 class ChainServicesManager;
 class TxIndex;
 class SignalsManager;
+#if ENABLE_ZMQ
+class CZMQNotificationInterface;
+#endif
 
 /** The objects a running node owns, held in one place instead of globals.
  *  tapyrusd and tapyrus-qt create one and pass it to init, which fills it;
@@ -49,6 +54,10 @@ struct NodeContext {
     std::unique_ptr<ChainstateManager> chainman;
     //! The transaction index and the block import, which read chainman; after it, so destroyed first.
     std::unique_ptr<ChainServicesManager> chain_services;
+#if ENABLE_ZMQ
+    //! Publishes the chain's events; reads blocks through chainman, so comes after it. Null when nothing is published.
+    std::unique_ptr<CZMQNotificationInterface> zmq;
+#endif
     //! Set once the mempool has been loaded from disk (or loading was skipped);
     //! until then it is not dumped at shutdown and savemempool refuses.
     std::atomic_bool mempool_loaded{false};

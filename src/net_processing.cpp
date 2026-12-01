@@ -593,6 +593,24 @@ PeerManager::PeerManager(const Options& options, CConnman& connman, ChainstateMa
     scheduler.scheduleEvery(std::bind(&PeerManager::CheckForStaleTipAndEvictPeers, this), EXTRA_PEER_CHECK_INTERVAL * 1000);
 }
 
+PeerManager::~PeerManager()
+{
+    Stop();
+}
+
+void PeerManager::Start()
+{
+    m_chainman.ValidationSignals().RegisterValidationInterface(this);
+    m_started = true;
+}
+
+void PeerManager::Stop()
+{
+    if (!m_started) return;
+    m_chainman.ValidationSignals().UnregisterValidationInterface(this);
+    m_started = false;
+}
+
 /**
  * Evict orphan txn pool entries (EraseOrphanTx) based on a newly connected
  * block. Also save the time of the last tip update.
