@@ -26,8 +26,6 @@
 #include <genesisfile.h>
 #include <consensus/validation.h>
 #include <fs.h>
-#include <httpserver.h>
-#include <httprpc.h>
 #include <key.h>
 #include <notificationhub.h>
 #include <validation.h>
@@ -51,6 +49,7 @@
 #include <script/sigcache.h>
 #include <scheduler.h>
 #include <chainservicesmanager.h>
+#include <httpservermanager.h>
 #include <signalsmanager.h>
 #include <shutdown.h>
 #include <txdb.h>
@@ -161,10 +160,7 @@ static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
 void Interrupt(NodeContext& node)
 {
-    InterruptHTTPServer();
-    InterruptHTTPRPC();
-    InterruptRPC();
-    InterruptREST();
+    if (node.http_server) node.http_server->Interrupt();
     InterruptTorControl();
     InterruptMapPort();
     if (node.connman)
@@ -187,10 +183,12 @@ void Shutdown(NodeContext& node)
     RenameThread("tapyrus-shutoff");
     if (node.mempool) node.mempool->AddTransactionsUpdated(1);
 
-    StopHTTPRPC();
-    StopREST();
-    StopRPC();
-    StopHTTPServer();
+    if (node.http_server) {
+        node.http_server->Stop();
+    } else {
+        // The GUI console runs RPCs without a server; its timers, such as walletpassphrase's relock, go here.
+        StopRPC();
+    }
     g_wallet_init_interface.Flush();
     StopMapPort();
 
@@ -513,21 +511,6 @@ static bool InitSanityCheck(void)
         return false;
     }
 
-    return true;
-}
-
-static bool AppInitServers(NodeContext& node, const NodeArgsManager::RPCOptions& options)
-{
-    RPCServer::OnStarted(&OnRPCStarted);
-    RPCServer::OnStopped([&node] { OnRPCStopped(node); });
-    if (!InitHTTPServer(options.http))
-        return false;
-    StartRPC();
-    if (!StartHTTPRPC(node, options.http_rpc))
-        return false;
-    if (options.rest && !StartREST(node))
-        return false;
-    StartHTTPServer(options.http);
     return true;
 }
 
@@ -876,16 +859,15 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
      * that the server is there and will be ready later).  Warmup mode will
      * be disabled when initialisation is finished.
      */
-    NodeArgsManager::RPCOptions rpc_options;
-    std::string rpc_error;
-    if (!args.BuildRPCOptions(rpc_options, rpc_error)) {
-        return InitError(rpc_error);
-    }
+    const NodeArgsManager::RPCOptions rpc_options = args.BuildRPCOptions();
     SetRPCServerOptions(rpc_options.rpc);
     if (rpc_options.server)
     {
         uiInterface.InitMessage.connect(SetRPCWarmupStatus);
-        if (!AppInitServers(node, rpc_options))
+        RPCServer::OnStarted(&OnRPCStarted);
+        RPCServer::OnStopped([&node] { OnRPCStopped(node); });
+        node.http_server = std::make_unique<HTTPServerManager>(args, node);
+        if (!node.http_server->Start())
             return InitError(_("Unable to start HTTP server. See debug log for details."));
     }
 

@@ -17,6 +17,7 @@
 #include <federationparams.h>
 #include <filesystempaths.h>
 #include <httpserver.h>
+#include <httpservermanager.h>
 #include <localaddress.h>
 #include <logging.h>
 #include <miner.h>
@@ -211,7 +212,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-blockfeatures=<n>", "Override block features to test forking scenarios", true, OptionsCategory::BLOCK_CREATION);
     AddArg("-blockmaxsize=<n>", strprintf("Set maximum block size in bytes (default: %d)", DEFAULT_BLOCK_MAX_SIZE), false, OptionsCategory::BLOCK_CREATION);
 
-    AddArg("-rest", strprintf("Accept public REST requests (default: %u)", DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
+    AddArg("-rest", strprintf("Accept public REST requests (default: %u)", HTTPServerManager::DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
     AddArg("-rpcallowip=<ip>", "Allow JSON-RPC connections from specified source. Valid for <ip> are a single IP (e.g. 1.2.3.4 or 2001:db8::1), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24 or 2001:db8::/32). This option can be specified multiple times", false, OptionsCategory::RPC);
     AddArg("-rpcauth=<userpw>", "Username and hashed password for JSON-RPC connections. The field <userpw> comes in the format: <USERNAME>:<SALT>$<HASH>. A canonical python script is included in share/rpcauth. The client then connects normally using the rpcuser=<USERNAME>/rpcpassword=<PASSWORD> pair of arguments. This option can be specified multiple times", false, OptionsCategory::RPC);
     AddArg("-rpcbind=<addr>[:port]", "Bind to given address to listen for JSON-RPC connections. This option is ignored unless -rpcallowip is also passed. Port is optional and overrides -rpcport. Use [host]:port notation for IPv6. This option can be specified multiple times (default: 127.0.0.1 and ::1 i.e., localhost, or if -rpcallowip has been specified, 0.0.0.0 and :: i.e., all addresses)", false, OptionsCategory::RPC);
@@ -928,27 +929,28 @@ std::string NodeArgsManager::ResolveErrMsg(const char* const optname, const std:
     return strprintf(_("Cannot resolve -%s address: '%s'"), optname, strBind);
 }
 
-bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) const
+NodeArgsManager::RPCOptions NodeArgsManager::BuildRPCOptions() const
 {
+    RPCOptions options;
     options.server = GetBoolArg("-server", options.server);
-    options.rest = GetBoolArg("-rest", options.rest);
     // The GUI's RPC console runs RPCs without the server.
     options.rpc.deprecated_rpcs = GetArgs("-deprecatedrpc");
-    // The rest only matters, and is only checked, when the server runs.
-    if (!options.server) return true;
+    return options;
+}
 
-    if (GetBoolArg("-rpcssl", false)) {
-        error = "SSL mode for RPC (-rpcssl) is no longer supported.";
-        return false;
-    }
+HTTPServerManager::Options NodeArgsManager::BuildHTTPServerOptions() const
+{
+    if (GetBoolArg("-rpcssl", false)) throw OptionsError("SSL mode for RPC (-rpcssl) is no longer supported.");
+    HTTPServerManager::Options options;
+    options.rest = GetBoolArg("-rest", options.rest);
+
     HTTPServerOptions& http = options.http;
     http.port = ParseInRange<uint16_t>("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAllow : GetArgs("-rpcallowip")) {
         CSubNet subnet;
         LookupSubNet(strAllow.c_str(), subnet);
         if (!subnet.IsValid()) {
-            error = strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow);
-            return false;
+            throw OptionsError(strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow));
         }
         http.allow_subnets.push_back(subnet);
     }
@@ -963,7 +965,7 @@ bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) c
     http_rpc.auth = GetArgs("-rpcauth");
     http_rpc.whitelist = GetArgs("-rpcwhitelist");
     http_rpc.whitelist_default = GetBoolArg("-rpcwhitelistdefault", IsArgSet("-rpcwhitelist"));
-    return true;
+    return options;
 }
 
 CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
