@@ -23,6 +23,7 @@
 #include <rpc/client.h>
 #include <test/test_tapyrus.h>
 #include <validation.h>
+#include <streams.h>
 #include <wallet/coincontrol.h>
 #include <wallet/test/wallet_test_fixture.h>
 #include <utilstrencodings.h>
@@ -59,7 +60,6 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
 {
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(m_node);
     // Cap last block file size, and mine new block in a new block file.
-    CBlockIndex* const nullBlock = nullptr;
     CBlockIndex* oldTip = g_chainstate_manager.ActiveChain().Tip();
     {
         BlockFileManager& blockFileManager = g_chainstate_manager.GetBlockFileManager();
@@ -75,10 +75,18 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // and new block files.
     {
         CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        {
+            LOCK(wallet.cs_wallet);
+            wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         AddKey(wallet, coinbaseKey);
         WalletRescanReserver reserver(&wallet);
         reserver.reserve();
-        BOOST_CHECK_EQUAL(nullBlock, wallet.ScanForWalletTransactions(oldTip, nullptr, reserver));
+        CWallet::ScanResult result = wallet.ScanForWalletTransactions(oldTip->GetBlockHash(), oldTip->nHeight, {} /* max_height */, reserver);
+        BOOST_CHECK_EQUAL(result.status, CWallet::ScanResult::SUCCESS);
+        BOOST_CHECK(result.last_failed_block.IsNull());
+        BOOST_CHECK_EQUAL(result.last_scanned_block, newTip->GetBlockHash());
+        BOOST_CHECK_EQUAL(*result.last_scanned_height, newTip->nHeight);
         BOOST_CHECK_EQUAL(wallet.GetBalance()[ColorIdentifier()], 100 * ConsensusConstants::COIN);
     }
 
@@ -90,10 +98,18 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // file.
     {
         CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        {
+            LOCK(wallet.cs_wallet);
+            wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         AddKey(wallet, coinbaseKey);
         WalletRescanReserver reserver(&wallet);
         reserver.reserve();
-        BOOST_CHECK_EQUAL(oldTip, wallet.ScanForWalletTransactions(oldTip, nullptr, reserver));
+        CWallet::ScanResult result = wallet.ScanForWalletTransactions(oldTip->GetBlockHash(), oldTip->nHeight, {} /* max_height */, reserver);
+        BOOST_CHECK_EQUAL(result.status, CWallet::ScanResult::FAILURE);
+        BOOST_CHECK_EQUAL(result.last_failed_block, oldTip->GetBlockHash());
+        BOOST_CHECK_EQUAL(result.last_scanned_block, newTip->GetBlockHash());
+        BOOST_CHECK_EQUAL(*result.last_scanned_height, newTip->nHeight);
         BOOST_CHECK_EQUAL(wallet.GetBalance()[ColorIdentifier()], 50 * ConsensusConstants::COIN);
     }
 
@@ -102,6 +118,10 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // after.
     {
         std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         AddWallet(wallet);
         UniValue keys;
         keys.setArray();
@@ -164,6 +184,10 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
     // Import key into wallet and call dumpwallet to create backup file.
     {
         std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         LOCK(wallet->cs_wallet);
         wallet->mapKeyMetadata[coinbaseKey.GetPubKey().GetID()].nCreateTime = KEY_TIME;
         wallet->AddKeyPubKey(coinbaseKey, coinbaseKey.GetPubKey());
@@ -180,6 +204,10 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
     // were scanned, and no prior blocks were scanned.
     {
         std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "dummy", WalletDatabase::CreateDummy());
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
 
         JSONRPCRequest request(m_node);
         request.params.setArray();
@@ -219,14 +247,19 @@ static int64_t AddTx(CWallet& wallet, uint32_t lockTime, int64_t mockTime, int64
     }
 
     CWalletTx wtx(&wallet, MakeTransactionRef(tx));
-    if (block) {
-        wtx.SetMerkleBranch(block, 0);
-    }
-    {
-        LOCK(cs_main);
+    LOCK(cs_main);
+    LOCK(wallet.cs_wallet);
+    // If transaction is already in map, to avoid inconsistencies, unconfirmation
+    // is needed before confirm again with different block.
+    std::map<uint256, CWalletTx>::iterator it = wallet.mapWallet.find(wtx.GetHash());
+    if (it != wallet.mapWallet.end()) {
+        wtx.setUnconfirmed();
         wallet.AddToWallet(wtx);
     }
-    LOCK(wallet.cs_wallet);
+    if (block) {
+        wtx.m_confirm = CWalletTx::Confirmation(CWalletTx::Status::CONFIRMED, block->nHeight, block->GetBlockHash(), 0);
+    }
+    wallet.AddToWallet(wtx);
     return wallet.mapWallet.at(wtx.GetHash()).nTimeSmart;
 }
 
@@ -279,12 +312,16 @@ public:
     {
         CreateAndProcessBlock({}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
         wallet = MakeUnique<CWallet>(m_chain.get(), "mock", WalletDatabase::CreateMock());
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         bool firstRun;
         wallet->LoadWallet(firstRun);
         AddKey(*wallet, coinbaseKey);
         WalletRescanReserver reserver(wallet.get());
         reserver.reserve();
-        wallet->ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver);
+        wallet->ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver);
     }
 
     ~ListCoinsTestingSetup()
@@ -310,11 +347,15 @@ public:
             blocktx = CMutableTransaction(*wallet->mapWallet.at(tx->GetHashMalFix()).tx);
         }
         CreateAndProcessBlock({CMutableTransaction(blocktx)}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         LOCK(wallet->cs_wallet);
         auto it = wallet->mapWallet.find(tx->GetHashMalFix());
         bool res = it != wallet->mapWallet.end();
         BOOST_CHECK(res);
-        it->second.SetMerkleBranch(g_chainstate_manager.ActiveChain().Tip(), 1);
+        it->second.m_confirm = CWalletTx::Confirmation(CWalletTx::Status::CONFIRMED, g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash(), 1);
         return it->second;
     }
 
@@ -376,6 +417,10 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
 BOOST_FIXTURE_TEST_CASE(wallet_disableprivkeys, TestChainSetup)
 {
     std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet->cs_wallet);
+        wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     wallet->SetWalletFlag(WALLET_FLAG_DISABLE_PRIVATE_KEYS);
     BOOST_CHECK(!wallet->TopUpKeyPool(1000));
     CPubKey pubkey;
@@ -418,14 +463,17 @@ namespace
 }
 
 BOOST_FIXTURE_TEST_CASE(ismine_wallet_tokentx, TestChainSetup) {
-    std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(m_node);
     initKeys();
     std::vector<unsigned char> vchPubKey0(pubkey0.begin(), pubkey0.end());
     std::vector<unsigned char> vchPubKey1(pubkey1.begin(), pubkey1.end());
     std::vector<unsigned char> vchPubKey2(pubkey2.begin(), pubkey2.end());
 
     // create a dummy wallet add key pubkey
-    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    CWallet wallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     bool firstRun;
     wallet.LoadWallet(firstRun);
     LOCK(cs_main);
@@ -510,6 +558,10 @@ public:
         CHash160().Write(coinbasePubKey.data(), coinbasePubKey.size()).Finalize(coinbasePubKeyHash.data());
 
         wallet = MakeUnique<CWallet>(m_chain.get(), "mock", WalletDatabase::CreateMock());
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
         pwallet = wallet.get();
         bool firstRun;
         wallet->LoadWallet(firstRun);
@@ -518,7 +570,7 @@ public:
         AddKey(*wallet, key2);
         WalletRescanReserver reserver(wallet.get());
         reserver.reserve();
-        wallet->ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver);
+        wallet->ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver);
     }
 
     ~BalanceTestingSetup()
@@ -534,10 +586,14 @@ public:
             g_chainstate_manager.ActiveChainstate().AcceptToMemoryPool(tx, opt, accept_result);
         }
         CreateAndProcessBlock({ CMutableTransaction(*tx) }, CScript() <<  ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG);
+        {
+            LOCK(wallet->cs_wallet);
+            wallet->SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+        }
 
         WalletRescanReserver reserver(wallet.get());
         reserver.reserve();
-        if(!wallet->ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver, true)) {
+        if (wallet->ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver, true).status != CWallet::ScanResult::SUCCESS) {
             return false;
         }
 
@@ -785,12 +841,16 @@ BOOST_FIXTURE_TEST_CASE(wallet_tx_getdebit_and_getcredit, TestChainSetup)
 
     // Prepare a dummy wallet that has all the coinbase transaction coins from genesis.
     CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     CWallet *pwallet = &wallet;
     AddKey(wallet, coinbaseKey);
     AddKey(wallet, key0);
     WalletRescanReserver reserver(&wallet);
     reserver.reserve();
-    wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver);
+    wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver);
 
     ColorIdentifier defaultColorId;
     ColorIdentifier colorId(ColorIdentifier(m_coinbase_txns[0]->vout[0].scriptPubKey));
@@ -850,11 +910,15 @@ BOOST_FIXTURE_TEST_CASE(wallet_tx_getdebit_and_getcredit_with_watch_only, TestCh
 
     // Prepare a dummy wallet that has all the coinbase transaction coins from genesis.
     CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     CWallet *pwallet = &wallet;
     AddKey(wallet, coinbaseKey);
     WalletRescanReserver reserver(&wallet);
     reserver.reserve();
-    wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver);
+    wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver);
 
     ColorIdentifier defaultColorId;
     ColorIdentifier colorId(ColorIdentifier(m_coinbase_txns[0]->vout[0].scriptPubKey));
@@ -932,12 +996,16 @@ BOOST_FIXTURE_TEST_CASE(wallet_tx_getchange, TestChainSetup)
 
     // Prepare a dummy wallet that has all the coinbase transaction coins from genesis.
     CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     CWallet *pwallet = &wallet;
     AddKey(wallet, coinbaseKey);
     AddKey(wallet, key0);
     WalletRescanReserver reserver(&wallet);
     reserver.reserve();
-    wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver);
+    wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver);
 
     ColorIdentifier defaultColorId;
     ColorIdentifier colorId(ColorIdentifier(m_coinbase_txns[0]->vout[0].scriptPubKey));
@@ -976,12 +1044,16 @@ BOOST_FIXTURE_TEST_CASE(a_rescanning_wallet_reports_its_transactions, TestChainS
     m_node.notifications.Subscribe(reports);
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(m_node);
     CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     AddKey(wallet, coinbaseKey);
     {
         LOCK(cs_main);
         WalletRescanReserver reserver(&wallet);
         reserver.reserve();
-        wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis(), nullptr, reserver);
+        wallet.ScanForWalletTransactions(g_chainstate_manager.ActiveChain().Genesis()->GetBlockHash(), 0, {}, reserver);
     }
     m_node.notifications.Unsubscribe(reports);
     BOOST_CHECK_EQUAL(reports.m_changed.size(), m_coinbase_txns.size());
@@ -992,6 +1064,10 @@ BOOST_FIXTURE_TEST_CASE(a_wallet_without_a_node_reports_nothing, TestChainSetup)
     WalletReports reports;
     m_node.notifications.Subscribe(reports);
     CWallet wallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     AddKey(wallet, coinbaseKey);
     // Without a node the wallet cannot scan the chain; it takes the transaction directly.
     BOOST_CHECK(wallet.AddToWallet(CWalletTx(&wallet, m_coinbase_txns[0])));
@@ -1003,12 +1079,107 @@ BOOST_FIXTURE_TEST_CASE(a_wallet_without_a_node_reports_nothing, TestChainSetup)
 BOOST_FIXTURE_TEST_CASE(a_wallet_without_a_node_cannot_submit, TestChainSetup)
 {
     CWallet wallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+    {
+        LOCK(wallet.cs_wallet);
+        wallet.SetLastBlockProcessed(g_chainstate_manager.ActiveChain().Height(), g_chainstate_manager.ActiveChain().Tip()->GetBlockHash());
+    }
     CWalletTx wtx(&wallet, m_coinbase_txns[0]);
     CValidationState state;
     LOCK(cs_main);
     BOOST_CHECK(!wtx.SubmitMemoryPoolAndRelay(state, false));
     BOOST_CHECK_EQUAL(state.GetRejectReason(), "no node to submit the transaction to");
     BOOST_CHECK(!wtx.InMempool());
+}
+
+BOOST_AUTO_TEST_CASE(a_wallet_transaction_reads_back_as_written)
+{
+    CMutableTransaction mtx;
+    mtx.vout.emplace_back(1 * ConsensusConstants::COIN, CScript() << OP_TRUE);
+    CWalletTx wtx(&m_wallet, MakeTransactionRef(mtx));
+    wtx.m_confirm = CWalletTx::Confirmation(CWalletTx::Status::CONFIRMED, 5, uint256S("01"), 3);
+
+    CDataStream written(SER_DISK, CLIENT_VERSION);
+    written << wtx;
+    CWalletTx read(nullptr, MakeTransactionRef());
+    CDataStream copy(written);
+    copy >> read;
+    BOOST_CHECK(copy.empty());
+    BOOST_CHECK_EQUAL(read.GetHash(), wtx.GetHash());
+    BOOST_CHECK(read.m_confirm.status == CWalletTx::Status::CONFIRMED);
+    BOOST_CHECK_EQUAL(read.m_confirm.hashBlock, uint256S("01"));
+    BOOST_CHECK_EQUAL(read.m_confirm.nIndex, 3);
+    // The height is not stored; the wallet reads it from the chain when it loads.
+    BOOST_CHECK_EQUAL(read.m_confirm.block_height, 0);
+    CDataStream rewritten(SER_DISK, CLIENT_VERSION);
+    rewritten << read;
+    BOOST_CHECK(rewritten.str() == written.str());
+}
+
+BOOST_FIXTURE_TEST_CASE(key_birth_times_come_from_the_wallets_last_block_when_it_lags_the_node, TestChainSetup)
+{
+    std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(m_node);
+    const CScript script{CScript() << ToByteVector(coinbaseKey.GetPubKey()) << OP_CHECKSIG};
+    for (int i = 0; i < 150; ++i) CreateAndProcessBlock({}, script);
+
+    CWallet wallet(chain.get(), "dummy", WalletDatabase::CreateDummy());
+    CKey key;
+    key.MakeNewKey(true);
+    LOCK2(cs_main, wallet.cs_wallet);
+    // Far behind the node, as a wallet catching up from its event queue is.
+    const CBlockIndex* lagging = g_chainstate_manager.ActiveChain()[2];
+    wallet.SetLastBlockProcessed(lagging->nHeight, lagging->GetBlockHash());
+    // A key without metadata takes its birth time from the chain.
+    BOOST_REQUIRE(wallet.LoadKey(key, key.GetPubKey()));
+
+    std::map<CTxDestination, int64_t> birth_times;
+    BOOST_CHECK_NO_THROW(wallet.GetKeyBirthTimes(birth_times));
+    const auto it = birth_times.find(CKeyID(key.GetPubKey().GetID()));
+    BOOST_REQUIRE(it != birth_times.end());
+    BOOST_CHECK_EQUAL(it->second, g_chainstate_manager.ActiveChain().Genesis()->GetBlockTime() - TIMESTAMP_WINDOW);
+}
+
+//! A wallet transaction record as Tapyrus wrote it before the Confirmation struct: position -1 with the given block hash.
+static CDataStream OldTapyrusRecord(const uint256& hash_block)
+{
+    CMutableTransaction mtx;
+    mtx.vout.emplace_back(1 * ConsensusConstants::COIN, CScript() << OP_TRUE);
+    CDataStream stream(SER_DISK, CLIENT_VERSION);
+    stream << MakeTransactionRef(mtx) << hash_block << std::vector<uint256>() << int{-1};
+    WriteCompactSize(stream, 0);
+    stream << mapValue_t() << std::vector<std::pair<std::string, std::string>>() << (unsigned int){0} << (unsigned int){0} << false << char{0};
+    return stream;
+}
+
+BOOST_AUTO_TEST_CASE(an_unconfirmed_transaction_from_an_older_tapyrus_wallet_reads_as_unconfirmed)
+{
+    CDataStream stream{OldTapyrusRecord(uint256())};
+    CWalletTx read(nullptr, MakeTransactionRef());
+    stream >> read;
+    BOOST_CHECK(read.isUnconfirmed());
+}
+
+// Negative case: with a block hash, position -1 still marks a conflict.
+BOOST_AUTO_TEST_CASE(a_conflicted_transaction_from_an_older_tapyrus_wallet_reads_as_conflicted)
+{
+    CDataStream stream{OldTapyrusRecord(uint256S("02"))};
+    CWalletTx read(nullptr, MakeTransactionRef());
+    stream >> read;
+    BOOST_CHECK(read.isConflicted());
+    BOOST_CHECK_EQUAL(read.m_confirm.hashBlock, uint256S("02"));
+}
+
+// Negative case: the slot that used to hold vtxPrev must be empty.
+BOOST_AUTO_TEST_CASE(a_wallet_transaction_with_vtxprev_entries_is_rejected)
+{
+    CMutableTransaction mtx;
+    mtx.vout.emplace_back(1 * ConsensusConstants::COIN, CScript() << OP_TRUE);
+    CDataStream stream(SER_DISK, CLIENT_VERSION);
+    stream << MakeTransactionRef(mtx) << uint256() << std::vector<uint256>() << int{0};
+    WriteCompactSize(stream, 1);
+    CWalletTx read(nullptr, MakeTransactionRef());
+    BOOST_CHECK_EXCEPTION(stream >> read, std::ios_base::failure, [](const std::ios_base::failure& e) {
+        return std::string(e.what()).find("CWalletTx: unexpected vtxPrev entries") != std::string::npos;
+    });
 }
 
 BOOST_AUTO_TEST_SUITE_END()
