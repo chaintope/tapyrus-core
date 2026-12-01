@@ -10,7 +10,6 @@
 
 #include <notificationhub.h>
 
-#include <atomic>
 #include <memory>
 
 class CBlockPolicyEstimator;
@@ -59,9 +58,6 @@ struct NodeContext {
     //! Publishes the chain's events; reads blocks through chainman, so comes after it. Null when nothing is published.
     std::unique_ptr<CZMQNotificationInterface> zmq;
 #endif
-    //! Set once the mempool has been loaded from disk (or loading was skipped);
-    //! until then it is not dumped at shutdown and savemempool refuses.
-    std::atomic_bool mempool_loaded{false};
     std::unique_ptr<CConnman> connman;
     std::unique_ptr<PeerManager> peerman;
     //! The HTTP, RPC and REST servers; null without -server. Their requests read

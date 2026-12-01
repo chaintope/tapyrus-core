@@ -366,6 +366,7 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   policy/rbf.cpp
   precomputedcolordata.cpp
   script/sigcache.cpp
+  blockimporter.cpp
   chainservicesmanager.cpp
   signalsmanager.cpp
   transactioncolorchecker.cpp

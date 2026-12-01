@@ -5,10 +5,10 @@
 #ifndef TAPYRUS_CHAINSERVICESMANAGER_H
 #define TAPYRUS_CHAINSERVICESMANAGER_H
 
+#include <blockimporter.h>
 #include <cachesettings.h>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <thread>
 
@@ -18,8 +18,8 @@ class TxIndex;
 
 /**
  * The services that follow the chain: the transaction index and the block
- * import thread. NodeContext owns it after the ChainstateManager they read,
- * and releases it before.
+ * import, which runs on its own thread. NodeContext owns it after the
+ * ChainstateManager they read, and releases it before.
  */
 class ChainServicesManager
 {
@@ -31,8 +31,18 @@ public:
         uint64_t txindex_cache_size{0};
     };
 
-    //! Opens the transaction index, wiped when the chain is reindexing.
-    ChainServicesManager(const Options& options, ChainstateManager& chainman, IndexNotifications& notifications);
+    /** Builds the options, and the importer's, from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder : public BlockImporter::OptionsBuilder
+    {
+    public:
+        virtual Options BuildChainServicesOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
+    //! Opens the transaction index the options ask for, wiped when the chain is reindexing.
+    ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, IndexNotifications& notifications);
     ~ChainServicesManager();
     ChainServicesManager(const ChainServicesManager&) = delete;
     ChainServicesManager& operator=(const ChainServicesManager&) = delete;
@@ -40,15 +50,18 @@ public:
     //! Null without -txindex.
     TxIndex* GetTxIndex() const { return m_txindex.get(); }
 
-    //! Starts the transaction index syncing, and import (reindexing and -loadblock) on its own thread.
-    void Start(std::function<void()> import);
+    //! Starts the transaction index syncing, and the block import on its own thread.
+    void Start();
     //! Asks the transaction index to stop syncing; the import stops on the shutdown request.
     void Interrupt();
     //! Stops the transaction index and waits for the import thread.
     void Stop();
+    //! Whether the import has loaded the saved mempool, or skipped it, so it may be saved.
+    bool IsMempoolLoaded() const { return m_importer.IsMempoolLoaded(); }
 
 private:
     std::unique_ptr<TxIndex> m_txindex;
+    BlockImporter m_importer;
     std::thread m_import_thread;
 };
 
