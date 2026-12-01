@@ -198,7 +198,7 @@ void Shutdown(NodeContext& node)
 
     // Because these depend on each-other, we make sure that neither can be
     // using the other before destroying them.
-    if (node.peerman) node.signals->ValidationSignals().UnregisterValidationInterface(node.peerman.get());
+    if (node.peerman) node.peerman->Stop();
     if (node.connman) node.connman->Stop();
     // After everything has been shut down, but before things get flushed, stop the
     // transaction index and the block import thread, then the scheduler they may wait on.
@@ -269,11 +269,8 @@ void Shutdown(NodeContext& node)
     }
 
 #if ENABLE_ZMQ
-    if (g_zmq_notification_interface) {
-        node.signals->ValidationSignals().UnregisterValidationInterface(g_zmq_notification_interface);
-        delete g_zmq_notification_interface;
-        g_zmq_notification_interface = nullptr;
-    }
+    // Its destructor unsubscribes it.
+    node.zmq.reset();
 #endif
 
 #ifndef WIN32
@@ -930,7 +927,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
     node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
-    node.signals->ValidationSignals().RegisterValidationInterface(node.peerman.get());
+    node.peerman->Start();
 
     strSubVersion = net_options.sub_version;
     if (net_options.peer_bloom_filters)
@@ -973,12 +970,9 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
 #if ENABLE_ZMQ
-    g_zmq_notification_interface = CZMQNotificationInterface::Create(args.BuildZMQOptions(),
+    node.zmq = CZMQNotificationInterface::Create(args, node.signals->ValidationSignals(),
         [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
-
-    if (g_zmq_notification_interface) {
-        node.signals->ValidationSignals().RegisterValidationInterface(g_zmq_notification_interface);
-    }
+    if (node.zmq) node.zmq->Start();
 #endif
     // ********************************************************* Step 7: load block chain
 

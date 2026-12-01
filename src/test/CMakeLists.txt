@@ -400,6 +400,7 @@ function(add_fuzz_target_with_node_context name source)
             tapyrus_fuzz_node_globals
             tapyrus_cli
             tapyrus_rpc
+            $<TARGET_NAME_IF_EXISTS:tapyrus_zmq>
             tapyrus_peer
             tapyrus_chainstate
             tapyrus_codec

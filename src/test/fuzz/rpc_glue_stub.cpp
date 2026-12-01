@@ -26,6 +26,7 @@
 #include <univalue.h>
 #include <wallet/rpcwallet.h>
 #include <walletinitinterface.h>
+#include <zmq/zmqnotificationinterface.h>
 
 #include <stdexcept>
 
@@ -35,6 +36,9 @@ UniValue signrawtransactionwithwallet(const JSONRPCRequest&)
 {
     throw std::runtime_error("unreachable: fuzz-only stub, never invoked by the harness");
 }
+
+//! Likewise for the ZMQ interface, whose definition is in tapyrus_zmq; none creates one.
+CZMQNotificationInterface::~CZMQNotificationInterface() = default;
 
 //! Does nothing: the harnesses never start a node or load a wallet.
 class FuzzWalletInit : public WalletInitInterface

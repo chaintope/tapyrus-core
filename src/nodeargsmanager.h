@@ -44,7 +44,8 @@ class WalletInitInterface;
  */
 class NodeArgsManager : public ArgsManager,
                         public PolicySettings::OptionsBuilder,
-                        public CacheSettings::OptionsBuilder
+                        public CacheSettings::OptionsBuilder,
+                        public CZMQNotificationInterface::OptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -159,8 +160,6 @@ public:
      * @return false, with error set, for an invalid fee.
      */
     bool BuildWalletOptions(WalletOptions& options, std::string& error) const;
-    //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
-    CZMQNotificationInterface::Options BuildZMQOptions() const;
     /**
      * Reads the RPC options, and with -server checks them.
      * @return false, with error set, for an invalid -rpcallowip or -rpcport, or the unsupported -rpcssl.
@@ -168,6 +167,8 @@ public:
     bool BuildRPCOptions(RPCOptions& options, std::string& error) const;
     PolicySettings::Options BuildPolicyOptions() const override;
     CacheSettings::Options BuildCacheOptions() const override;
+    //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
+    CZMQNotificationInterface::Options BuildZMQOptions() const override;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.

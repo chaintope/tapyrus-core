@@ -15,6 +15,9 @@
 #include <policy/policysettings.h>
 #include <chainservicesmanager.h>
 #include <signalsmanager.h>
+#if ENABLE_ZMQ
+#include <zmq/zmqnotificationinterface.h>
+#endif
 #include <txmempool.h>
 
 NodeContext::NodeContext() = default;

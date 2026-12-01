@@ -15,12 +15,13 @@ void zmqError(const char *str)
     LogPrint(BCLog::ZMQ, "zmq: Error: %s, errno=%s\n", str, zmq_strerror(errno));
 }
 
-CZMQNotificationInterface::CZMQNotificationInterface() : pcontext(nullptr)
+CZMQNotificationInterface::CZMQNotificationInterface(CMainSignals& signals) : m_signals(signals), pcontext(nullptr)
 {
 }
 
 CZMQNotificationInterface::~CZMQNotificationInterface()
 {
+    Stop();
     Shutdown();
 
     for (std::list<CZMQAbstractNotifier*>::iterator i=notifiers.begin(); i!=notifiers.end(); ++i)
@@ -38,11 +39,25 @@ std::list<const CZMQAbstractNotifier*> CZMQNotificationInterface::GetActiveNotif
     return result;
 }
 
-CZMQNotificationInterface* CZMQNotificationInterface::Create(const Options& options, std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index)
+void CZMQNotificationInterface::Start()
 {
-    CZMQNotificationInterface* notificationInterface = nullptr;
+    m_signals.RegisterValidationInterface(this);
+    m_started = true;
+}
+
+void CZMQNotificationInterface::Stop()
+{
+    if (!m_started) return;
+    m_signals.UnregisterValidationInterface(this);
+    m_started = false;
+}
+
+std::unique_ptr<CZMQNotificationInterface> CZMQNotificationInterface::Create(const OptionsBuilder& builder, CMainSignals& signals, std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index)
+{
+    std::unique_ptr<CZMQNotificationInterface> notificationInterface;
     std::map<std::string, CZMQNotifierFactory> factories;
     std::list<CZMQAbstractNotifier*> notifiers;
+    const Options options = builder.BuildZMQOptions();
 
     factories["pubhashblock"] = CZMQAbstractNotifier::Create<CZMQPublishHashBlockNotifier>;
     factories["pubhashtx"] = CZMQAbstractNotifier::Create<CZMQPublishHashTransactionNotifier>;
@@ -54,24 +69,21 @@ CZMQNotificationInterface* CZMQNotificationInterface::Create(const Options& opti
         const auto address_it = options.publish_addresses.find(entry.first);
         if (address_it != options.publish_addresses.end())
         {
-            CZMQNotifierFactory factory = entry.second;
-            const std::string& address = address_it->second;
-            CZMQAbstractNotifier *notifier = factory();
+            CZMQAbstractNotifier *notifier = entry.second();
             notifier->SetType(entry.first);
-            notifier->SetAddress(address);
+            notifier->SetAddress(address_it->second);
             notifiers.push_back(notifier);
         }
     }
 
     if (!notifiers.empty())
     {
-        notificationInterface = new CZMQNotificationInterface();
+        notificationInterface.reset(new CZMQNotificationInterface(signals));
         notificationInterface->notifiers = notifiers;
 
         if (!notificationInterface->Initialize())
         {
-            delete notificationInterface;
-            notificationInterface = nullptr;
+            notificationInterface.reset();
         }
     }
 
@@ -189,5 +201,3 @@ void CZMQNotificationInterface::BlockDisconnected(const std::shared_ptr<const CB
         TransactionAddedToMempool(ptx);
     }
 }
-
-CZMQNotificationInterface* g_zmq_notification_interface = nullptr;
