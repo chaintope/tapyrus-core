@@ -72,16 +72,36 @@ public:
 // define an implicit conversion here so that uint256 may be used directly in BOOST_CHECK_*
 std::ostream& operator<<(std::ostream& os, const uint256& num);
 
+/** A test's chainstate arguments, as -<name> and value pairs. */
+using ChainstateArgs = std::vector<std::pair<std::string, std::string>>;
+
+/** A test ChainstateManager's arguments: these alone, with -checkblockindex on and -par=1 (no worker threads)
+ *  unless they say otherwise, and a coins cache of coin_cache_usage bytes rather than what -dbcache leaves. */
+class TestChainstateArgs : public NodeArgsManager
+{
+public:
+    TestChainstateArgs(const ChainstateArgs& args, uint64_t coin_cache_usage);
+    ChainstateManager::Options BuildChainstateOptions() const override;
+
+private:
+    const uint64_t m_coin_cache_usage;
+};
+
 /** Basic testing setup.
  * This just configures logging and chain parameters.
  */
 struct BasicTestingSetup {
+    /** The unit tests' coins cache size. */
+    static constexpr uint64_t TEST_COIN_CACHE_USAGE{uint64_t{5000} * 300};
+
     ECCVerifyHandle globalVerifyHandle;
     //! This test's arguments, which it builds the components' options from.
     NodeArgsManager m_args;
     NodeContext m_node;
 
-    explicit BasicTestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD);
+    //! The ChainstateManager is built with TestChainstateArgs(chainstate_args, coin_cache_usage) and keeps the options for its life.
+    explicit BasicTestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD, const ChainstateArgs& chainstate_args = {},
+                               uint64_t coin_cache_usage = TEST_COIN_CACHE_USAGE);
     ~BasicTestingSetup();
 
     //! The block size limit the latest xfield sets, as the node applies it to new transactions.
@@ -107,34 +127,6 @@ private:
     std::unique_ptr<const PolicySettings> m_settings;
 };
 
-class NodeArgsManager;
-
-/** Builds a component's options the way init does; throws the start-up error for an invalid option, which tests do not expect. */
-class TestOptionsBuilder
-{
-public:
-    static BlockFileManager::Options BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height);
-    static CTxMemPool::Options Mempool(const NodeArgsManager& args, bool default_consistency_checks);
-};
-
-/** Replaces a ChainstateManager's options for the life of this object, then restores the previous ones. */
-class ChainstateOptionsOverride
-{
-public:
-    /** The unit tests' coins cache size. */
-    static constexpr uint64_t TEST_COIN_CACHE_USAGE{uint64_t{5000} * 300};
-
-    /** Options built from these arguments alone, with -checkblockindex on and -par=1 (no worker threads) unless they say otherwise. */
-    static ChainstateManager::Options TestOptions(const std::vector<std::pair<std::string, std::string>>& args, uint64_t coinCacheUsage = TEST_COIN_CACHE_USAGE);
-
-    ChainstateOptionsOverride(ChainstateManager& chainman, const ChainstateManager::Options& options);
-    ~ChainstateOptionsOverride();
-
-private:
-    ChainstateManager& m_chainman;
-    const ChainstateManager::Options m_previous;
-};
-
 /** Testing setup that configures a complete environment.
  * Included are data directory, coins database, script check threads setup.
  */
@@ -146,12 +138,14 @@ struct CConnmanTest {
 };
 
 struct TestingSetup: public BasicTestingSetup {
-    /** -par for the fixture's script-check worker threads; tests that replace the options pass it again. */
+    /** -par for the fixture's script-check worker threads, ahead of the test's own chainstate_args. */
     static constexpr const char* SCRIPT_CHECK_PAR{"3"};
 
-    explicit TestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD);
+    explicit TestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD, const ChainstateArgs& chainstate_args = {},
+                          uint64_t coin_cache_usage = TEST_COIN_CACHE_USAGE);
     ~TestingSetup();
 private:
+    static ChainstateArgs WithScriptCheckPar(const ChainstateArgs& chainstate_args);
     void TearDown();
 };
 

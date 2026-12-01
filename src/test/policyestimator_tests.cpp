@@ -19,7 +19,7 @@ BOOST_FIXTURE_TEST_SUITE(policyestimator_tests, TestingSetup)
 BOOST_AUTO_TEST_CASE(BlockPolicyEstimates)
 {
     CBlockPolicyEstimator feeEst;
-    CTxMemPool mpool;
+    CTxMemPool mpool{NodeArgsManager{}};
     const MempoolFeeListener fee_listener(mpool, feeEst);
     LOCK(mpool.cs);
     TestMemPoolEntryHelper entry;

@@ -47,7 +47,10 @@ class NodeArgsManager : public ArgsManager,
                         public CacheSettings::OptionsBuilder,
                         public CZMQNotificationInterface::OptionsBuilder,
                         public HTTPServerManager::OptionsBuilder,
-                        public ChainServicesManager::OptionsBuilder
+                        public ChainServicesManager::OptionsBuilder,
+                        public ChainstateManager::OptionsBuilder,
+                        public BlockFileManager::OptionsBuilder,
+                        public CTxMemPool::OptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -163,27 +166,17 @@ public:
     BlockImporter::Options BuildBlockImportOptions() const override;
     //! -txindex, with the index's share of -dbcache.
     ChainServicesManager::Options BuildChainServicesOptions() const override;
+    //! Also the chain's default for -checkblockindex, and the coins cache that -dbcache leaves.
+    ChainstateManager::Options BuildChainstateOptions() const override;
+    //! -prune, the height pruning waits for, and the federation's directories.
+    BlockFileManager::Options BuildBlockFileOptions() const override;
+    //! -checkmempool, with the chain's default, -mempoolexpiry and -maxmempool.
+    CTxMemPool::Options BuildMempoolOptions() const override;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.
      */
     bool BuildNetOptions(NetOptions& options, std::string& error) const;
-
-    /**
-     * default_consistency_checks is the chain's default for -checkblockindex;
-     * coin_cache_usage is what -dbcache leaves for the in-memory coins cache.
-     */
-    ChainstateManager::Options BuildChainstateOptions(bool default_consistency_checks, uint64_t coin_cache_usage) const;
-    /**
-     * -prune, and the blocks and data directories of the selected network.
-     * @return false, with error set, if -prune is invalid.
-     */
-    bool BuildBlockFileOptions(uint32_t prune_after_height, BlockFileManager::Options& options, std::string& error) const;
-    /**
-     * -checkmempool, -mempoolexpiry and -maxmempool; default_consistency_checks is the chain's default for -checkmempool.
-     * @return false, with error set, if -maxmempool is too small.
-     */
-    bool BuildMempoolOptions(bool default_consistency_checks, CTxMemPool::Options& options, std::string& error) const;
 
 private:
     // Each Parse* below throws OptionsError for an invalid option, unless it says otherwise.
@@ -201,13 +194,13 @@ private:
     bool ParseAcceptNonStdTxn() const;
     //! -mempoolreplacement, also enabled by a list that names "fee".
     bool ParseEnableReplacement() const;
-    //! -par: script-check worker threads, 0 for autodetect.
-    int32_t ParseScriptCheckThreads() const;
-    //! -prune, in bytes; the maximum for manual pruning.
-    bool ParsePruneTarget(uint64_t& prune_target, std::string& error) const;
     //! The proxy -<name> names, resolved; nullopt, with error set, if it does not resolve.
     std::optional<proxyType> ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const;
     std::string ResolveErrMsg(const char* const optname, const std::string& strBind) const;
+    //! -par: script-check worker threads; -par=0 autodetects, and the result 0 means no worker threads.
+    int32_t ParseScriptCheckThreads() const;
+    //! -prune, in bytes; the maximum for manual pruning.
+    uint64_t ParsePruneTarget() const;
     //! Sets fee to the -<name> fee in tapyrus per kB when it is given; false, with error set, when it is not an amount.
     bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const;
 };

@@ -55,7 +55,7 @@ BOOST_AUTO_TEST_CASE(MempoolRemoveTest)
     }
 
 
-    CTxMemPool testPool;
+    CTxMemPool testPool{NodeArgsManager{}};
     LOCK(testPool.cs);
 
     // Nothing in pool, remove should do nothing:
@@ -120,7 +120,7 @@ static void CheckSort(CTxMemPool &pool, std::vector<std::string> &sortedOrder) E
 
 BOOST_AUTO_TEST_CASE(MempoolIndexingTest)
 {
-    CTxMemPool pool;
+    CTxMemPool pool{NodeArgsManager{}};
     LOCK(pool.cs);
     TestMemPoolEntryHelper entry;
 
@@ -293,7 +293,7 @@ BOOST_AUTO_TEST_CASE(MempoolIndexingTest)
 
 BOOST_AUTO_TEST_CASE(MempoolAncestorIndexingTest)
 {
-    CTxMemPool pool;
+    CTxMemPool pool{NodeArgsManager{}};
     LOCK(pool.cs);
     TestMemPoolEntryHelper entry;
 
@@ -422,7 +422,7 @@ BOOST_AUTO_TEST_CASE(MempoolAncestorIndexingTest)
 
 BOOST_AUTO_TEST_CASE(MempoolSizeLimitTest)
 {
-    CTxMemPool pool;
+    CTxMemPool pool{NodeArgsManager{}};
     LOCK(pool.cs);
     TestMemPoolEntryHelper entry;
 
@@ -603,7 +603,7 @@ BOOST_AUTO_TEST_CASE(MempoolAncestryTests)
 {
     size_t ancestors, descendants;
 
-    CTxMemPool pool;
+    CTxMemPool pool{NodeArgsManager{}};
     LOCK(pool.cs);
     TestMemPoolEntryHelper entry;
 
@@ -760,7 +760,7 @@ BOOST_AUTO_TEST_CASE(MempoolAncestryTests)
 
 BOOST_AUTO_TEST_CASE(comparator_tests)
 {
-    CTxMemPool pool;
+    CTxMemPool pool{NodeArgsManager{}};
     LOCK(pool.cs);
     //   ta
     //    ^

@@ -225,7 +225,7 @@ bool TxIndex::DB::MigrateData(CBlockTreeDB& block_tree_db, const CBlockLocator& 
 }
 
 TxIndex::TxIndex(ChainstateManager& chainman, IndexNotifications& notifications, size_t n_cache_size, bool f_memory, bool f_wipe)
-    : BaseIndex(chainman, notifications), m_db(MakeUnique<TxIndex::DB>(n_cache_size, f_memory, f_wipe, chainman.GetOptions().db_options))
+    : BaseIndex(chainman, notifications), m_db(MakeUnique<TxIndex::DB>(n_cache_size, f_memory, f_wipe, chainman.DatabaseOptions()))
 {}
 
 TxIndex::~TxIndex() {}

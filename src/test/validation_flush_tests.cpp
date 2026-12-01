@@ -47,6 +47,14 @@ static void AddTestCoin(CCoinsViewCache& view)
     view.AddCoin(outpoint, std::move(coin), /*possible_overwrite=*/false);
 }
 
+//! Use a small cache cap so the test runs fast.
+static constexpr int64_t MAX_COINS_BYTES = 8 * 1024 * 1024; //  8 MiB
+
+/** A chainstate built with the small coins cache. */
+struct SmallCacheTestingSetup : public TestingSetup {
+    SmallCacheTestingSetup() : TestingSetup(TAPYRUS_MODES::PROD, {}, uint64_t{MAX_COINS_BYTES}) {}
+};
+
 BOOST_FIXTURE_TEST_SUITE(validation_flush_tests, TestingSetup)
 
 //! Verify that the cache-size thresholds used in m_node.chainman->ActiveChainstate().ForceFlushStateToDisk() switch
@@ -59,7 +67,7 @@ BOOST_FIXTURE_TEST_SUITE(validation_flush_tests, TestingSetup)
 //!   fCacheCritical= cacheSize > nTotalSpace
 //! This test exercises the same state-machine by controlling nCoinCacheUsage
 //! and filling the coins tip until each threshold is crossed.
-BOOST_AUTO_TEST_CASE(getcoinscachesizestate)
+BOOST_FIXTURE_TEST_CASE(getcoinscachesizestate, SmallCacheTestingSetup)
 {
     LOCK(cs_main);
     CCoinsViewCache& view = m_node.chainman->ActiveChainstate().CoinsTip();
@@ -67,15 +75,10 @@ BOOST_AUTO_TEST_CASE(getcoinscachesizestate)
     // An empty cache should occupy well under one pool chunk (~256 KiB).
     BOOST_CHECK_LT(view.DynamicMemoryUsage() / (256.0 * 1024), 1.1);
 
-    // Use a small cache cap so the test runs fast.
-    constexpr int64_t MAX_COINS_BYTES = 8 * 1024 * 1024;   //  8 MiB
     constexpr int64_t MAX_MEMPOOL_BYTES = 4 * 1024 * 1024; //  4 MiB
     // 200k attempts gives comfortable headroom: the larger total_space in the
     // second pass (12 MiB) needs ~55k coins to cross its LARGE threshold.
     constexpr size_t  MAX_ATTEMPTS = 200'000;
-
-    // The override restores the cache size when the test ends.
-    ChainstateOptionsOverride smallCache(*m_node.chainman, ChainstateOptionsOverride::TestOptions({{"-par", TestingSetup::SCRIPT_CHECK_PAR}}, static_cast<size_t>(MAX_COINS_BYTES)));
 
     // Run twice: once with no mempool head-room, once with head-room.
     for (int64_t max_mempool_size_bytes : {int64_t{0}, MAX_MEMPOOL_BYTES}) {

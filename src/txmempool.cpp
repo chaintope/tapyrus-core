@@ -268,7 +268,7 @@ void CTxMemPool::UpdateForRemoveFromMempool(const setEntries &entriesToRemove, b
     }
 }
 
-CTxMemPool::CTxMemPool() : CTxMemPool(Options{}) {}
+CTxMemPool::CTxMemPool(const OptionsBuilder& builder) : CTxMemPool(builder.BuildMempoolOptions()) {}
 
 CTxMemPool::CTxMemPool(const Options& options) :
     // Sanity checks are off unless asked for, because they make accepting

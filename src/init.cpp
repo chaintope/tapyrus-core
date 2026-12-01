@@ -531,7 +531,6 @@ bool AppInitBasicSetup(const NodeArgsManager& args)
 
 bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 {
-    const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
 
     // also see: NodeArgsManager::InterpretParameters()
@@ -578,29 +577,19 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 
     node.cache = std::make_unique<const CacheSettings>(args);
     node.signals = std::make_unique<SignalsManager>();
-    node.chainman = std::make_unique<ChainstateManager>(node.signals->ValidationSignals());
+    node.chainman = std::make_unique<ChainstateManager>(args, node.signals->ValidationSignals());
     ChainstateManager& chainman = *node.chainman;
-    chainman.InitOptions(args.BuildChainstateOptions(chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
     node.notifications.Subscribe(FatalErrorDialog::Instance());
     node.notifications.Subscribe(NodeShutdown::Instance());
     chainman.SetNotifications(&node.notifications);
-    const uint256& hashAssumeValid = chainman.GetOptions().hashAssumeValid;
+    const uint256& hashAssumeValid = chainman.AssumeValidBlock();
     if (!hashAssumeValid.IsNull())
         LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
     else
         LogPrintf("Validating signatures for all blocks.\n");
-    BlockFileManager::Options block_file_options;
-    if (!args.BuildBlockFileOptions(Params().PruneAfterHeight(), block_file_options, error)) {
-        return InitError(error);
-    }
-    chainman.InitBlockFileManager(block_file_options);
+    chainman.InitBlockFileManager(args);
     node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-    // Checkmempool and checkblockindex default to true in dev mode
-    CTxMemPool::Options mempool_options;
-    if (!args.BuildMempoolOptions(chainparams.DefaultConsistencyChecks(), mempool_options, error)) {
-        return InitError(error);
-    }
-    node.mempool = std::make_unique<CTxMemPool>(mempool_options);
+    node.mempool = std::make_unique<CTxMemPool>(args);
     chainman.InitializeChainstate(*node.mempool);
 
     // Option to startup with mocktime set (used for regression testing):
@@ -723,7 +712,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         chainman.ValidationCaches().Resize(node.cache->nValidationCacheBytes);
     }
 
-    const int32_t nScriptCheckThreads = chainman.GetOptions().nScriptCheckThreads;
+    const int32_t nScriptCheckThreads = chainman.ScriptCheckThreads();
     LogPrintf("Using %u threads for script verification\n", nScriptCheckThreads);
     if (nScriptCheckThreads) {
         chainman.StartScriptCheckWorkerThreads();
@@ -875,12 +864,12 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // Close the previous loop's block tree database; opening one that
                 // wipes deletes the existing files, which fails while they are open.
                 blockIndex.CloseDB();
-                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.GetOptions().db_options);
+                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.DatabaseOptions());
 
                 if (wipeBlockTree) {
                     blockIndex.DB().WriteReindexing(true);
                     //If we're reindexing in prune mode, wipe away unusable block files and all undo data files
-                    if (blockFileManager.GetOptions().fPruneMode)
+                    if (blockFileManager.IsPruneMode())
                         blockFileManager.CleanupBlockRevFiles();
                 }
 
@@ -903,7 +892,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
                 // Check for changed -prune state.  What we are concerned about is a user who has pruned blocks
                 // in the past, but is now trying to run unpruned.
-                if (chainman.HavePruned() && !blockFileManager.GetOptions().fPruneMode) {
+                if (chainman.HavePruned() && !blockFileManager.IsPruneMode()) {
                     strLoadError = _("You need to rebuild the database using -reindex to go back to unpruned mode.  This will redownload the entire blockchain");
                     break;
                 }
@@ -920,7 +909,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // At this point we're either in reindex or we've loaded a useful
                 // block tree into the block index!
 
-                chainman.ActiveChainstate().InitCoinsDB(cache.nCoinDBCache, false, wipeBlockTree || chainman.GetOptions().fReindexChainState);
+                chainman.ActiveChainstate().InitCoinsDB(cache.nCoinDBCache, false, wipeBlockTree || chainman.IsReindexingChainState());
 
                 // Reset the issued colorIds before ReplayBlocks so that DisconnectBlock
                 // inside the replay can stage erases that CommitToBatch writes atomically
@@ -943,7 +932,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // The on-disk coinsdb is now in a good state, create the cache
                 chainman.ActiveChainstate().InitCoinsCache();
 
-                bool is_coinsview_empty = wipeBlockTree || chainman.GetOptions().fReindexChainState || chainman.ActiveChainstate().CoinsTip().GetBestBlock().IsNull();
+                bool is_coinsview_empty = wipeBlockTree || chainman.IsReindexingChainState() || chainman.ActiveChainstate().CoinsTip().GetBestBlock().IsNull();
                 if (!is_coinsview_empty) {
                     // LoadChainTip sets the active chain based on the coins tip's best block
                     if (!chainman.ActiveChainstate().LoadChainTip()) {
@@ -979,7 +968,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
                 if (!is_coinsview_empty) {
                     uiInterface.InitMessage(_("Verifying blocks..."));
-                    if (chainman.HavePruned() && int64_t{chainman.GetOptions().nCheckBlocks} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
+                    if (chainman.HavePruned() && int64_t{chainman.CheckBlocks()} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
                         LogPrintf("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
                             BlockFileManager::MIN_BLOCKS_TO_KEEP);
                     }
@@ -993,8 +982,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         break;
                     }
 
-                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.GetOptions().nCheckLevel,
-                                  chainman.GetOptions().nCheckBlocks)) {
+                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.CheckLevel(),
+                                  chainman.CheckBlocks())) {
                         strLoadError = _("Corrupted block database detected");
                         break;
                     }
@@ -1061,7 +1050,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     // if pruning, unset the service bit and perform the initial blockstore prune
     // after any wallet rescanning has taken place.
-    if (blockFileManager.GetOptions().fPruneMode) {
+    if (blockFileManager.IsPruneMode()) {
         LogPrintf("Unsetting NODE_NETWORK on prune mode\n");
         nLocalServices = ServiceFlags(nLocalServices & ~NODE_NETWORK);
         if (!chainman.IsReindexing()) {
