@@ -83,8 +83,6 @@
 #include <zmq/zmqrpc.h>
 #endif
 
-bool fFeeEstimatesInitialized = false;
-
 // Set once by InitLogging(), before the signal handlers are installed; null with -nodebuglogfile.
 static DebugLogFile* g_debug_log_file = nullptr;
 
@@ -215,17 +213,7 @@ void Shutdown(NodeContext& node)
         DumpMempool(*node.mempool);
     }
 
-    if (fFeeEstimatesInitialized)
-    {
-        node.fee_estimator->FlushUnconfirmed();
-        fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
-        CAutoFile est_fileout(fsbridge::fopen(est_path, "wb"), SER_DISK, CLIENT_VERSION);
-        if (!est_fileout.IsNull())
-            node.fee_estimator->Write(est_fileout);
-        else
-            LogPrintf("%s: Failed to write fee estimates to %s\n", __func__, est_path.string());
-        fFeeEstimatesInitialized = false;
-    }
+    if (node.fee_estimator) node.fee_estimator->Flush();
 
     // FlushStateToDisk generates a ChainStateFlushed callback, which we should avoid missing
     bool fCanFlush = false;
@@ -588,7 +576,7 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     else
         LogPrintf("Validating signatures for all blocks.\n");
     chainman.InitBlockFileManager(args);
-    node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
+    node.fee_estimator = std::make_unique<CBlockPolicyEstimator>(FederationParams().Paths().FeeEstimatesFile());
     node.mempool = std::make_unique<CTxMemPool>(args);
     chainman.InitializeChainstate(*node.mempool);
 
@@ -1033,12 +1021,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         return InitError(standardSizeError);
     }
 
-    fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
-    CAutoFile est_filein(fsbridge::fopen(est_path, "rb"), SER_DISK, CLIENT_VERSION);
-    // Allowed to fail as this file IS missing on first startup.
-    if (!est_filein.IsNull())
-        node.fee_estimator->Read(est_filein);
-    fFeeEstimatesInitialized = true;
+    node.fee_estimator->Load();
 
     // ********************************************************* Step 8: open the indexes, which start with the block import
     node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
