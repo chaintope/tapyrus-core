@@ -22,6 +22,7 @@ class MempoolFeeListener;
 class PeerManager;
 struct PolicySettings;
 class ChainServicesManager;
+class HTTPServerManager;
 class TxIndex;
 class SignalsManager;
 #if ENABLE_ZMQ
@@ -63,6 +64,9 @@ struct NodeContext {
     std::atomic_bool mempool_loaded{false};
     std::unique_ptr<CConnman> connman;
     std::unique_ptr<PeerManager> peerman;
+    //! The HTTP, RPC and REST servers; null without -server. Their requests read
+    //! every member above, so it comes last and is destroyed first.
+    std::unique_ptr<HTTPServerManager> http_server;
 
     //! Declared here and defined in the .cpp, so this header needs only
     //! forward declarations of the pointer members' types.

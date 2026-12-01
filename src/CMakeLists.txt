@@ -455,6 +455,7 @@ endif()
 set(TAPYRUS_RPC_SOURCES
   httprpc.cpp
   httpserver.cpp
+  httpservermanager.cpp
   rest.cpp
   rpc/blockchain.cpp
   rpc/mempool.cpp

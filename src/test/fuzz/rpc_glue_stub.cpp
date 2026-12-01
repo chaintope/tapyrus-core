@@ -23,6 +23,7 @@
 // wallet/init.cpp, whose RPC registration pulls rpcwallet.cpp in too, so it
 // is defined here as well.
 
+#include <httpservermanager.h>
 #include <univalue.h>
 #include <wallet/rpcwallet.h>
 #include <walletinitinterface.h>
@@ -36,6 +37,10 @@ UniValue signrawtransactionwithwallet(const JSONRPCRequest&)
 {
     throw std::runtime_error("unreachable: fuzz-only stub, never invoked by the harness");
 }
+
+//! NodeContext's destructor deletes the HTTP server manager, whose real definition is in tapyrus_rpc, which
+//! these harnesses do not link. None creates one, so nothing has to stop.
+HTTPServerManager::~HTTPServerManager() = default;
 
 //! Likewise for the ZMQ interface, whose definition is in tapyrus_zmq; none creates one.
 CZMQNotificationInterface::~CZMQNotificationInterface() = default;

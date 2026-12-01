@@ -10,8 +10,7 @@
 #include <cachesettings.h>
 #include <chainstatemanager.h>
 #include <connman.h>
-#include <httprpc.h>
-#include <httpserver.h>
+#include <httpservermanager.h>
 #include <logging.h>
 #include <net_processing.h>
 #include <netaddress.h>
@@ -45,7 +44,8 @@ class WalletInitInterface;
 class NodeArgsManager : public ArgsManager,
                         public PolicySettings::OptionsBuilder,
                         public CacheSettings::OptionsBuilder,
-                        public CZMQNotificationInterface::OptionsBuilder
+                        public CZMQNotificationInterface::OptionsBuilder,
+                        public HTTPServerManager::OptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -83,14 +83,10 @@ public:
         PeerManager::Options peerman;
     };
 
-    /** The RPC and REST servers' options. */
+    /** What init reads for the RPC server; the HTTP server reads its own. */
     struct RPCOptions {
-        //! -server: run the RPC server.
+        //! -server: run the HTTP server, with RPC and REST.
         bool server{false};
-        //! -rest: also serve the REST interface.
-        bool rest{DEFAULT_REST_ENABLE};
-        HTTPServerOptions http;
-        HTTPRPCOptions http_rpc;
         RPCServerOptions rpc;
     };
 
@@ -118,7 +114,6 @@ public:
     };
 
     static constexpr bool DEFAULT_PROXYRANDOMIZE = true;
-    static constexpr bool DEFAULT_REST_ENABLE = false;
     static constexpr bool DEFAULT_STOPAFTERBLOCKIMPORT = false;
 
     NodeArgsManager() = default;
@@ -160,15 +155,12 @@ public:
      * @return false, with error set, for an invalid fee.
      */
     bool BuildWalletOptions(WalletOptions& options, std::string& error) const;
-    /**
-     * Reads the RPC options, and with -server checks them.
-     * @return false, with error set, for an invalid -rpcallowip or -rpcport, or the unsupported -rpcssl.
-     */
-    bool BuildRPCOptions(RPCOptions& options, std::string& error) const;
+    RPCOptions BuildRPCOptions() const;
     PolicySettings::Options BuildPolicyOptions() const override;
     CacheSettings::Options BuildCacheOptions() const override;
     //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
     CZMQNotificationInterface::Options BuildZMQOptions() const override;
+    HTTPServerManager::Options BuildHTTPServerOptions() const override;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.
