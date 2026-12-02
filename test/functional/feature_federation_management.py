@@ -11,6 +11,7 @@ B11 -- Create block - aggpubkey2 - sign with aggpubkey1 -- success - aggpubkey2 
 B -- Create block - sign with aggpubkey1 -- failure - proof verification fails
 B -- Create block with invalid aggpubkey2 - sign with aggpubkey1 -- failure - invalid aggpubkey
 B12 -- Create block - sign with aggpubkey2 -- success
+node2 alone gets B11 as a header only, then B12's header in separate headers messages (twice, plus a sibling), an old-key B12 and a header with an unknown parent -- the B12 headers are accepted, the others are not; B12's block is stored before B11's, and both connect once B11's block arrives (#523)
 B13 - B22 -- Generate 10 blocks - no aggpubkey -- chain becomes longer
 B23 -- Create block with 1 valid transaction - sign with aggpubkey2 -- success
 call invalidate block rpc on B23 -- success - B23 is removed from the blockchain. tip is B22
@@ -56,8 +57,11 @@ aggpubkey4 = 33
 aggpubkey5 = 37
 
 Restart the node with -reindex, -reindex-chainstate and -loadblock options. This triggers a full rewind of block index. Verify that the tip reaches B37 at the end.
+
+At the tip, B60 changes the key and B61 follows it, delivered to node0 the same way as B11 and B12 to node2.
 """
 import shutil, os
+import random
 import time
 
 from io import BytesIO
@@ -68,7 +72,7 @@ from test_framework.mininode import P2PDataStore
 from test_framework.timeout_config import TAPYRUSD_REORG_TIMEOUT, TAPYRUSD_MIN_TIMEOUT, TAPYRUSD_MESSAGE_TIMEOUT
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, bytes_to_hex_str, assert_raises_rpc_error, NetworkDirName, hex_str_to_bytes, connect_nodes, wait_until, Node3SyncStallDetector
-from test_framework.messages import CTransaction
+from test_framework.messages import CBlockHeader, CTransaction, msg_block, msg_headers
 
 RELOADXFIELD_WARNING = "Warning: Deprecated argument -reloadxfield ignored: the xfield changes are rebuilt from the block headers at every start-up."
 
@@ -146,6 +150,7 @@ class FederationManagementTest(BitcoinTestFramework):
         blocknew = create_block(int(self.tip, 16), create_coinbase(11), block_time, self.aggpubkeys[1])
         blocknew.solve(self.aggprivkey[0])
         self.blocks += [ blocknew.hash ]
+        b11 = blocknew
 
         node.submitblock(bytes_to_hex_str(blocknew.serialize()))
         self.tip = self.blocks[-1]
@@ -177,6 +182,19 @@ class FederationManagementTest(BitcoinTestFramework):
         self.sync_all([self.nodes[0:2]])
         assert_equal(self.tip, syn_node.getbestblockhash())
         assert(node.getblock(self.tip))
+        b12 = blocknew
+
+        self.log.info("B12 before B11 connects, on node2 alone (#523)")
+        self.start_node(2)
+        for blockhash in self.blocks[1:11]:
+            self.nodes[2].submitblock(node.getblock(blockhash, 0))
+        assert_equal(self.nodes[2].getbestblockhash(), self.blocks[10])
+        b12_sibling = create_block(int(b11.hash, 16), create_coinbase(12), block_time + 1)
+        b12_sibling.solve(self.aggprivkey[1])
+        b12_old_key = create_block(int(b11.hash, 16), create_coinbase(12), block_time + 2)
+        b12_old_key.solve(self.aggprivkey[0])
+        self.check_blocks_after_key_change(self.nodes[2], b11, b12, b12_sibling, b12_old_key, self.aggprivkey[1])
+        self.stop_node(2)
 
         # Create a new blocks B13 - B22
         self.blocks += node.generate(10, self.aggprivkey_wif[1])
@@ -800,6 +818,61 @@ class FederationManagementTest(BitcoinTestFramework):
         exploit_block.solve(self.aggprivkey[0])  # genesis key: correct at h=0, wrong at structural h=12
         assert_equal(self.nodes[0].submitblock(bytes_to_hex_str(exploit_block.serialize())), "invalid")
         assert_equal(self.nodes[0].getbestblockhash(), b59_rot.hash)  # tip unchanged
+
+        self.log.info("B61 before B60 connects, at the tip (#523)")
+        # B60_rot changes the key to aggpubkeys[6], signed with the key after B59_rot, aggpubkeys[5].
+        block_time += 2
+        b60_rot = create_block(int(b59_rot.hash, 16), create_coinbase(60), block_time, self.aggpubkeys[6])
+        b60_rot.solve(self.aggprivkey[5])
+        b61 = create_block(int(b60_rot.hash, 16), create_coinbase(61), block_time + 1)
+        b61.solve(self.aggprivkey[6])
+        b61_sibling = create_block(int(b60_rot.hash, 16), create_coinbase(61), block_time + 2)
+        b61_sibling.solve(self.aggprivkey[6])
+        b61_old_key = create_block(int(b60_rot.hash, 16), create_coinbase(61), block_time + 3)
+        b61_old_key.solve(self.aggprivkey[5])
+        self.check_blocks_after_key_change(self.nodes[0], b60_rot, b61, b61_sibling, b61_old_key, self.aggprivkey[6])
+        assert_equal(self.nodes[0].getblockchaininfo()["aggregatePubkeys"], expectedAfterRerotate + [{ self.aggpubkeys[6] : 61}])
+
+    def check_blocks_after_key_change(self, test_node, key_change, child, sibling, old_key_child, new_privkey):
+        """Headers and blocks that follow an aggregate key change are accepted while the
+        block making the change is still only a header (#523)."""
+        tip = test_node.getbestblockhash()
+        peer = test_node.add_p2p_connection(P2PDataStore(test_node.time_to_connect))
+
+        # The key change as a header only; its block is withheld for now.
+        peer.send_message(msg_headers([CBlockHeader(key_change)]))
+        peer.sync_with_ping()
+        assert_equal(test_node.getblockheader(key_change.hash)["hash"], key_change.hash)
+
+        # The next header, each time in a headers message of its own: twice, then a sibling.
+        for header_block in [child, child, sibling]:
+            peer.send_message(msg_headers([CBlockHeader(header_block)]))
+            peer.sync_with_ping()
+            assert_equal(test_node.getblockheader(header_block.hash)["hash"], header_block.hash)
+
+        # Signed with the key before the change: rejected.
+        peer.send_message(msg_headers([CBlockHeader(old_key_child)]))
+        peer.sync_with_ping()
+        assert_raises_rpc_error(-5, "Block not found", test_node.getblockheader, old_key_child.hash)
+
+        # With an unknown parent: not stored, whatever key signed it.
+        orphan = create_block(random.getrandbits(256), create_coinbase(0), child.nTime + 4)
+        orphan.solve(new_privkey)
+        peer.send_message(msg_headers([CBlockHeader(orphan)]))
+        peer.sync_with_ping()
+        assert_raises_rpc_error(-5, "Block not found", test_node.getblockheader, orphan.hash)
+
+        # The next block before the key change's block: stored, not connected.
+        peer.send_message(msg_block(child))
+        peer.sync_with_ping()
+        assert_equal(test_node.getblock(child.hash)["hash"], child.hash)
+        assert_equal(test_node.getbestblockhash(), tip)
+
+        # Once the key change's block arrives, both connect.
+        peer.send_message(msg_block(key_change))
+        wait_until(lambda: test_node.getbestblockhash() == child.hash, timeout=TAPYRUSD_MIN_TIMEOUT)
+        assert peer.is_connected
+        test_node.disconnect_p2ps()
 
     def connectNodeAndCheck(self, n, expectedAggPubKeys):
         #this function tests HEADERS message processing in node 'n'
