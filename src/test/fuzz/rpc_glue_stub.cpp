@@ -40,8 +40,9 @@ UniValue signrawtransactionwithwallet(const JSONRPCRequest&)
 class FuzzWalletInit : public WalletInitInterface
 {
 public:
-    void AddWalletOptions() const override {}
-    bool ParameterInteraction() const override { return true; }
+    void AddWalletOptions(ArgsManager&) const override {}
+    void SetOptions(const WalletOptions&) const override {}
+    const WalletOptions& GetOptions() const override { return m_options; }
     void RegisterRPC(CRPCTable&) const override {}
     bool Verify() const override { return true; }
     void SetChainInterface(interfaces::Chain*) const override {}
@@ -53,6 +54,9 @@ public:
     void Flush() const override {}
     void Stop() const override {}
     void Close() const override {}
+
+private:
+    const WalletOptions m_options;
 };
 
 const WalletInitInterface& g_wallet_init_interface = FuzzWalletInit();
