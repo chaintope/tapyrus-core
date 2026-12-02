@@ -16,6 +16,12 @@ Block validation
   This applied to headers in a later `headers` message, to full and compact
   blocks, and to blocks imported out of order.
 
+- A header, block or compact block with an xfield the node cannot read, such
+  as an unknown xfield type, is now rejected as a malformed message, with a
+  warning in the log for the first such message from each peer. It used to
+  print an exception to the log and to stderr for every message.
+  The peer is not penalised, since a later version may add xfield types.
+
 - Tapyrus allows no fork past an xfield change. A block on a branch that
   leaves the active chain below its last connected xfield change is still
   stored, but marked invalid (`bad-fork-prior-to-xfield-change`), and the node
