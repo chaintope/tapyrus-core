@@ -156,7 +156,7 @@ BOOST_AUTO_TEST_CASE(alertnotify_runs_once_per_fork)
 {
     const fs::path file{GetDataDir() / "alert.txt"};
     NotificationHub notifications;
-    notifications.InitOptions({.alert_notify = "echo %s >> " + file.string()});
+    notifications.InitOptions({.alert_notify = "echo %s >> " + file.string(), .wallet_notify = ""});
 
     notifications.ReportLargeWorkFork(uint256S("01"));
     notifications.ReportLargeWorkFork(uint256S("01"));
@@ -256,7 +256,7 @@ BOOST_AUTO_TEST_CASE(walletnotify_runs_for_each_changed_transaction)
 {
     const fs::path file{GetDataDir() / "wallet.txt"};
     NotificationHub notifications;
-    notifications.InitOptions({.wallet_notify = "echo %s >> " + file.string()});
+    notifications.InitOptions({.alert_notify = "", .wallet_notify = "echo %s >> " + file.string()});
     notifications.ReportTransactionChanged("w", uint256S("01"));
     notifications.ReportTransactionChanged("w", uint256S("02"));
     const std::vector<std::string> lines{AlertLines(file, 2)};
