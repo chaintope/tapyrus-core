@@ -63,9 +63,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <tapyrusmodes.h>
-#include <xfieldhistory.h>
-#include <xfieldhistorymap.h>
-#include <tempxfieldhistory.h>
+#include <xfieldindex.h>
 #include <verifydb.h>
 #include <file_io.h>
 
@@ -701,7 +699,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     //Read genesis block from file now - we are sure that data dir exists.
     try {
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), FederationParams().Mode(), FederationParams().NetworkId()));
-        chainman.InitXFieldHistory();
+        chainman.InitXFieldIndex();
     } catch (const std::exception& e) {
         return InitError(e.what());
     }
@@ -917,10 +915,6 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 if (!chainman.IsReindexing() && !chainman.ActiveChainstate().LoadGenesisBlock()) {
                     strLoadError = _("Error initializing block database");
                     break;
-                } else {
-                    // Initialize xfieldHistory here as it is not initialized
-                    // when genesis block is loaded from the file during reindex
-                    chainman.InitXFieldHistory();
                 }
 
                 // At this point we're either in reindex or we've loaded a useful
@@ -969,18 +963,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         break;
                     }
                 }
-                // Step 7a: Load Xfield data from db
-                CXFieldHistory& xFieldHistory = chainman.XFieldHistory();
-                for(auto x : XFIELDTYPES_INIT_LIST)
-                {
-                    const char key = xFieldHistory.DBKey(x);
-                    XFieldChangeListWrapper xFieldListDB(key);
-                    blockIndex.DB().ReadXField(key, xFieldListDB);
-                    for(auto &XFieldDB:xFieldListDB)
-                        xFieldHistory.Add(x, XFieldDB);
-                }
-
-                // Step 7b: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
+                // Step 7a: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
                 // The set lives in the same LevelDB as the UTXO state, so it is automatically
                 // wiped by -reindex or -reindex-chainstate (both construct CCoinsViewDB with
                 // fWipe=true).  ConnectBlock then rebuilds both stores as blocks are reconnected.
@@ -1055,8 +1038,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
     // The block size limit that caps -maxstandardtxsize is known only now. With -reindex the
-    // xfield history holds only the genesis entries here, so this checks the genesis limit.
-    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.RulesLatest().MaxBlockSize());
+    // tip is still genesis here, so this checks the genesis limit.
+    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.XFieldIndex().GetCurrentMaxBlockSize());
     if (!standardSizeError.empty()) {
         return InitError(standardSizeError);
     }

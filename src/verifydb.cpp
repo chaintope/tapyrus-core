@@ -70,7 +70,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
         if (!chainman.ReadBlock(block, pindex))
             return error("VerifyDB(): *** ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
         // check level 1: verify block validity
-        if (nCheckLevel >= 1 && !CheckBlock(block, state, chainman.RulesAt(*pindex), true, true))
+        if (nCheckLevel >= 1 && !CheckBlock(block, state, chainman.RulesToVerifyBlockOn(pindex->pprev), true, true))
             return error("%s: *** found bad block at %d, hash=%s (%s)\n", __func__,
                          pindex->nHeight, pindex->GetBlockHash().ToString(), FormatStateMessage(state));
         // check level 2: verify undo validity

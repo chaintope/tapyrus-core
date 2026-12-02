@@ -11,11 +11,9 @@
 #include <consensus/validation.h>
 #include <diskblockpos.h>
 #include <shutdown.h>
-#include <tempxfieldhistory.h>
 #include <txdb.h>
 #include <util.h>
 #include <validation.h>
-#include <xfieldhistory.h>
 
 #include <cassert>
 
@@ -42,7 +40,6 @@ void BlockImporter::Import()
     BlockFileManager& block_files = m_chainman.GetBlockFileManager();
     {
     ImportingNow imp{block_files};
-    CTempXFieldHistory tempXFieldHistory(m_chainman.XFieldHistory());
 
     // -reindex and -reloadxfield
     if (m_chainman.ShouldWipeBlockTree()) {
@@ -58,7 +55,7 @@ void BlockImporter::Import()
             if (!file)
                 break; // This error is logged in OpenBlockFile
             LogPrintf("Reindexing block file blk%05u.dat...\n", nFile);
-            m_chainman.LoadExternalBlockFile(file, &pos, &tempXFieldHistory);
+            m_chainman.LoadExternalBlockFile(file, &pos);
             nFile++;
         }
         {
@@ -74,7 +71,7 @@ void BlockImporter::Import()
         FILE *file = fsbridge::fopen(m_options.bootstrap_file, "rb");
         if (file) {
             LogPrintf("Importing bootstrap.dat...\n");
-            m_chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
+            m_chainman.LoadExternalBlockFile(file);
             RenameOver(m_options.bootstrap_file, m_options.bootstrap_old_file);
         } else {
             LogPrintf("Warning: Could not open bootstrap file %s\n", m_options.bootstrap_file.string());
@@ -86,7 +83,7 @@ void BlockImporter::Import()
         FILE *file = fsbridge::fopen(path, "rb");
         if (file) {
             LogPrintf("Importing blocks file %s...\n", path.string());
-            m_chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
+            m_chainman.LoadExternalBlockFile(file);
         } else {
             LogPrintf("Warning: Could not open blocks file %s\n", path.string());
         }

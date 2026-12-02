@@ -14,7 +14,7 @@
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <hash.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <policy/feerate.h>
 #include <policy/policy.h>
 #include <primitives/transaction.h>
@@ -54,7 +54,7 @@ BlockAssembler::Options::TipAndRules BlockAssembler::Options::ReadTip(Chainstate
     LOCK(cs_main);
     CBlockIndex* tip = chainman.ActiveChain().Tip();
     assert(tip != nullptr);
-    return {tip, chainman.RulesAfter(*tip)};
+    return {tip, chainman.RulesToVerifyBlockOn(tip)};
 }
 
 BlockAssembler::Options::Options(const PolicySettings& policy, const TipAndRules& tip)

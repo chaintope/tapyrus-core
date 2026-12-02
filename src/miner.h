@@ -7,7 +7,7 @@
 #ifndef BITCOIN_MINER_H
 #define BITCOIN_MINER_H
 
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <primitives/block.h>
 #include <txmempool.h>
 #include <validation.h>
@@ -153,7 +153,7 @@ public:
         const bool fPrintPriority;
 
     private:
-        using TipAndRules = std::pair<CBlockIndex*, HeightDerivedConsensusRules>;
+        using TipAndRules = std::pair<CBlockIndex*, BlockVerificationRules>;
         /** The active tip and the rules of the block after it, read under cs_main. */
         static TipAndRules ReadTip(ChainstateManager& chainman);
         Options(const PolicySettings& policy, const TipAndRules& tip);
