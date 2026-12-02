@@ -56,7 +56,7 @@ class FuzzPeer
 public:
     explicit FuzzPeer(PeerManager& peerman)
         : m_peerman(peerman),
-          m_node(NextNodeId(), ServiceFlags(NODE_NETWORK), 0, INVALID_SOCKET,
+          m_node(NextNodeId(), ServiceFlags(NODE_NETWORK), INVALID_SOCKET,
                  CAddress(CService(), NODE_NONE), 0, 0, CAddress(), "", /*fInboundIn=*/true)
     {
         m_node.SetSendVersion(PROTOCOL_VERSION);
