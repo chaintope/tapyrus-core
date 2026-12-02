@@ -116,11 +116,6 @@ CBlockLocator ChainstateManager::BestHeaderLocator() const
     return ActiveChain().GetLocator(m_best_header);
 }
 
-bool ChainstateManager::ShouldWipeBlockTree()
-{
-    return m_reindexing || m_options->fReloadXField;
-}
-
 bool ChainstateManager::LoadingBlocks()
 {
     return m_block_file_manager->IsImporting() || m_reindexing;

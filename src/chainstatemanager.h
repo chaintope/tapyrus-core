@@ -68,8 +68,6 @@ public:
     struct Options {
         /** -reindex-chainstate: the coins database is rebuilt from the block files. */
         bool fReindexChainState{false};
-        /** -reloadxfield: the block tree is wiped and the xfield history rebuilt from the block files. */
-        bool fReloadXField{false};
         /** -checkblockindex: the block index is checked for consistency after every change. */
         bool fCheckBlockIndex{false};
         /** -checkpoints: headers that fork from the chain below the last checkpoint are rejected. */
@@ -179,8 +177,6 @@ public:
 
     /** True while blocks are imported or reindexed; incoming blocks are ignored then. */
     bool LoadingBlocks();
-    /** True for -reindex or -reloadxfield: the block tree and the coins database are wiped and rebuilt from the block files. */
-    bool ShouldWipeBlockTree();
     /** Reads the block of this index entry, checking its header against the rules at its height. */
     bool ReadBlock(CBlock& block, const CBlockIndex* pindex);
     /** Whether the block of this index entry has been pruned. */

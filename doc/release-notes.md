@@ -7,6 +7,22 @@ Notable changes
 Block validation
 ----------------
 
+- A block that follows an xfield change (a new aggregate public key or
+  maximum block size) is now checked against the change as soon as the
+  changing block's header is known. It used to be checked against the
+  changes of connected blocks only, so a correctly signed header or block
+  that arrived before the block changing the key had connected was rejected
+  as `bad-proof`, and the node stopped syncing it from that peer (#523).
+  This applied to headers in a later `headers` message, to full and compact
+  blocks, and to blocks imported out of order.
+
+- Tapyrus allows no fork past an xfield change. A block on a branch that
+  leaves the active chain below its last connected xfield change is still
+  stored, but marked invalid (`bad-fork-prior-to-xfield-change`), and the node
+  no longer reorganizes onto such a branch. The peer that relayed it is not
+  penalised. Before, only the `invalidateblock`
+  and `reconsiderblock` RPCs refused to go below the last change.
+
 - Each transaction in a block is now checked against the maximum block size
   in effect at that block's height, as the block itself already was. It used
   to be checked against the latest limit, so after a MAXBLOCKSIZE xfield
@@ -15,6 +31,16 @@ Block validation
 
 Configuration options
 ---------------------
+
+- `-reloadxfield` is deprecated and ignored, with a warning at start-up. The
+  node no longer keeps the xfield changes in the block tree database: it
+  rebuilds them from the block headers every time it starts. The records
+  earlier versions wrote are left unread, and the next release removes them
+  the first time it starts. `-reloadxfield` will be removed then too.
+  To go back to an earlier version after running this one, start the
+  earlier version once with `-reindex`: the xfield records it reads were
+  not updated while this version ran, so it would check new blocks against
+  outdated xfields.
 
 - `-maxtxfee` now also sets the most fees that `sendrawtransaction`,
   `testmempoolaccept` and `submitpackage` accept unless `allowhighfees` is

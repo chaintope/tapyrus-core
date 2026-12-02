@@ -241,7 +241,7 @@ class SendHeadersTest(BitcoinTestFramework):
         return [int(x, 16) for x in all_hashes]
 
     def mine_federation_block(self, test_node):
-        """254 test  -  add a federation block to change the aggpukey and then restart the node with -reloadxfield."""
+        """254 test  -  add a federation block to change the aggpukey and then restart the node, which rebuilds its xfield index from the headers."""
 
         newaggpubkey = "02bf2027c8455800c7626542219e6208b5fe787483689f1391d6d443ec85673ecf";
 
@@ -258,7 +258,7 @@ class SendHeadersTest(BitcoinTestFramework):
 
         #restart node
         self.stop_node(0)
-        self.start_node(0, ["-reloadxfield"])
+        self.start_node(0)
 
         #  new aggprivkey is used to sign the  rest of the blocks
         self.signblockpubkey = "02bf2027c8455800c7626542219e6208b5fe787483689f1391d6d443ec85673ecf"

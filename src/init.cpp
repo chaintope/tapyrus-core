@@ -431,7 +431,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, 
 
     // -reindex
     BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    if (chainman.ShouldWipeBlockTree()) {
+    if (chainman.IsReindexing()) {
         // To avoid ending up in a situation without genesis block, initialize it:
         chainman.ActiveChainstate().LoadGenesisBlock();
 
@@ -984,7 +984,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     bool fLoaded = false;
     while (!fLoaded && !ShutdownRequested()) {
         // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
-        const bool wipeBlockTree = chainman.ShouldWipeBlockTree();
+        const bool wipeBlockTree = chainman.IsReindexing();
         std::string strLoadError;
 
         uiInterface.InitMessage(_("Loading block index..."));
