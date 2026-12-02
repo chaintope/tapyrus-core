@@ -91,7 +91,8 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
             "(default: 0 = disable pruning blocks, 1 = allow manual pruning via RPC, >=%u = automatically prune block files to stay under the specified target size in MiB)", BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024), false, OptionsCategory::OPTIONS);
     AddArg("-reindex", "Rebuild chain state and block index from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
     AddArg("-reindex-chainstate", "Rebuild chain state from the currently indexed blocks", false, OptionsCategory::OPTIONS);
-    AddArg("-reloadxfield", "Rebuild xfield change list in blocktree db from xfield in block headers from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
+    // Deprecated: the xfield changes are rebuilt from the block headers at every start-up.
+    hidden_args.emplace_back("-reloadxfield");
 #ifndef WIN32
     AddArg("-sysperms", "Create new files with system default permissions, instead of umask 077 (only effective with disabled wallet functionality)", false, OptionsCategory::OPTIONS);
 #else
@@ -394,7 +395,6 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_
 {
     ChainstateManager::Options options;
     options.fReindexChainState = GetBoolArg("-reindex-chainstate", options.fReindexChainState);
-    options.fReloadXField = GetBoolArg("-reloadxfield", options.fReloadXField);
     options.fCheckBlockIndex = GetBoolArg("-checkblockindex", default_consistency_checks);
     options.fCheckpointsEnabled = GetBoolArg("-checkpoints", options.fCheckpointsEnabled);
     options.hashAssumeValid = uint256S(GetArg("-assumevalid", ""));
@@ -599,6 +599,9 @@ bool NodeArgsManager::CheckParameters(std::string& error) const
 
     if (IsArgSet("-blockminsize"))
         InitWarning("Unsupported argument -blockminsize ignored.");
+
+    if (GetBoolArg("-reloadxfield", false))
+        InitWarning(_("Deprecated argument -reloadxfield ignored: the xfield changes are rebuilt from the block headers at every start-up."));
 
     if (!GetBoolArg("-dnsseed", true) && IsArgSet("-addseeder")) {
         error = "DNS seeding is disabled. But DNS seeders are configured in -addseeder.";

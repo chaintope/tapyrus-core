@@ -70,6 +70,8 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, bytes_to_hex_str, assert_raises_rpc_error, NetworkDirName, hex_str_to_bytes, connect_nodes, wait_until, Node3SyncStallDetector
 from test_framework.messages import CTransaction
 
+RELOADXFIELD_WARNING = "Warning: Deprecated argument -reloadxfield ignored: the xfield changes are rebuilt from the block headers at every start-up."
+
 class FederationManagementTest(BitcoinTestFramework):
     def set_test_params(self):
         self.aggpubkeys = ["025700236c2890233592fcef262f4520d22af9160e3d9705855140eb2aa06c35d3",
@@ -528,7 +530,7 @@ class FederationManagementTest(BitcoinTestFramework):
         self.stop_node(0)
         self.stop_node(1)
 
-        # copy blocks directorry to other nodes to test -loadblock, -reindex and -reloadxfield
+        # copy blocks directorry to other nodes to test -loadblock and -reindex
         shutil.copyfile(os.path.join(self.nodes[0].datadir, NetworkDirName(), 'blocks', 'blk00000.dat'), os.path.join(self.nodes[0].datadir, 'blk00000.dat'))
         os.mkdir(os.path.join(self.nodes[1].datadir, 'blocks'))
         shutil.copyfile(os.path.join(self.nodes[0].datadir, NetworkDirName(), 'blocks', 'blk00000.dat'), os.path.join(self.nodes[1].datadir, 'blocks', 'blk00000.dat'))
@@ -549,8 +551,11 @@ class FederationManagementTest(BitcoinTestFramework):
         assert_equal(blockchaininfo["aggregatePubkeys"], expectedAggPubKeys)
 
         self.stop_node(0)
-        self.log.info("Re-starting node0 with '-reloadxfield'")
+        self.log.info("Re-starting node0 with the deprecated '-reloadxfield', which is ignored")
         self.start_node(0, ["-reloadxfield"])
+        assert_equal(self.nodes[0].getblockchaininfo()["aggregatePubkeys"], expectedAggPubKeys)
+        self.stop_node(0, expected_stderr=RELOADXFIELD_WARNING)
+        self.start_node(0)
         connect_nodes(self.nodes[0], 1)
         wait_until(lambda: self.nodes[0].getblockcount() >= 42, timeout=TAPYRUSD_REORG_TIMEOUT)
         blockchaininfo = self.nodes[0].getblockchaininfo()
@@ -678,7 +683,7 @@ class FederationManagementTest(BitcoinTestFramework):
         wait_for_node3_sync()
         self.stop_node(3)
 
-        self.start_node(3, ["-reloadxfield", "-loadblock=%s" % os.path.join(self.nodes[3].datadir, 'blk00000.dat')])
+        self.start_node(3, ["-loadblock=%s" % os.path.join(self.nodes[3].datadir, 'blk00000.dat')])
         wait_until(lambda: self.nodes[3].getblockcount() >= 56, timeout=TAPYRUSD_REORG_TIMEOUT)
 
         self.log.info("Verifying getblockchaininfo")
@@ -778,11 +783,10 @@ class FederationManagementTest(BitcoinTestFramework):
         ]
         assert_equal(node.getblockchaininfo()["aggregatePubkeys"], expectedAfterRerotate)
 
-        self.log.info("Scenario: reindex (-reloadxfield) rebuilds xfield history from active chain only")
-        # Restart with -reloadxfield to rebuild the xfield DB from block headers in blk*.dat.
-        # Only active-chain rotation entries must appear in the rebuilt history.
+        self.log.info("Scenario: a restart rebuilds the xfield changes from the block headers")
+        # Only active-chain rotation entries must appear in the rebuilt list.
         self.stop_node(0)
-        self.start_node(0, ["-reloadxfield"])
+        self.start_node(0)
         wait_until(lambda: self.nodes[0].getblockcount() >= 59, timeout=TAPYRUSD_REORG_TIMEOUT)
         assert_equal(self.nodes[0].getbestblockhash(), b59_rot.hash)
         assert_equal(self.nodes[0].getblockchaininfo()["aggregatePubkeys"], expectedAfterRerotate)

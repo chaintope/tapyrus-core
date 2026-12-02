@@ -41,8 +41,8 @@ void BlockImporter::Import()
     {
     ImportingNow imp{block_files};
 
-    // -reindex and -reloadxfield
-    if (m_chainman.ShouldWipeBlockTree()) {
+    // -reindex
+    if (m_chainman.IsReindexing()) {
         // To avoid ending up in a situation without genesis block, initialize it:
         m_chainman.ActiveChainstate().LoadGenesisBlock();
 
@@ -95,20 +95,6 @@ void BlockImporter::Import()
         LogPrintf("Failed to connect best block (%s)\n", FormatStateMessage(state));
         StartShutdown();
         return;
-    }
-
-    if (m_chainman.GetOptions().fReloadXField) {
-        // Rebuild the persisted xfield list from the active chain only.
-        // tempXFieldHistory was populated from all processed blocks including orphans;
-        // after ActivateBestChain the chain's CXFieldHistory only contains active-chain entries.
-        CXFieldHistory& xfieldHistory = m_chainman.XFieldHistory();
-        for (const auto& type : XFIELDTYPES_INIT_LIST) {
-            XFieldChangeList changes = xfieldHistory.GetListCopy(type);
-            if (!changes.empty()) {
-                LOCK(cs_main);
-                m_chainman.BlockIndex().DB().RewriteXField(changes);
-            }
-        }
     }
 
     if (m_options.stop_after_import) {

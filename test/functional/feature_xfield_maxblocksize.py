@@ -20,7 +20,7 @@ Simulate Blockchain Reorg  - After the last federation block and Before the last
 
 Test the output of RPC Getblockchaininfo before reorg and after reorg. Verify block aggpubkey and maxblock size changes against block height
 
-Restart the node with -reindex, -reindex-chainstate, -reloadxfield and -loadblock options. This triggers a full rewind of block index. Verify that the tip reaches B51 at the end.
+Restart the node with -reindex, -reindex-chainstate and -loadblock options, and without options. This triggers a full rewind of block index. Verify that the tip reaches B51 at the end.
 """
 import time
 import shutil, os
@@ -566,7 +566,7 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
         self.stop_node(0)
         self.stop_node(1)
 
-       # copy blocks directorry to other nodes to test -loadblock, -reindex and -reloadxfield
+       # copy blocks directorry to other nodes to test -loadblock and -reindex
         shutil.copyfile(os.path.join(self.nodes[0].datadir, NetworkDirName(), 'blocks', 'blk00000.dat'), os.path.join(self.nodes[0].datadir, 'blk00000.dat'))
         os.mkdir(os.path.join(self.nodes[1].datadir, 'blocks'))
         shutil.copyfile(os.path.join(self.nodes[0].datadir, NetworkDirName(), 'blocks', 'blk00000.dat'), os.path.join(self.nodes[1].datadir, 'blocks', 'blk00000.dat'))
@@ -596,8 +596,8 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
         assert_equal(blockchaininfo["aggregatePubkeys"], expectedAggPubKeys)
 
         self.stop_node(0)
-        self.log.info("Starting node0 with '-reloadxfield'")
-        self.start_node(0, ["-reloadxfield"], timeout=TAPYRUSD_REORG_TIMEOUT)
+        self.log.info("Restarting node0, which rebuilds its xfield index from the headers")
+        self.start_node(0, timeout=TAPYRUSD_REORG_TIMEOUT)
         self.reconnect_p2p(self.nodes[0])
         wait_until(lambda: self.nodes[0].getblockcount() >= 51, timeout=TAPYRUSD_REORG_TIMEOUT)
         blockchaininfo = self.nodes[0].getblockchaininfo()

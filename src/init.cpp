@@ -860,7 +860,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     bool fLoaded = false;
     while (!fLoaded && !ShutdownRequested()) {
         // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
-        const bool wipeBlockTree = chainman.ShouldWipeBlockTree();
+        const bool wipeBlockTree = chainman.IsReindexing();
         std::string strLoadError;
 
         uiInterface.InitMessage(_("Loading block index..."));
