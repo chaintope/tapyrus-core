@@ -346,7 +346,7 @@ static UniValue verifytxoutproof(const JSONRPCRequest& request)
 
     std::vector<uint256> vMatch;
     std::vector<unsigned int> vIndex;
-    if (merkleBlock.txn.ExtractMatches(vMatch, vIndex, chainman.XFieldHistory().GetCurrentMaxBlockSize()) != merkleBlock.header.hashImMerkleRoot)
+    if (merkleBlock.txn.ExtractMatches(vMatch, vIndex, chainman.XFieldIndex().GetCurrentMaxBlockSize()) != merkleBlock.header.hashImMerkleRoot)
         return res;
 
     LOCK(cs_main);

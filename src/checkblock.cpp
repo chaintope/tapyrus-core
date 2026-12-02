@@ -7,12 +7,12 @@
 #include <consensus/merkle.h>
 #include <consensus/tx_check.h>
 #include <consensus/validation.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <primitives/block.h>
 #include <pubkey.h>
 #include <tinyformat.h>
 
-bool CheckBlockHeader(const CBlockHeader& block, CValidationState& state, const HeightDerivedConsensusRules& consensusAtHeight, bool fCheckPOW)
+bool CheckBlockHeader(const CBlockHeader& block, CValidationState& state, const BlockVerificationRules& consensusAtHeight, bool fCheckPOW)
 {
     //check block features
     if(block.nFeatures != ConsensusConstants::TAPYRUS_BLOCK_FEATURES)
@@ -38,13 +38,12 @@ bool CheckBlockHeader(const CBlockHeader& block, CValidationState& state, const 
     // The aggregate key is the one at the block's height, not at the chain tip.
     const uint256 blockHash = block.GetHashForSign();
     if(!consensusAtHeight.AggregatePubKey().Verify_Schnorr(blockHash, block.proof))
-        return state.Invalid(false, REJECT_INVALID, "bad-proof", strprintf("Proof verification failed at height [%s]",
-                             consensusAtHeight.Height() ? std::to_string(*consensusAtHeight.Height()) : "unknown"));
+        return state.Invalid(false, REJECT_INVALID, "bad-proof", strprintf("Proof verification failed at height [%d]", consensusAtHeight.Height()));
 
     return true;
 }
 
-bool CheckBlock(const CBlock& block, CValidationState& state, const HeightDerivedConsensusRules& consensusAtHeight, bool fCheckPOW, bool fCheckMerkleRoot)
+bool CheckBlock(const CBlock& block, CValidationState& state, const BlockVerificationRules& consensusAtHeight, bool fCheckPOW, bool fCheckMerkleRoot)
 {
     // These are checks that are independent of context.
 

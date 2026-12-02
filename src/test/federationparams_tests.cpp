@@ -7,7 +7,7 @@
 #include <consensussettings.h>
 #include <eccverifyhandle.h>
 #include <genesisblock.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <softforkmanager.h>
 #include <script/interpreter.h>
 #include <cachesettings.h>
@@ -16,7 +16,6 @@
 #include <test/test_keys_helper.h>
 #include <consensus/validation.h>
 #include <validation.h>
-#include <xfieldhistory.h>
 
 #include <stdexcept>
 
@@ -121,7 +120,7 @@ BOOST_AUTO_TEST_CASE(create_genesis_block)
     const auto genesis = createGenesisBlock(aggregatePubkey, key);
 
     // The genesis block's own rules: its aggregate key and the initial block size limit.
-    const HeightDerivedConsensusRules consensusAtHeight(0, ConsensusConstants::MAX_BLOCK_SIZE, aggregatePubkey, SCRIPT_VERIFY_NONE);
+    const BlockVerificationRules consensusAtHeight(0, ConsensusConstants::MAX_BLOCK_SIZE, aggregatePubkey, SCRIPT_VERIFY_NONE);
     CValidationState state;
     BOOST_CHECK(CheckBlock(genesis, state, consensusAtHeight, true, true));
 }

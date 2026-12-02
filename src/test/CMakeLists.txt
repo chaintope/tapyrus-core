@@ -150,7 +150,6 @@ add_executable(test_tapyrus
         validation_block_tests.cpp
         validation_flush_tests.cpp
         verificationprogress_tests.cpp
-        xfieldhistory_tests.cpp
         xfield_tests.cpp
         zmq_tests.cpp
         # Tests generated from JSON

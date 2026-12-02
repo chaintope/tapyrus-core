@@ -14,7 +14,7 @@
 #include <shutdown.h>
 #include <trace.h>
 #include <validation.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 #include <file_io.h>
 #include <deque>
 #include <stdexcept>
@@ -148,11 +148,11 @@ bool DumpMempool(const CTxMemPool& pool)
 }
 
 
-bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp, CXFieldHistoryMap* pxfieldHistory)
+bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
 {
     int64_t nStart = GetTimeMillis();
 
-    uint32_t maxBlockSize = m_xfield_history.GetCurrentMaxBlockSize();
+    uint32_t maxBlockSize = XFieldIndex().GetCurrentMaxBlockSize();
     uint32_t bufferSize;
 
     if (dbp != nullptr) {
@@ -234,7 +234,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp, 
                     CBlockIndex* pindex = m_block_index.LookupBlockIndex(hash);
                     if (!pindex || (pindex->nStatus & BLOCK_HAVE_DATA) == 0) {
                         CValidationState state;
-                        if (ActiveChainstate().AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, pxfieldHistory)) {
+                        if (ActiveChainstate().AcceptBlock(pblock, state, nullptr, true, dbp, nullptr)) {
                             nLoaded++;
                         }
                         if (state.IsError()) {
@@ -265,14 +265,15 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp, 
                     while (range.first != range.second) {
                         std::multimap<uint256, CDiskBlockPos>::iterator it = range.first;
                         std::shared_ptr<CBlock> pblockrecursive = std::make_shared<CBlock>();
-                        const CXFieldHistoryMap& history = pxfieldHistory ? *pxfieldHistory : m_xfield_history;
-                        if (m_block_file_manager->ReadBlockFromDisk(*pblockrecursive, it->second, RulesLatest(history)))
+                        // The child's header is checked with the rules of a block on its parent, head.
+                        const std::optional<BlockVerificationRules> rules = RulesToVerifyBlock(head);
+                        if (rules && m_block_file_manager->ReadBlockFromDisk(*pblockrecursive, it->second, *rules))
                         {
                             LogPrint(BCLog::REINDEX, "%s: Processing out of order child %s of %s\n", __func__, pblockrecursive->GetHash().ToString(),
                                     head.ToString());
                             LOCK(cs_main);
                             CValidationState dummy;
-                            if (ActiveChainstate().AcceptBlock(pblockrecursive, dummy, nullptr, true, &it->second, nullptr, pxfieldHistory))
+                            if (ActiveChainstate().AcceptBlock(pblockrecursive, dummy, nullptr, true, &it->second, nullptr))
                             {
                                 nLoaded++;
                                 queue.push_back(pblockrecursive->GetHash());

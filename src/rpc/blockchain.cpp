@@ -41,7 +41,7 @@
 #if ENABLE_WALLET
 #include <walletinitinterface.h>
 #endif
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 #include <verifydb.h>
 #include <blockfilemanager.h>
 
@@ -780,10 +780,10 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     }
     //aggregate pubkey list with block height and block hash
     UniValue xfieldChanges(UniValue::VARR);
-    CXFieldHistory& xFieldHistory = chainman.XFieldHistory();
+    const CXFieldIndex& xfieldIndex = chainman.XFieldIndex();
     for(auto x : XFIELDTYPES_INIT_LIST)
     {
-        xFieldHistory.ToUniValue(x, &xfieldChanges);
+        xfieldIndex.ToUniValue(x, &xfieldChanges);
         obj.pushKV(GetXFieldNameForRpc(x), xfieldChanges);
     }
 
@@ -979,7 +979,7 @@ static UniValue invalidateblock(const JSONRPCRequest& request)
         }
 
         //do not allow invalidate if there is an xfield change
-        if(pblockindex->nHeight <= chainman.XFieldHistory().GetReorgHeight())
+        if(pblockindex->nHeight <= chainman.XFieldIndex().GetReorgHeight())
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot invalidate block as Xfield change found in chain after this block.");
 
         chainman.ActiveChainstate().InvalidateBlock(state, pblockindex);
@@ -1024,7 +1024,7 @@ static UniValue reconsiderblock(const JSONRPCRequest& request)
         }
 
         //do not allow reorg if there is any xfield change
-        if(pblockindex->nHeight <= chainman.XFieldHistory().GetReorgHeight())
+        if(pblockindex->nHeight <= chainman.XFieldIndex().GetReorgHeight())
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot invalidate block as Xfield change found in chain after this block.");
 
         chainman.ActiveChainstate().ResetBlockFailureFlags(pblockindex);
@@ -1287,7 +1287,7 @@ static UniValue getblockstats(const JSONRPCRequest& request)
     CAmount totalfee = 0;
     int64_t inputs = 0;
     int64_t maxtxsize = 0;
-    int64_t mintxsize = chainman.XFieldHistory().GetCurrentMaxBlockSize();
+    int64_t mintxsize = chainman.XFieldIndex().GetCurrentMaxBlockSize();
     int64_t outputs = 0;
     int64_t total_size = 0;
     int64_t utxo_size_inc = 0;
@@ -1387,7 +1387,7 @@ static UniValue getblockstats(const JSONRPCRequest& request)
     ret_all.pushKV("mediantxsize", CalculateTruncatedMedian(txsize_array));
     ret_all.pushKV("minfee", (minfee == ConsensusConstants::MAX_MONEY) ? 0 : minfee);
     ret_all.pushKV("minfeerate", (minfeerate == ConsensusConstants::MAX_MONEY) ? 0 : minfeerate);
-    ret_all.pushKV("mintxsize", mintxsize == chainman.XFieldHistory().GetCurrentMaxBlockSize() ? 0 : mintxsize);
+    ret_all.pushKV("mintxsize", mintxsize == chainman.XFieldIndex().GetCurrentMaxBlockSize() ? 0 : mintxsize);
     ret_all.pushKV("outs", outputs);
     ret_all.pushKV("subsidy", chainman.Settings().BlockSubsidy(pindex->nHeight));
     ret_all.pushKV("time", pindex->GetBlockTime());

@@ -9,14 +9,15 @@
 #include <blockindexmap.h>
 #include <consensussettings.h>
 #include <cs_main.h>
+#include <blockverificationrules.h>
 #include <dboptions.h>
-#include <heightderivedconsensusrules.h>
 #include <issuedcolorids.h>
+#include <primitives/block.h>
 #include <sync.h>
 #include <uint256.h>
 #include <validationcache.h>
 #include <verificationprogress.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <atomic>
 #include <cassert>
@@ -54,8 +55,8 @@ static const unsigned int DEFAULT_CHECKLEVEL = 3;
 
 /**
  * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does.
- * So far it holds the xfield history and the issued colorIds of the active chain,
- * the consensus settings, the block index, the block files, the start-up options,
+ * So far it holds the issued colorIds of the active chain,
+ * the consensus settings, the block index with its xfield changes, the block files, the start-up options,
  * the best block, the best header, the best invalid block, the active chainstate,
  * the verification progress estimate, the validation caches and the
  * notifications it reports to.
@@ -103,28 +104,26 @@ public:
 
     const Options& GetOptions() const { assert(m_options); return *m_options; }
 
-    /** Adds the network's genesis block's xfield entries; safe to call again (entries already present are kept). */
-    void InitXFieldHistory();
+    /** Sets the xfield values that apply before any change, from the network's genesis block. */
+    void InitXFieldIndex();
 
-    CXFieldHistory& XFieldHistory() { return m_xfield_history; }
+    /** The headers that change an xfield, and the values after the active tip; readable without cs_main. */
+    const CXFieldIndex& XFieldIndex() const { return m_block_index.XFieldIndex(); }
 
     /** Sets the consensus settings once at start-up; tests set them again for each fixture. */
     void InitConsensusSettings(std::unique_ptr<const ConsensusSettings> settings);
 
     const ConsensusSettings& Settings() const;
 
-    /** The rules of this block, from the active chain's history or a working copy that may run ahead of the tip. */
-    HeightDerivedConsensusRules RulesAt(const CBlockIndex& block) const;
-    HeightDerivedConsensusRules RulesAt(const CBlockIndex& block, const CXFieldHistoryMap& history) const;
-    /** The rules of the next block on prev. */
-    HeightDerivedConsensusRules RulesAfter(const CBlockIndex& prev) const;
-    HeightDerivedConsensusRules RulesAfter(const CBlockIndex& prev, const CXFieldHistoryMap& history) const;
     /**
-     * The rules of the history's latest entries, for a block whose position is not
-     * known. Every registered soft fork counts as active.
+     * The rules a block on prevBlockHash is verified with: its height, its
+     * script flags, and the aggregate key and max block size from the xfield
+     * changes among the headers it follows, connected or not. A null hash is
+     * genesis's parent. Empty when prevBlockHash is not in the block index.
      */
-    HeightDerivedConsensusRules RulesLatest() const;
-    HeightDerivedConsensusRules RulesLatest(const CXFieldHistoryMap& history) const;
+    std::optional<BlockVerificationRules> RulesToVerifyBlock(const uint256& prevBlockHash) const;
+    /** The rules a block on prev is verified with, for a caller that holds the parent's entry; null is genesis's parent. */
+    BlockVerificationRules RulesToVerifyBlockOn(const CBlockIndex* prev) const;
 
     /** The NON_REISSUABLE and NFT colorIds issued on the active chain; they change with the tip. */
     CIssuedColorIds& IssuedColorIds() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_issued_colorids; }
@@ -195,7 +194,7 @@ public:
     CChain& ActiveChain() const;
 
     /** Import blocks from an external file */
-    bool LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos* dbp = nullptr, CXFieldHistoryMap* pxfieldHistory = nullptr);
+    bool LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos* dbp = nullptr);
 
     /**
      * Checks a block, stores it and activates the best chain; the block need not
@@ -241,10 +240,7 @@ private:
     /** Tells the GUI when the best header changes. */
     void NotifyHeaderTip() LOCKS_EXCLUDED(cs_main);
 
-    HeightDerivedConsensusRules BuildRules(std::optional<int32_t> height, const CXFieldHistoryMap& history) const;
-
     std::unique_ptr<const Options> m_options;
-    CXFieldHistory m_xfield_history;
     CIssuedColorIds m_issued_colorids GUARDED_BY(cs_main);
     CBlockIndex* m_best_header GUARDED_BY(cs_main){nullptr};
     CBlockIndex* m_best_invalid GUARDED_BY(cs_main){nullptr};

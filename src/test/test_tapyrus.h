@@ -22,7 +22,7 @@
 #include <txdb.h>
 #include <txmempool.h>
 #include <consensusconstants.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <memory>
 #include <string>
@@ -57,6 +57,9 @@ std::string getTestGenesisBlockHex(const CPubKey& aggregatePubkey,
                                    const CKey& aggregatePrivkey);
 void writeTestGenesisBlockToFile(const fs::path& genesisFile);
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof);
+/** Friends of BlockIndexMap: add an empty entry for hash, and delete the entry for hash. */
+CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 /** Selects the federation params and file paths from args, as tapyrusd does once its config file is read. */
 class TestFederationParams
@@ -86,9 +89,6 @@ struct BasicTestingSetup {
     fs::path GetDataDir();
 private:
     const fs::path m_path_root;
-protected:
-    // This test's chain xfield history, which its ChainstateManager owns.
-    static CXFieldHistory* pxFieldHistory;
 };
 
 /**
