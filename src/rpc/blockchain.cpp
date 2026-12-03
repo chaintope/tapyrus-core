@@ -755,7 +755,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     obj.pushKV("headers",               chainman.BestHeader() ? chainman.BestHeader()->nHeight : -1);
     obj.pushKV("bestblockhash",         chainman.ActiveChain().Tip()->GetBlockHash().GetHex());
     obj.pushKV("mediantime",            (int64_t)chainman.ActiveChain().Tip()->GetMedianTimePast());
-    obj.pushKV("verificationprogress",  chainman.Progress().Guess(chainman.ActiveChain().Tip()));
+    obj.pushKV("verificationprogress",  chainman.GuessTipProgress());
     obj.pushKV("initialblockdownload",  chainman.ActiveChainstate().IsInitialBlockDownload());
     obj.pushKV("size_on_disk",          chainman.GetBlockFileManager().CalculateCurrentUsage());
     obj.pushKV("pruned",                chainman.GetBlockFileManager().GetOptions().fPruneMode);
@@ -843,7 +843,7 @@ static UniValue getchaintips(const JSONRPCRequest& request)
     /*
      * Idea:  the set of chain tips is the active tip, plus orphan blocks which do not have another orphan building off of them.
      * Algorithm:
-     *  - Make one pass through mapBlockIndex, picking out the orphan blocks, and also storing a set of the orphan block's pprev pointers.
+     *  - Make one pass through the block index, picking out the orphan blocks, and also storing a set of the orphan block's pprev pointers.
      *  - Iterate through the orphan blocks. If the block isn't pointed to by another orphan, it is a chain tip.
      *  - add the active tip
      */
@@ -851,7 +851,7 @@ static UniValue getchaintips(const JSONRPCRequest& request)
     std::set<const CBlockIndex*> setOrphans;
     std::set<const CBlockIndex*> setPrevs;
 
-    for (const std::pair<const uint256, CBlockIndex*>& item : blockIndex.mapBlockIndex)
+    for (const std::pair<const uint256, CBlockIndex*>& item : blockIndex.Entries())
     {
         if (!chainman.ActiveChain().Contains(item.second)) {
             setOrphans.insert(item.second);

@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -96,8 +97,8 @@ public:
 
     const Options& GetOptions() const { assert(m_options); return *m_options; }
 
-    /** Adds the genesis block's xfield entries; safe to call again (entries already present are kept). */
-    void InitXFieldHistory(const CBlock& genesis);
+    /** Adds the network's genesis block's xfield entries; safe to call again (entries already present are kept). */
+    void InitXFieldHistory();
 
     CXFieldHistory& XFieldHistory() { return m_xfield_history; }
 
@@ -126,15 +127,25 @@ public:
     BlockIndexMap& BlockIndex() { return m_block_index; }
 
     /** The best header we've seen so far; getheaders requests start from it. */
-    CBlockIndex*& BestHeader() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_best_header; }
+    CBlockIndex* BestHeader() const EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_best_header; }
+    /** Makes pindex the best header if it is higher than the current one, or there is none. */
+    void ConsiderBestHeader(CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** The highest block found invalid. */
-    CBlockIndex*& BestInvalid() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_best_invalid; }
+    CBlockIndex* BestInvalid() const EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_best_invalid; }
+    /** Makes pindex the best invalid block if it is higher than the current one, or there is none. */
+    void ConsiderBestInvalid(CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    /** Forgets the best invalid block if it is pindex, which is valid again. */
+    void ClearBestInvalid(const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     /** The signature and script execution caches; init sizes them with ValidationCache::Resize. */
     ValidationCache& ValidationCaches() { return m_validation_cache; }
 
     /** How far chain sync has got; readable without cs_main. */
     VerificationProgress& Progress() { return m_progress; }
+    //! The estimated progress of the active tip.
+    double GuessTipProgress();
+    //! A locator for the best header, built on the active chain.
+    CBlockLocator BestHeaderLocator() const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     /** Where fatal errors and the fork warnings are reported; NodeContext owns it.
      *  Set at start-up, before anything can fail. */
@@ -142,8 +153,8 @@ public:
     ChainNotifications& Notifications() const { assert(m_notifications); return *m_notifications; }
 
     /** Creates the block file manager once -prune is known; replaces any earlier one, keeping the block index.
-     *  notifications receives its fatal file errors. */
-    void InitBlockFileManager(const BlockFileManager::Options& options, ChainNotifications& notifications);
+     *  Requires SetNotifications first; the block file manager reports its fatal file errors through them. */
+    void InitBlockFileManager(const BlockFileManager::Options& options);
 
     BlockFileManager& GetBlockFileManager() { assert(m_block_file_manager); return *m_block_file_manager; }
     /** Destroys the block file manager before the notifications it reports to. */
@@ -207,13 +218,19 @@ public:
     /** The last checkpoint in the block index, or null when -checkpoints is off. */
     const CBlockIndex* GetLastCheckpointIfEnabled() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    //! The hash of the active tip. getblocktemplate long-polls on it; the tip
-    //! update sets it and RPC stop wakes the waiters.
+    //! Records hash as the active tip and wakes the waiters; the tip update calls it.
+    void NotifyBestBlock(const uint256& hash) LOCKS_EXCLUDED(m_best_block_mutex);
+    //! Waits until deadline, a tip other than old_tip, or a wake-up; returns the tip.
+    uint256 WaitForBestBlock(const uint256& old_tip, std::chrono::steady_clock::time_point deadline) LOCKS_EXCLUDED(m_best_block_mutex);
+    //! Wakes every waiter so it can see that RPC has stopped.
+    void InterruptBestBlockWaits();
+
+private:
+    //! The hash of the active tip; getblocktemplate long-polls on it.
     Mutex m_best_block_mutex;
     CConditionVariable m_best_block_cv;
     uint256 m_best_block GUARDED_BY(m_best_block_mutex);
 
-private:
     bool LoadBlockIndexDB() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Tells the GUI when the best header changes. */
     void NotifyHeaderTip() LOCKS_EXCLUDED(cs_main);

@@ -108,8 +108,9 @@ CNodeState* PeerManager::State(NodeId pnode) {
     return &it->second;
 }
 
-void PeerManager::UpdatePreferredDownload(CNode* node, CNodeState* state)
+void PeerManager::UpdatePreferredDownload(CNode* node)
 {
+    CNodeState* state = State(node->GetId());
     nPreferredDownload -= state->fPreferredDownload;
 
     // Whether this node should be marked as a preferred download node.
@@ -355,7 +356,7 @@ void PeerManager::PushNodeVersion(CNode* pnode, int64_t nTime)
 {
     ServiceFlags nLocalNodeServices = pnode->GetLocalServices();
     uint64_t nonce = pnode->GetLocalNonce();
-    int nNodeStartingHeight = pnode->GetMyStartingHeight();
+    const int nNodeStartingHeight{m_best_height};
     NodeId nodeid = pnode->GetId();
     CAddress addr = pnode->addr;
 
@@ -650,7 +651,7 @@ void PeerManager::NewValidBlock(const CBlockIndex *pindex, const std::shared_ptr
 
 void PeerManager::PackageTransactionsRelay(const std::vector<CTransactionRef>& txns) {
     for (const auto& tx : txns) {
-        RelayTransaction(*tx, &m_connman);
+        RelayTransaction(*tx);
     }
 }
 
@@ -660,7 +661,7 @@ void PeerManager::PackageTransactionsRelay(const std::vector<CTransactionRef>& t
  */
 void PeerManager::UpdatedBlockTip(const CBlockIndex *pindexNew, const CBlockIndex *pindexFork, bool fInitialDownload) {
     const int nNewHeight = pindexNew->nHeight;
-    m_connman.SetBestHeight(nNewHeight);
+    m_best_height = nNewHeight;
 
     SetServiceFlagsIBDCache(!fInitialDownload);
     if (!fInitialDownload) {
@@ -764,10 +765,10 @@ bool PeerManager::AlreadyHave(const CInv& inv)
     return true;
 }
 
-void RelayTransaction(const CTransaction& tx, CConnman* connman)
+void PeerManager::RelayTransaction(const CTransaction& tx)
 {
     CInv inv(MSG_TX, tx.GetHashMalFix());
-    connman->ForEachNode([&inv](CNode* pnode)
+    m_connman.ForEachNode([&inv](CNode* pnode)
     {
         pnode->PushInventory(inv);
     });
@@ -1097,7 +1098,7 @@ bool PeerManager::ProcessHeadersMessage(CNode* pfrom, const std::vector<CBlockHe
         //   nUnconnectingHeaders gets reset back to 0.
         if (!blockIndex.LookupBlockIndex(headers[0].hashPrevBlock) && nCount < MAX_BLOCKS_TO_ANNOUNCE) {
             nodestate->nUnconnectingHeaders++;
-            m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETHEADERS, m_chainman.ActiveChain().GetLocator(m_chainman.BestHeader()), uint256()));
+            m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETHEADERS, m_chainman.BestHeaderLocator(), uint256()));
             LogPrint(BCLog::NET, "received header %s: missing prev block %s, sending getheaders (%d) to end (peer=%d, nUnconnectingHeaders=%d)\n",
                     headers[0].GetHash().ToString(),
                     headers[0].hashPrevBlock.ToString(),
@@ -1295,7 +1296,7 @@ void PeerManager::ProcessOrphanTx(std::set<uint256>& orphan_work_set)
 
         if (m_chainman.ActiveChainstate().AcceptToMemoryPool(porphanTx, MempoolAcceptOptions{}, result)) {
             LogPrint(BCLog::MEMPOOL, "   accepted orphan tx %s\n", orphanHash.ToString());
-            RelayTransaction(orphanTx, &m_connman);
+            RelayTransaction(orphanTx);
             m_orphan_tx_pool.AddChildrenToWorkSet(orphanTx, orphan_work_set);
             m_orphan_tx_pool.EraseOrphanTx(orphanHash);
             done = true;
@@ -1317,7 +1318,7 @@ void PeerManager::ProcessOrphanTx(std::set<uint256>& orphan_work_set)
             m_orphan_tx_pool.EraseOrphanTx(orphanHash);
             done = true;
         }
-        m_mempool.check(&m_chainman.ActiveChainstate().CoinsTip(), m_chainman.ActiveChain().Height() + 1);
+        m_chainman.ActiveChainstate().CheckMempool();
 
         for(auto& tx:result.replaced) {
             AddToCompactExtraTransactions(tx);
@@ -1484,7 +1485,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         // Potentially mark this peer as a preferred download peer.
         {
         LOCK(cs_main);
-        UpdatePreferredDownload(pfrom, State(pfrom->GetId()));
+        UpdatePreferredDownload(pfrom);
         }
 
         if (!pfrom->fInbound)
@@ -1762,7 +1763,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         }
 
         if (best_block != nullptr) {
-            m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETHEADERS, m_chainman.ActiveChain().GetLocator(m_chainman.BestHeader()), *best_block));
+            m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETHEADERS, m_chainman.BestHeaderLocator(), *best_block));
             LogPrint(BCLog::NET, "getheaders (%d) %s to peer=%d\n", m_chainman.BestHeader()->nHeight, best_block->ToString(), pfrom->GetId());
         }
 
@@ -2005,8 +2006,8 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         MempoolAcceptResult result;
         if (!AlreadyHave(inv) &&
             m_chainman.ActiveChainstate().AcceptToMemoryPool(ptx, MempoolAcceptOptions{}, result)) {
-            m_mempool.check(&m_chainman.ActiveChainstate().CoinsTip(), m_chainman.ActiveChain().Height() + 1);
-            RelayTransaction(tx, &m_connman);
+            m_chainman.ActiveChainstate().CheckMempool();
+            RelayTransaction(tx);
             m_orphan_tx_pool.AddChildrenToWorkSet(tx, pfrom->orphan_work_set);
 
             pfrom->nLastTXTime = GetTime();
@@ -2069,7 +2070,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                 int nDoS = 0;
                 if (!result.state.IsInvalid(nDoS) || nDoS == 0) {
                     LogPrintf("Force relaying tx %s from whitelisted peer=%d\n", tx.GetHashMalFix().ToString(), pfrom->GetId());
-                    RelayTransaction(tx, &m_connman);
+                    RelayTransaction(tx);
                 } else {
                     LogPrintf("Not relaying invalid transaction %s from whitelisted peer=%d (%s)\n", tx.GetHashMalFix().ToString(), pfrom->GetId(), FormatStateMessage(result.state));
                 }
@@ -2106,7 +2107,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         if (!blockIndex.LookupBlockIndex(cmpctblock.header.hashPrevBlock)) {
             // Doesn't connect (or is genesis), instead of DoSing in AcceptBlockHeader, request deeper headers
             if (!m_chainman.ActiveChainstate().IsInitialBlockDownload())
-                m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETHEADERS, m_chainman.ActiveChain().GetLocator(m_chainman.BestHeader()), uint256()));
+                m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::GETHEADERS, m_chainman.BestHeaderLocator(), uint256()));
             return true;
         }
 
@@ -3123,7 +3124,7 @@ bool PeerManager::SendMessages(CNode* pto)
 
         // Start block sync
         if (m_chainman.BestHeader() == nullptr)
-            m_chainman.BestHeader() = m_chainman.ActiveChain().Tip();
+            m_chainman.ConsiderBestHeader(m_chainman.ActiveChain().Tip());
         bool fFetch = state.fPreferredDownload || (nPreferredDownload == 0 && !pto->fClient && !pto->fOneShot); // Download if this is a nice peer, or we have no nice peers and this one might do.
         if (!state.fSyncStarted && !pto->fClient && !m_chainman.LoadingBlocks()) {
             // Only actively request headers from a single peer, unless we're close to today.

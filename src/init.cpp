@@ -270,7 +270,7 @@ void Shutdown(NodeContext& node)
             chainstate.ResetCoinsViews();
         }
         chainman.IssuedColorIds() = CIssuedColorIds();
-        chainman.BlockIndex().pblocktreedb.reset();
+        chainman.BlockIndex().CloseDB();
         chainman.ReleaseBlockFileManager();
     }
 
@@ -348,7 +348,7 @@ static void OnRPCStopped(NodeContext& node)
 {
     uiInterface.NotifyBlockTip.disconnect(&RPCNotifyBlockChange);
     RPCNotifyBlockChange(false, nullptr);
-    if (node.chainman) node.chainman->m_best_block_cv.notify_all();
+    if (node.chainman) node.chainman->InterruptBestBlockWaits();
     LogPrint(BCLog::RPC, "RPC stopped.\n");
 }
 
@@ -655,7 +655,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
         }
         {
             LOCK(cs_main);
-            blockIndex.pblocktreedb->WriteReindexing(false);
+            blockIndex.DB().WriteReindexing(false);
         }
         chainman.SetReindexing(false);
         LogPrintf("Reindexing finished\n");
@@ -703,7 +703,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
             XFieldChangeList changes = xfieldHistory.GetListCopy(type);
             if (!changes.empty()) {
                 LOCK(cs_main);
-                blockIndex.pblocktreedb->RewriteXField(changes);
+                blockIndex.DB().RewriteXField(changes);
             }
         }
     }
@@ -1060,17 +1060,17 @@ bool AppInitParameterInteraction(NodeContext& node)
     else
         LogPrintf("Validating signatures for all blocks.\n");
     try {
-        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()), node.notifications);
+        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
     } catch (const std::exception& e) {
         return InitError(e.what());
     }
     node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-    CTxMemPool::Options mempool_options;
-    // Checkmempool and checkblockindex default to true in dev mode
-    mempool_options.check_ratio = std::min<int32_t>(std::max<int32_t>(gArgs.GetArg("-checkmempool", chainparams.DefaultConsistencyChecks() ? 1 : 0), 0), 1000000);
-    mempool_options.expiry = node.policy->mempoolExpiry;
-    mempool_options.max_size = node.policy->maxMempool;
-    node.mempool = std::make_unique<CTxMemPool>(mempool_options);
+    try {
+        // Checkmempool and checkblockindex default to true in dev mode
+        node.mempool = std::make_unique<CTxMemPool>(CTxMemPool::Options(gArgs, chainparams.DefaultConsistencyChecks()));
+    } catch (const std::exception& e) {
+        return InitError(e.what());
+    }
     chainman.InitializeChainstate(*node.mempool);
 
     // Option to startup with mocktime set (used for regression testing):
@@ -1175,7 +1175,7 @@ bool AppInitMain(NodeContext& node)
     try {
         SelectFederationParams(gArgs.GetChainMode());
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(), gArgs.GetChainMode(), FederationParams().NetworkId()));
-        chainman.InitXFieldHistory(chainman.Settings().GenesisBlock());
+        chainman.InitXFieldHistory();
     } catch (const std::exception& e) {
         fprintf(stderr, "Error: %s\n", e.what());
         return false;
@@ -1395,13 +1395,13 @@ bool AppInitMain(NodeContext& node)
             try {
                 chainman.UnloadBlockIndex();
                 chainman.ActiveChainstate().ResetCoinsViews();
-                // new CBlockTreeDB tries to delete the existing file, which
-                // fails if it's still open from the previous loop. Close it first:
-                blockIndex.pblocktreedb.reset();
-                blockIndex.pblocktreedb.reset(new CBlockTreeDB(cache.nBlockTreeDBCache, false, wipeBlockTree));
+                // Close the previous loop's block tree database; opening one that
+                // wipes deletes the existing files, which fails while they are open.
+                blockIndex.CloseDB();
+                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree);
 
                 if (wipeBlockTree) {
-                    blockIndex.pblocktreedb->WriteReindexing(true);
+                    blockIndex.DB().WriteReindexing(true);
                     //If we're reindexing in prune mode, wipe away unusable block files and all undo data files
                     if (blockFileManager.GetOptions().fPruneMode)
                         blockFileManager.CleanupBlockRevFiles();
@@ -1420,7 +1420,7 @@ bool AppInitMain(NodeContext& node)
 
                 // If the loaded chain has a wrong genesis, bail out immediately
                 // (we're likely using a testnet datadir, or the other way around).
-                if (!blockIndex.mapBlockIndex.empty() && !blockIndex.LookupBlockIndex(chainman.Settings().GenesisBlock().GetHash())) {
+                if (!blockIndex.Entries().empty() && !blockIndex.LookupBlockIndex(chainman.Settings().GenesisBlock().GetHash())) {
                     return InitError(_("Incorrect or no genesis block found. Wrong datadir for network?"));
                 }
 
@@ -1441,13 +1441,13 @@ bool AppInitMain(NodeContext& node)
                 } else {
                     // Initialize xfieldHistory here as it is not initialized
                     // when genesis block is loaded from the file during reindex
-                    chainman.InitXFieldHistory(chainman.Settings().GenesisBlock());
+                    chainman.InitXFieldHistory();
                 }
 
                 // At this point we're either in reindex or we've loaded a useful
-                // block tree into mapBlockIndex!
+                // block tree into the block index!
 
-                chainman.ActiveChainstate().InitCoinsDB(chainman.IssuedColorIds(), cache.nCoinDBCache, false, wipeBlockTree || chainman.GetOptions().fReindexChainState);
+                chainman.ActiveChainstate().InitCoinsDB(cache.nCoinDBCache, false, wipeBlockTree || chainman.GetOptions().fReindexChainState);
 
                 // Reset the issued colorIds before ReplayBlocks so that DisconnectBlock
                 // inside the replay can stage erases that CommitToBatch writes atomically
@@ -1462,7 +1462,7 @@ bool AppInitMain(NodeContext& node)
                 }
 
                 // ReplayBlocks is a no-op if we cleared the coinsviewdb with -reindex or -reindex-chainstate
-                if (!chainman.ActiveChainstate().ReplayBlocks(&chainman.ActiveChainstate().CoinsDB(), chainman.IssuedColorIds())) {
+                if (!chainman.ActiveChainstate().ReplayBlocks()) {
                     strLoadError = _("Unable to replay blocks. You will need to rebuild the database using -reindex-chainstate.");
                     break;
                 }
@@ -1482,7 +1482,7 @@ bool AppInitMain(NodeContext& node)
 
                 if (!wipeBlockTree) {
                     // Note that RewindBlockIndex MUST run even if we're about to -reindex-chainstate.
-                    // It reduces validity/have-data flags in mapBlockIndex and rebuilds
+                    // It reduces validity/have-data flags in the block index and rebuilds
                     // setBlockIndexCandidates for the current active chain.
                     uiInterface.InitMessage(_("Rewinding blocks..."));
                     if (!chainman.RewindBlockIndex()) {
@@ -1496,7 +1496,7 @@ bool AppInitMain(NodeContext& node)
                 {
                     const char key = xFieldHistory.DBKey(x);
                     XFieldChangeListWrapper xFieldListDB(key);
-                    blockIndex.pblocktreedb->ReadXField(key, xFieldListDB);
+                    blockIndex.DB().ReadXField(key, xFieldListDB);
                     for(auto &XFieldDB:xFieldListDB)
                         xFieldHistory.Add(x, XFieldDB);
                 }
@@ -1657,10 +1657,11 @@ bool AppInitMain(NodeContext& node)
     //// debug print
     {
         LOCK(cs_main);
-        LogPrintf("mapBlockIndex.size() = %u\n", blockIndex.mapBlockIndex.size());
+        LogPrintf("mapBlockIndex.size() = %u\n", blockIndex.Entries().size());
         chain_active_height = chainman.ActiveChain().Height();
     }
     LogPrintf("nBestHeight = %d\n", chain_active_height);
+    if (node.peerman) node.peerman->SetBestHeight(chain_active_height);
 
     Discover();
 
@@ -1675,7 +1676,6 @@ bool AppInitMain(NodeContext& node)
     connOptions.nMaxOutbound = std::min(MAX_OUTBOUND_CONNECTIONS, connOptions.nMaxConnections);
     connOptions.nMaxAddnode = MAX_ADDNODE_CONNECTIONS;
     connOptions.nMaxFeeler = 1;
-    connOptions.nBestHeight = chain_active_height;
     connOptions.uiInterface = &uiInterface;
     connOptions.m_msgproc = node.peerman.get();
     connOptions.nSendBufferMaxSize = 1000*gArgs.GetArg("-maxsendbuffer", DEFAULT_MAXSENDBUFFER);

@@ -101,15 +101,13 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
         noui_connect();
         m_node.policy = std::make_unique<const PolicySettings>(gArgs, TAPYRUS_OP_MODE::PROD);
         g_policy_settings = m_node.policy.get();
-        chainman.InitXFieldHistory(chainman.Settings().GenesisBlock());
+        chainman.InitXFieldHistory();
         pxFieldHistory = &chainman.XFieldHistory();
         chainman.InitOptions(ChainstateOptionsOverride::TestOptions({}));
-        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()), m_node.notifications);
+        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
         m_node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-        CTxMemPool::Options mempool_options;
+        CTxMemPool::Options mempool_options(gArgs, /*default_consistency_checks=*/true);
         mempool_options.check_ratio = 1;
-        mempool_options.expiry = m_node.policy->mempoolExpiry;
-        mempool_options.max_size = m_node.policy->maxMempool;
         m_node.mempool = std::make_unique<CTxMemPool>(mempool_options);
         // Recreated for each test, as it holds a reference to this test's mempool.
         chainman.InitializeChainstate(*m_node.mempool);
@@ -218,9 +216,9 @@ TestingSetup::TestingSetup(const std::string& chainName) : BasicTestingSetup(cha
         try {
             {
                 LOCK(cs_main);
-                blockIndex.pblocktreedb.reset(new CBlockTreeDB(1 << 20, true));
+                blockIndex.OpenDB(1 << 20, true, false);
                 Chainstate& chainstate = m_node.chainman->ActiveChainstate();
-                chainstate.InitCoinsDB(m_node.chainman->IssuedColorIds(), 1 << 23, true, false);
+                chainstate.InitCoinsDB(1 << 23, true, false);
                 chainstate.InitCoinsCache();
             }
             if (!m_node.chainman->ActiveChainstate().LoadGenesisBlock()) {
@@ -263,7 +261,7 @@ void TestingSetup::TearDown()
         m_node.chainman->UnloadBlockIndex();
         LOCK(cs_main);
         m_node.chainman->ActiveChainstate().ResetCoinsViews();
-        blockIndex.pblocktreedb.reset();
+        blockIndex.CloseDB();
 }
 
 TestingSetup::~TestingSetup()

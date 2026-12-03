@@ -85,13 +85,13 @@ public:
             MempoolAcceptOptions options;
             options.max_tx_fee = max_tx_fee;
             MempoolAcceptResult result;
-            if (!m_node.chainman->ActiveChainstate().AcceptToMemoryPool(tx, options, result)) {
+            if (!Chainman().ActiveChainstate().AcceptToMemoryPool(tx, options, result)) {
                 state = result.state;
                 return false;
             }
         }
-        if (relay && m_node.connman) {
-            RelayTransaction(*tx, m_node.connman.get());
+        if (relay && m_node.peerman) {
+            m_node.peerman->RelayTransaction(*tx);
         }
         return true;
     }

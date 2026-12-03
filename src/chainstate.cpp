@@ -90,8 +90,7 @@ void Chainstate::CheckForkWarningConditions()
 
 void Chainstate::InvalidChainFound(CBlockIndex* pindexNew)
 {
-    if (!m_chainman.BestInvalid() || pindexNew->nHeight > m_chainman.BestInvalid()->nHeight)
-        m_chainman.BestInvalid() = pindexNew;
+    m_chainman.ConsiderBestInvalid(pindexNew);
 
     LogPrintf("%s: invalid block=%s  height=%d  date=%s\n", __func__,
       pindexNew->GetBlockHash().ToString(), pindexNew->nHeight, FormatISO8601DateTime(pindexNew->GetBlockTime()));
@@ -116,7 +115,7 @@ void ChainstateManager::NotifyHeaderTip() {
             fInitialBlockDownload = ActiveChainstate().IsInitialBlockDownload();
             m_last_notified_header = pindexHeader;
             // The header's block may still be connecting, which writes its nChainTx under cs_main.
-            verification_progress = Progress().Guess(pindexHeader);
+            verification_progress = m_progress.Guess(pindexHeader);
         }
     }
     // Send block tip changed notifications without cs_main
@@ -125,9 +124,16 @@ void ChainstateManager::NotifyHeaderTip() {
     }
 }
 
-void Chainstate::InitCoinsDB(CIssuedColorIds& issuedColorIds, size_t cache_size_bytes, bool in_memory, bool should_wipe)
+void Chainstate::InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool should_wipe)
 {
-    m_coins_views = std::make_unique<CoinsViews>(issuedColorIds, cache_size_bytes, in_memory, should_wipe, m_chainman.Notifications());
+    LOCK(cs_main);
+    m_coins_views = std::make_unique<CoinsViews>(m_chainman.IssuedColorIds(), cache_size_bytes, in_memory, should_wipe, m_chainman.Notifications());
+}
+
+void Chainstate::CheckMempool()
+{
+    AssertLockHeld(cs_main);
+    m_mempool.check(&CoinsTip(), m_chain.Height() + 1);
 }
 
 void Chainstate::InitCoinsCache()
@@ -170,7 +176,7 @@ void Chainstate::InvalidBlockFound(CBlockIndex *pindex, const CValidationState &
     if (!state.CorruptionPossible()) {
         pindex->nStatus |= BLOCK_FAILED_VALID;
         m_failed_blocks.insert(pindex);
-        blockIndex.setDirtyBlockIndex.insert(pindex);
+        blockIndex.MarkDirty(pindex);
         setBlockIndexCandidates.erase(pindex);
         InvalidChainFound(pindex);
     }
@@ -282,26 +288,23 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
 }
 
 /** Check warning conditions and do some notifications on new chain tip set. */
-void Chainstate::UpdateTip(const CBlockIndex *pindexNew)
+void Chainstate::UpdateTip()
 {
     AssertLockHeld(::cs_main);
+    const CBlockIndex* pindexNew = m_chain.Tip();
 
     // New best block
     m_mempool.AddTransactionsUpdated(1);
 
-    {
-        UniqueLock lock(m_chainman.m_best_block_mutex);
-        m_chainman.m_best_block = pindexNew->GetBlockHash();
-        m_chainman.m_best_block_cv.notify_all();
-    }
+    m_chainman.NotifyBestBlock(pindexNew->GetBlockHash());
 
-    m_chainman.Progress().Refresh(pindexNew, m_chainman.BestHeader());
+    m_chainman.Progress().Refresh(m_chain.Tip(), m_chainman.BestHeader());
 
     LogPrintf("%s: new best=%s height=%d version=0x%08x xfield=%s tx=%lu date='%s' progress=%f cache=%.1fMiB(%utxo)", __func__, /* Continued */
       pindexNew->GetBlockHash().ToString(), pindexNew->nHeight, pindexNew->nFeatures,
       pindexNew->xfield.ToString(),
       (unsigned long)pindexNew->nChainTx, FormatISO8601DateTime(pindexNew->GetBlockTime()),
-      m_chainman.Progress().Guess(pindexNew), CoinsTip().DynamicMemoryUsage() * (1.0 / (1<<20)), CoinsTip().GetCacheSize());
+      m_chainman.Progress().Guess(m_chain.Tip()), CoinsTip().DynamicMemoryUsage() * (1.0 / (1<<20)), CoinsTip().GetCacheSize());
     LogPrintf("\n");
 
 }
@@ -382,8 +385,7 @@ void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, i
         // Evict txs that break colour rules now active at newBlockHeight (e.g.
         // bad-txns-nonstandard-opcolor); CheckInputs does not cover them.
         // Colour checks run before the scripts, as in mempool acceptance.
-        PrecomputedColorData colorData(tx, view, m_chainman.Settings(), newBlockHeight);
-        colorData.SetIssued(m_chainman.IssuedColorIds());
+        PrecomputedColorData colorData(tx, view, m_chainman.Settings(), newBlockHeight, m_chainman.IssuedColorIds());
         const TransactionColorChecker colorChecker(colorData);
         CValidationState colorState;
         if (!colorChecker.CheckOutputColorIds(colorState)) {
@@ -461,6 +463,16 @@ void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnect
     LimitMempoolSize();
 }
 
+DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view)
+{
+    return DisconnectBlock(block, pindex, view, m_chainman.IssuedColorIds());
+}
+
+bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex, CCoinsViewCache& view, bool fJustCheck)
+{
+    return ConnectBlock(block, state, pindex, view, m_chainman.IssuedColorIds(), fJustCheck);
+}
+
 /** Apply the effects of this block (with given index) on the UTXO set represented by coins.
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
  *  can fail if those validity checks fail (among other reasons). */
@@ -522,9 +534,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
         //  relative to a piece of software is an objective fact these defaults can be easily reviewed.
         // This setting doesn't force the selection of any particular chain but makes validating some faster by
         //  effectively caching the result of part of the verification.
-        BlockMap::const_iterator  it = blockIndex.mapBlockIndex.find(hashAssumeValid);
-        if (it != blockIndex.mapBlockIndex.end()) {
-            if (it->second->GetAncestor(pindex->nHeight) == pindex &&
+        if (const CBlockIndex* assumeValid = blockIndex.LookupBlockIndex(hashAssumeValid)) {
+            if (assumeValid->GetAncestor(pindex->nHeight) == pindex &&
                 m_chainman.BestHeader()->GetAncestor(pindex->nHeight) == pindex) {
                 // This block is a member of the assumed verified chain and an ancestor of the best header.
                 // The equivalent time check discourages hash power from extorting the network via DOS attack
@@ -609,8 +620,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
                              REJECT_INVALID, "bad-blk-sigops");
 
         // Colour checks run before the scripts, as in mempool acceptance.
-        PrecomputedColorData colorData(tx, view, m_chainman.Settings(), pindex->nHeight);
-        colorData.SetIssued(issuedColorIds);
+        PrecomputedColorData colorData(tx, view, m_chainman.Settings(), pindex->nHeight, issuedColorIds);
         const TransactionColorChecker colorChecker(colorData);
         if (!colorChecker.CheckOutputColorIds(state))
             return false;
@@ -683,7 +693,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
 
     if (!pindex->IsValid(BLOCK_VALID_SCRIPTS)) {
         pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
-        blockIndex.setDirtyBlockIndex.insert(pindex);
+        blockIndex.MarkDirty(pindex);
     }
 
     // Stage new issuances only after all other disk writes have succeeded.
@@ -750,7 +760,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
     {
         CCoinsViewCache view(&CoinsTip());
         assert(view.GetBestBlock() == pindexDelete->GetBlockHash());
-        if (DisconnectBlock(block, pindexDelete, view, m_chainman.IssuedColorIds()) != DISCONNECT_OK)
+        if (DisconnectBlock(block, pindexDelete, view) != DISCONNECT_OK)
             return error("DisconnectTip(): DisconnectBlock %s failed", pindexDelete->GetBlockHash().ToString());
         bool flushed = view.Flush();
         assert(flushed);
@@ -775,7 +785,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
 
     m_chain.SetTip(pindexDelete->pprev);
 
-    UpdateTip(pindexDelete->pprev);
+    UpdateTip();
 
     if (pindexDelete->nHeight > 0
         && std::find(XFIELDTYPES_INIT_LIST.begin(), XFIELDTYPES_INIT_LIST.end(), block.xfield.xfieldType) != XFIELDTYPES_INIT_LIST.end())
@@ -783,7 +793,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
         CXFieldHistory& xfieldHistory = m_chainman.XFieldHistory();
         XFieldChange removedChange(block.xfield.xfieldValue, pindexDelete->nHeight + 1, pindexDelete->GetBlockHash());
         if (xfieldHistory.Remove(block.xfield.xfieldType, removedChange))
-            blockIndex.pblocktreedb->EraseXField(removedChange);
+            blockIndex.DB().EraseXField(removedChange);
     }
 
     // Let wallets know transactions went from 1-confirmed to
@@ -825,7 +835,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
     LogPrint(BCLog::BENCH, "  - Load block from disk: %.2fms [%.2fs]\n", (nTime2 - nTime1) * MILLI, nTimeReadFromDisk * MICRO);
     {
         CCoinsViewCache view(&CoinsTip());
-        bool rv = ConnectBlock(blockConnecting, state, pindexNew, view, m_chainman.IssuedColorIds());
+        bool rv = ConnectBlock(blockConnecting, state, pindexNew, view);
         GetMainSignals().BlockChecked(blockConnecting, state);
         if (!rv) {
             if (state.IsInvalid())
@@ -853,7 +863,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
         // Write xfield after UTXO flush: matches DisconnectTip's ordering.
         if (hasNewXField) {
             xfieldHistory.Add(blockConnecting.xfield.xfieldType, newChange);
-            blockIndex.pblocktreedb->WriteXField(newChange);
+            blockIndex.DB().WriteXField(newChange);
         }
     }
 
@@ -880,7 +890,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
 
     // Update the active chain & related variables.
     m_chain.SetTip(pindexNew);
-    UpdateTip(pindexNew);
+    UpdateTip();
 
     int64_t nTime6 = GetTimeMicros(); nTimePostConnect += nTime6 - nTime5; nTimeTotal += nTime6 - nTime1;
     LogPrint(BCLog::BENCH, "  - Connect postprocess: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime5) * MILLI, nTimePostConnect * MICRO, nTimePostConnect * MILLI / nBlocksTotal);
@@ -923,18 +933,17 @@ CBlockIndex* Chainstate::FindMostWorkChain() {
             bool fMissingData = !(pindexTest->nStatus & BLOCK_HAVE_DATA);
             if (fFailedChain || fMissingData) {
                 // Candidate chain is not usable (either invalid or missing data)
-                if (fFailedChain && (m_chainman.BestInvalid() == nullptr || pindexNew->nHeight > m_chainman.BestInvalid()->nHeight))
-                    m_chainman.BestInvalid() = pindexNew;
+                if (fFailedChain) m_chainman.ConsiderBestInvalid(pindexNew);
                 CBlockIndex *pindexFailed = pindexNew;
                 // Remove the entire chain from the set.
                 while (pindexTest != pindexFailed) {
                     if (fFailedChain) {
                         pindexFailed->nStatus |= BLOCK_FAILED_CHILD;
                     } else if (fMissingData) {
-                        // If we're missing data, then add back to mapBlocksUnlinked,
+                        // If we're missing data, then add back to the unlinked blocks,
                         // so that if the block arrives in the future we can try adding
                         // to setBlockIndexCandidates again.
-                        blockIndex.mapBlocksUnlinked.insert(std::make_pair(pindexFailed->pprev, pindexFailed));
+                        blockIndex.AddUnlinked(pindexFailed->pprev, pindexFailed);
                     }
                     setBlockIndexCandidates.erase(pindexFailed);
                     pindexFailed = pindexFailed->pprev;
@@ -1039,7 +1048,7 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
         // any disconnected transactions back to the mempool.
         UpdateMempoolForReorg(disconnectpool, true);
     }
-    m_mempool.check(&CoinsTip(), m_chain.Height() + 1);
+    CheckMempool();
 
     // Callbacks/notifications for a new best chain.
     if (fInvalidFound)
@@ -1190,14 +1199,14 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
     // (note this may not be all descendants).
     while (pindex_was_in_chain && invalid_walk_tip != pindex) {
         invalid_walk_tip->nStatus |= BLOCK_FAILED_CHILD;
-        blockIndex.setDirtyBlockIndex.insert(invalid_walk_tip);
+        blockIndex.MarkDirty(invalid_walk_tip);
         setBlockIndexCandidates.erase(invalid_walk_tip);
         invalid_walk_tip = invalid_walk_tip->pprev;
     }
 
     // Mark the block itself as invalid.
     pindex->nStatus |= BLOCK_FAILED_VALID;
-    blockIndex.setDirtyBlockIndex.insert(pindex);
+    blockIndex.MarkDirty(pindex);
     setBlockIndexCandidates.erase(pindex);
     m_failed_blocks.insert(pindex);
 
@@ -1207,8 +1216,8 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
 
     // The resulting new best tip may not be in setBlockIndexCandidates anymore, so
     // add it again.
-    BlockMap::iterator it = blockIndex.mapBlockIndex.begin();
-    while (it != blockIndex.mapBlockIndex.end()) {
+    BlockMap::const_iterator it = blockIndex.Entries().begin();
+    while (it != blockIndex.Entries().end()) {
         if (it->second->IsValid(BLOCK_VALID_TRANSACTIONS) && it->second->nChainTx && !setBlockIndexCandidates.value_comp()(it->second, m_chain.Tip())) {
             setBlockIndexCandidates.insert(it->second);
         }
@@ -1232,18 +1241,16 @@ void Chainstate::ResetBlockFailureFlags(CBlockIndex *pindex) {
     int nHeight = pindex->nHeight;
 
     // Remove the invalidity flag from this block and all its descendants.
-    BlockMap::iterator it = blockIndex.mapBlockIndex.begin();
-    while (it != blockIndex.mapBlockIndex.end()) {
+    BlockMap::const_iterator it = blockIndex.Entries().begin();
+    while (it != blockIndex.Entries().end()) {
         if (!it->second->IsValid() && it->second->GetAncestor(nHeight) == pindex) {
             it->second->nStatus &= ~BLOCK_FAILED_MASK;
-            blockIndex.setDirtyBlockIndex.insert(it->second);
+            blockIndex.MarkDirty(it->second);
             if (it->second->IsValid(BLOCK_VALID_TRANSACTIONS) && it->second->nChainTx && setBlockIndexCandidates.value_comp()(m_chain.Tip(), it->second)) {
                 setBlockIndexCandidates.insert(it->second);
             }
-            if (it->second == m_chainman.BestInvalid()) {
-                // Reset invalid block marker if it was pointing to one of those.
-                m_chainman.BestInvalid() = nullptr;
-            }
+            // Reset invalid block marker if it was pointing to one of those.
+            m_chainman.ClearBestInvalid(it->second);
             m_failed_blocks.erase(it->second);
         }
         it++;
@@ -1253,7 +1260,7 @@ void Chainstate::ResetBlockFailureFlags(CBlockIndex *pindex) {
     while (pindex != nullptr) {
         if (pindex->nStatus & BLOCK_FAILED_MASK) {
             pindex->nStatus &= ~BLOCK_FAILED_MASK;
-            blockIndex.setDirtyBlockIndex.insert(pindex);
+            blockIndex.MarkDirty(pindex);
             m_failed_blocks.erase(pindex);
         }
         pindex = pindex->pprev;
@@ -1272,7 +1279,7 @@ void Chainstate::ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pin
     pindexNew->nUndoPos = 0;
     pindexNew->nStatus |= BLOCK_HAVE_DATA;
     pindexNew->RaiseValidity(BLOCK_VALID_TRANSACTIONS);
-    blockIndex.setDirtyBlockIndex.insert(pindexNew);
+    blockIndex.MarkDirty(pindexNew);
 
     if (pindexNew->pprev == nullptr || pindexNew->pprev->nChainTx) {
         // If pindexNew is the genesis block or all parents are BLOCK_VALID_TRANSACTIONS.
@@ -1291,17 +1298,11 @@ void Chainstate::ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pin
             if (m_chain.Tip() == nullptr || !setBlockIndexCandidates.value_comp()(pindex, m_chain.Tip())) {
                 setBlockIndexCandidates.insert(pindex);
             }
-            std::pair<std::multimap<CBlockIndex*, CBlockIndex*>::iterator, std::multimap<CBlockIndex*, CBlockIndex*>::iterator> range = blockIndex.mapBlocksUnlinked.equal_range(pindex);
-            while (range.first != range.second) {
-                std::multimap<CBlockIndex*, CBlockIndex*>::iterator it = range.first;
-                queue.push_back(it->second);
-                range.first++;
-                blockIndex.mapBlocksUnlinked.erase(it);
-            }
+            for (CBlockIndex* child : blockIndex.TakeUnlinkedChildren(pindex)) queue.push_back(child);
         }
     } else {
         if (pindexNew->pprev && pindexNew->pprev->IsValid(BLOCK_VALID_TREE)) {
-            blockIndex.mapBlocksUnlinked.insert(std::make_pair(pindexNew->pprev, pindexNew));
+            blockIndex.AddUnlinked(pindexNew->pprev, pindexNew);
         }
     }
 }
@@ -1313,12 +1314,11 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
     AssertLockHeld(cs_main);
     // Check for duplicate
     uint256 hash = block.GetHash();
-    BlockMap::iterator miSelf = blockIndex.mapBlockIndex.find(hash);
     CBlockIndex *pindex = nullptr;
     if (hash != m_chainman.Settings().GenesisBlock().GetHash()) {
-        if (miSelf != blockIndex.mapBlockIndex.end()) {
+        if (CBlockIndex* known = blockIndex.LookupBlockIndex(hash)) {
             // Block header is already known.
-            pindex = miSelf->second;
+            pindex = known;
             if (ppindex)
                 *ppindex = pindex;
             if (pindex->nStatus & BLOCK_FAILED_MASK)
@@ -1328,12 +1328,7 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
 
         // Look up prev block index first so we can pass the correct height to
         // CheckBlockHeader (which needs it for aggregate-pubkey history lookup).
-        CBlockIndex* pindexPrev = nullptr;
-        {
-            BlockMap::iterator mi = blockIndex.mapBlockIndex.find(block.hashPrevBlock);
-            if (mi != blockIndex.mapBlockIndex.end())
-                pindexPrev = (*mi).second;
-        }
+        CBlockIndex* pindexPrev = blockIndex.LookupBlockIndex(block.hashPrevBlock);
         const CXFieldHistoryMap& history = pxfieldHistory ? *pxfieldHistory : m_chainman.XFieldHistory();
         const HeightDerivedConsensusRules consensusAtHeight = pindexPrev ? m_chainman.RulesAfter(*pindexPrev, history)
                                                                          : m_chainman.RulesLatest(history);
@@ -1357,7 +1352,7 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                     CBlockIndex* invalid_walk = pindexPrev;
                     while (invalid_walk != failedit) {
                         invalid_walk->nStatus |= BLOCK_FAILED_CHILD;
-                        blockIndex.setDirtyBlockIndex.insert(invalid_walk);
+                        blockIndex.MarkDirty(invalid_walk);
                         invalid_walk = invalid_walk->pprev;
                     }
                     return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
@@ -1366,7 +1361,10 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
         }
     }
     if (pindex == nullptr)
-        pindex = blockIndex.AddToBlockIndex(block, m_chainman.BestHeader());
+    {
+        pindex = blockIndex.AddToBlockIndex(block);
+        m_chainman.ConsiderBestHeader(pindex);
+    }
 
     //if this header was valid and has any xfield change remember it until we finish processing the headers message
     if(pxfieldHistory
@@ -1401,8 +1399,8 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
 
     // Before AcceptBlockHeader, so a block with a wrong height leaves no index entry.
     // ContextualCheckBlock below repeats this check, which then always passes.
-    const BlockMap::const_iterator prev = blockIndex.mapBlockIndex.find(block.hashPrevBlock);
-    if (prev != blockIndex.mapBlockIndex.end() &&!ContextualConsensusRules::CheckCoinbaseHeight(block, state, *prev->second))
+    const CBlockIndex* prev = blockIndex.LookupBlockIndex(block.hashPrevBlock);
+    if (prev && !ContextualConsensusRules::CheckCoinbaseHeight(block, state, *prev))
         return false;
 
     if (!AcceptBlockHeader(block, state, &pindex, pxfieldHistory))
@@ -1439,7 +1437,7 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
         !ContextualConsensusRules::ContextualCheckBlock(block, state, *pindex->pprev)) {
         if (state.IsInvalid() && !state.CorruptionPossible()) {
             pindex->nStatus |= BLOCK_FAILED_VALID;
-            blockIndex.setDirtyBlockIndex.insert(pindex);
+            blockIndex.MarkDirty(pindex);
         }
         return error("%s: %s", __func__, FormatStateMessage(state));
     }
@@ -1471,28 +1469,17 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
 }
 
 
-bool Chainstate::LoadBlockIndex()
+void Chainstate::LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height)
 {
-    std::vector<CBlockIndex*> vSortedByHeight;
-    if (!m_chainman.BlockIndex().LoadBlockIndex(vSortedByHeight))
-        return false;
-
-    for (CBlockIndex* pindex : vSortedByHeight)
-    {
+    for (CBlockIndex* pindex : sorted_by_height) {
         if (pindex->IsValid(BLOCK_VALID_TRANSACTIONS) && (pindex->nChainTx || pindex->pprev == nullptr))
             setBlockIndexCandidates.insert(pindex);
-        if (pindex->nStatus & BLOCK_FAILED_MASK && (!m_chainman.BestInvalid() || pindex->nHeight > m_chainman.BestInvalid()->nHeight))
-            m_chainman.BestInvalid() = pindex;
-        if (pindex->IsValid(BLOCK_VALID_TREE) && (m_chainman.BestHeader() == nullptr || CBlockIndexWorkComparator()(m_chainman.BestHeader(), pindex)))
-            m_chainman.BestHeader() = pindex;
     }
-
-    return true;
 }
 
 
 /** Apply the effects of a block on the utxo cache, ignoring that it may already have been applied. */
-bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs, CIssuedColorIds& issuedColorIds)
+bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs)
 {
     AssertLockHeld(cs_main);
     // TODO: merge with ConnectBlock
@@ -1535,14 +1522,15 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
         AddCoins(inputs, *tx, pindex->nHeight, true);
     }
 
-    issuedColorIds.Insert(allNewIssuances);
+    m_chainman.IssuedColorIds().Insert(allNewIssuances);
     return true;
 }
 
-bool Chainstate::ReplayBlocks(CCoinsView* view, CIssuedColorIds& issuedColorIds)
+bool Chainstate::ReplayBlocks()
 {
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     LOCK(cs_main);
+    CCoinsView* view = &CoinsDB();
 
     CCoinsViewCache cache(view);
 
@@ -1557,16 +1545,16 @@ bool Chainstate::ReplayBlocks(CCoinsView* view, CIssuedColorIds& issuedColorIds)
     const CBlockIndex* pindexNew;            // New tip during the interrupted flush.
     const CBlockIndex* pindexFork = nullptr; // Latest block common to both the old and the new tip.
 
-    if (blockIndex.mapBlockIndex.count(hashHeads[0]) == 0) {
+    pindexNew = blockIndex.LookupBlockIndex(hashHeads[0]);
+    if (!pindexNew) {
         return error("ReplayBlocks(): reorganization to unknown block requested");
     }
-    pindexNew = blockIndex.mapBlockIndex[hashHeads[0]];
 
     if (!hashHeads[1].IsNull()) { // The old tip is allowed to be 0, indicating it's the first flush.
-        if (blockIndex.mapBlockIndex.count(hashHeads[1]) == 0) {
+        pindexOld = blockIndex.LookupBlockIndex(hashHeads[1]);
+        if (!pindexOld) {
             return error("ReplayBlocks(): reorganization from unknown block requested");
         }
-        pindexOld = blockIndex.mapBlockIndex[hashHeads[1]];
         pindexFork = LastCommonAncestor(pindexOld, pindexNew);
         assert(pindexFork != nullptr);
     }
@@ -1579,7 +1567,7 @@ bool Chainstate::ReplayBlocks(CCoinsView* view, CIssuedColorIds& issuedColorIds)
                 return error("RollbackBlock(): ReadBlockFromDisk() failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
             LogPrintf("Rolling back %s (%i)\n", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
-            DisconnectResult res = DisconnectBlock(block, pindexOld, cache, issuedColorIds);
+            DisconnectResult res = DisconnectBlock(block, pindexOld, cache);
             if (res == DISCONNECT_FAILED) {
                 return error("RollbackBlock(): DisconnectBlock failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
@@ -1596,7 +1584,7 @@ bool Chainstate::ReplayBlocks(CCoinsView* view, CIssuedColorIds& issuedColorIds)
     for (int nHeight = nForkHeight + 1; nHeight <= pindexNew->nHeight; ++nHeight) {
         const CBlockIndex* pindex = pindexNew->GetAncestor(nHeight);
         LogPrintf("Rolling forward %s (%i)\n", pindex->GetBlockHash().ToString(), nHeight);
-        if (!RollforwardBlock(pindex, cache, issuedColorIds)) return false;
+        if (!RollforwardBlock(pindex, cache)) return false;
     }
 
     cache.SetBestBlock(pindexNew->GetBlockHash());
@@ -1620,7 +1608,7 @@ bool Chainstate::RewindBlockIndex()
     // Reduce validity flag and have-data flags.
     // We do this after actual disconnecting, otherwise we'll end up writing the lack of data
     // to disk before writing the chainstate, resulting in a failure to continue if interrupted.
-    for (const auto& entry : blockIndex.mapBlockIndex) {
+    for (const auto& entry : blockIndex.Entries()) {
         CBlockIndex* pindexIter = entry.second;
 
         // Note: If we encounter an insufficiently validated block that
@@ -1662,7 +1650,7 @@ bool Chainstate::LoadGenesisBlock()
     // mapBlockIndex. Note that we can't use the active chain here, since it is
     // set based on the coins db, not the block index db, which is the only
     // thing loaded at this point.
-    if (blockIndex.mapBlockIndex.count(m_chainman.Settings().GenesisBlock().GetHash()))
+    if (blockIndex.Entries().count(m_chainman.Settings().GenesisBlock().GetHash()))
         return true;
 
     try {
@@ -1685,10 +1673,11 @@ bool Chainstate::LoadGenesisBlock()
 
         if (blockPos.IsNull())
             return error("%s: writing genesis block to disk failed", __func__);
-        CBlockIndex *pindex = blockIndex.AddToBlockIndex(block, m_chainman.BestHeader());
+        CBlockIndex *pindex = blockIndex.AddToBlockIndex(block);
+        m_chainman.ConsiderBestHeader(pindex);
         ReceivedBlockTransactions(block, pindex, blockPos);
 
-        m_chainman.InitXFieldHistory(m_chainman.Settings().GenesisBlock());
+        m_chainman.InitXFieldHistory();
     } catch (const std::runtime_error& e) {
         return error("%s: failed to write genesis block: %s", __func__, e.what());
     }
@@ -1709,17 +1698,17 @@ void Chainstate::CheckBlockIndex()
     // so we have the genesis block in mapBlockIndex but no active chain.  (A few of the tests when
     // iterating the block tree require that the active chain has been initialized.)
     if (m_chain.Height() < 0) {
-        assert(blockIndex.mapBlockIndex.size() <= 1);
+        assert(blockIndex.Entries().size() <= 1);
         return;
     }
 
     // Build forward-pointing map of the entire block tree.
     std::multimap<CBlockIndex*,CBlockIndex*> forward;
-    for (auto& entry : blockIndex.mapBlockIndex) {
+    for (auto& entry : blockIndex.Entries()) {
         forward.insert(std::make_pair(entry.second->pprev, entry.second));
     }
 
-    assert(forward.size() == blockIndex.mapBlockIndex.size());
+    assert(forward.size() == blockIndex.Entries().size());
 
     std::pair<std::multimap<CBlockIndex*,CBlockIndex*>::iterator,std::multimap<CBlockIndex*,CBlockIndex*>::iterator> rangeGenesis = forward.equal_range(nullptr);
     CBlockIndex *pindex = rangeGenesis.first->second;
@@ -1792,39 +1781,30 @@ void Chainstate::CheckBlockIndex()
                 }
                 // If some parent is missing, then it could be that this block was in
                 // setBlockIndexCandidates but had to be removed because of the missing data.
-                // In this case it must be in mapBlocksUnlinked -- see test below.
+                // In this case it must be in the unlinked blocks -- see test below.
             }
         } else { // If this block sorts worse than the current tip or some ancestor's block has never been seen, it cannot be in setBlockIndexCandidates.
             assert(setBlockIndexCandidates.count(pindex) == 0);
         }
-        // Check whether this block is in mapBlocksUnlinked.
-        std::pair<std::multimap<CBlockIndex*,CBlockIndex*>::iterator,std::multimap<CBlockIndex*,CBlockIndex*>::iterator> rangeUnlinked = blockIndex.mapBlocksUnlinked.equal_range(pindex->pprev);
-        bool foundInUnlinked = false;
-        while (rangeUnlinked.first != rangeUnlinked.second) {
-            assert(rangeUnlinked.first->first == pindex->pprev);
-            if (rangeUnlinked.first->second == pindex) {
-                foundInUnlinked = true;
-                break;
-            }
-            rangeUnlinked.first++;
-        }
+        // Check whether this block is among the unlinked blocks.
+        const bool foundInUnlinked{blockIndex.IsUnlinked(pindex)};
         if (pindex->pprev && (pindex->nStatus & BLOCK_HAVE_DATA) && pindexFirstNeverProcessed != nullptr && pindexFirstInvalid == nullptr) {
-            // If this block has block data available, some parent was never received, and has no invalid parents, it must be in mapBlocksUnlinked.
+            // If this block has block data available, some parent was never received, and has no invalid parents, it must be in the unlinked blocks.
             assert(foundInUnlinked);
         }
-        if (!(pindex->nStatus & BLOCK_HAVE_DATA)) assert(!foundInUnlinked); // Can't be in mapBlocksUnlinked if we don't HAVE_DATA
-        if (pindexFirstMissing == nullptr) assert(!foundInUnlinked); // We aren't missing data for any parent -- cannot be in mapBlocksUnlinked.
+        if (!(pindex->nStatus & BLOCK_HAVE_DATA)) assert(!foundInUnlinked); // Can't be in the unlinked blocks if we don't HAVE_DATA
+        if (pindexFirstMissing == nullptr) assert(!foundInUnlinked); // We aren't missing data for any parent -- cannot be in the unlinked blocks.
         if (pindex->pprev && (pindex->nStatus & BLOCK_HAVE_DATA) && pindexFirstNeverProcessed == nullptr && pindexFirstMissing != nullptr) {
             // We HAVE_DATA for this block, have received data for all parents at some point, but we're currently missing data for some parent.
             assert(m_chainman.HavePruned()); // We must have pruned.
-            // This block may have entered mapBlocksUnlinked if:
+            // This block may have entered the unlinked blocks if:
             //  - it has a descendant that at some point had more work than the
             //    tip, and
             //  - we tried switching to that descendant but were missing
             //    data for some intermediate block between the active chain and the
             //    tip.
             // So if this block is itself better than the active tip and it wasn't in
-            // setBlockIndexCandidates, then it must be in mapBlocksUnlinked.
+            // setBlockIndexCandidates, then it must be in the unlinked blocks.
             if (!CBlockIndexWorkComparator()(pindex, m_chain.Tip()) && setBlockIndexCandidates.count(pindex) == 0) {
                 if (pindexFirstInvalid == nullptr) {
                     assert(foundInUnlinked);

@@ -201,7 +201,7 @@ BOOST_AUTO_TEST_CASE(chainstate_initialization_edge_cases)
     LOCK(cs_main);
 
     // Verify mapBlockIndex is accessible and has entries (genesis + chain blocks loaded by fixture)
-    BOOST_CHECK(!blockIndex.mapBlockIndex.empty());
+    BOOST_CHECK(!blockIndex.Entries().empty());
 
     // Verify the active chain is accessible
     BOOST_CHECK(chainstate.m_chain.Height() >= 0);
@@ -210,7 +210,7 @@ BOOST_AUTO_TEST_CASE(chainstate_initialization_edge_cases)
     BOOST_CHECK(m_node.chainman->BestInvalid() == nullptr);
 
     // Test mapBlocksUnlinked (multimap) - should be empty in a clean chain
-    BOOST_CHECK(blockIndex.mapBlocksUnlinked.empty());
+    BOOST_CHECK(blockIndex.UnlinkedCount() == 0);
 
     // Verify scriptcheckqueue is initialized
     // Note: scriptcheckqueue is a unique_ptr, so we check if it's set up
@@ -616,8 +616,8 @@ BOOST_AUTO_TEST_CASE(block_sequence_id_edge_cases)
     CBlockIndex* pindex1 = nullptr;
     {
         LOCK(cs_main);
-        auto it = blockIndex.mapBlockIndex.find(hash1);
-        BOOST_REQUIRE(it != blockIndex.mapBlockIndex.end());
+        auto it = blockIndex.Entries().find(hash1);
+        BOOST_REQUIRE(it != blockIndex.Entries().end());
         pindex1 = it->second;
     }
 
@@ -647,8 +647,8 @@ BOOST_AUTO_TEST_CASE(block_sequence_id_edge_cases)
     CBlockIndex* pindex2 = nullptr;
     {
         LOCK(cs_main);
-        auto it = blockIndex.mapBlockIndex.find(hash2);
-        BOOST_REQUIRE(it != blockIndex.mapBlockIndex.end());
+        auto it = blockIndex.Entries().find(hash2);
+        BOOST_REQUIRE(it != blockIndex.Entries().end());
         pindex2 = it->second;
     }
 
@@ -951,8 +951,7 @@ BOOST_AUTO_TEST_CASE(duplicate_nonreissuable_issuance_rejected)
         reissueTx.vout[0].scriptPubKey = colorScript;
 
         CValidationState state;
-        PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight);
-        colorData.SetIssued(m_node.chainman->IssuedColorIds());
+        PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight, m_node.chainman->IssuedColorIds());
         bool valid = TransactionColorChecker(colorData).CheckOutputColorIds(state);
 
         BOOST_CHECK(!valid);
@@ -1113,8 +1112,7 @@ BOOST_AUTO_TEST_CASE(duplicate_nft_issuance_after_burn_rejected)
         reissueTx.vout[0].scriptPubKey = colorScript;
 
         CValidationState state;
-        PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight);
-        colorData.SetIssued(m_node.chainman->IssuedColorIds());
+        PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight, m_node.chainman->IssuedColorIds());
         bool valid = TransactionColorChecker(colorData).CheckOutputColorIds(state);
 
         BOOST_CHECK(!valid);
@@ -1182,7 +1180,7 @@ BOOST_AUTO_TEST_CASE(verifytoken_no_tpc_input_dos_score_is_zero)
     CValidationState state;
     CAmount minRelayFee = 1000;
     LOCK(cs_main);
-    const PrecomputedColorData colorData(CTransaction(tx), view, m_node.chainman->Settings(), std::numeric_limits<int32_t>::max());
+    const PrecomputedColorData colorData(CTransaction(tx), view, m_node.chainman->Settings(), std::numeric_limits<int32_t>::max(), CIssuedColorIds{});
     bool ok = TransactionColorChecker(colorData).CheckTokenBalances(state, minRelayFee);
 
     // Must be rejected …
@@ -1229,7 +1227,7 @@ public:
     {
         const CAmount minRelayFee{1000};
         LOCK(cs_main);
-        const PrecomputedColorData colorData(CTransaction(m_tx), m_view, m_settings, std::numeric_limits<int32_t>::max());
+        const PrecomputedColorData colorData(CTransaction(m_tx), m_view, m_settings, std::numeric_limits<int32_t>::max(), CIssuedColorIds{});
         return TransactionColorChecker(colorData).CheckTokenBalances(state, minRelayFee);
     }
 
