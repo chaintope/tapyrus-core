@@ -9,7 +9,7 @@
 #include <consensussettings.h>
 #include <primitives/block.h>
 #include <genesisblock.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 #include <test/test_tapyrus.h>
 #include <test/test_keys_helper.h>
 #include <validation.h>
@@ -112,7 +112,7 @@ BOOST_AUTO_TEST_CASE(AbsorbBlockProof_test) {
     ssBlockProof << blockProof;
 
     XFieldAggPubKey aggpubkeyChange;
-    m_node.chainman->XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
     CPubKey aggpubkey(aggpubkeyChange.getPubKey());
     // add proof to the block
     BOOST_CHECK(block.AbsorbBlockProof(blockProof, aggpubkey));
@@ -143,7 +143,7 @@ BOOST_AUTO_TEST_CASE(AbsorbBlockProof_invlalid_test) {
 
     //returns false as all signatures in proof are not added to the block
     XFieldAggPubKey aggpubkeyChange;
-    m_node.chainman->XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
     CPubKey aggpubkey(aggpubkeyChange.getPubKey());
     BOOST_CHECK_EQUAL(false, block.AbsorbBlockProof(blockProof, aggpubkey));
 
@@ -283,12 +283,13 @@ BOOST_AUTO_TEST_CASE(blockHeaderWithxfieldType3_maxxfieldtype)
     BOOST_CHECK_EQUAL(blockHeader.proof.size(), 0);
 }
 
-// A transaction is checked against the size limit at its block's height, not the latest one.
-BOOST_AUTO_TEST_CASE(checkblock_tx_size_uses_block_height_limit)
+// A transaction is checked against the size limit of the rules its block is verified with.
+BOOST_AUTO_TEST_CASE(checkblock_tx_size_uses_the_blocks_limit)
 {
     const uint32_t laterLimit{2000};
-    CXFieldHistory history(m_node.chainman->Settings().GenesisBlock());
-    history.Add(TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE, XFieldChange(XFieldMaxBlockSize(laterLimit), 100, uint256()));
+    const BlockVerificationRules genesisRules = *m_node.chainman->RulesToVerifyBlock(uint256());
+    // As after a MAXBLOCKSIZE change lowered the limit.
+    const BlockVerificationRules laterRules(150, laterLimit, genesisRules.AggregatePubKey(), genesisRules.ScriptFlags());
 
     CMutableTransaction coinbase;
     coinbase.vin.resize(1);
@@ -308,7 +309,7 @@ BOOST_AUTO_TEST_CASE(checkblock_tx_size_uses_block_height_limit)
     bigTx.vout[0].scriptPubKey = CScript() << OP_TRUE;
 
     CValidationState txState;
-    BOOST_CHECK(!CheckTransaction(CTransaction(bigTx), txState, history.GetCurrentMaxBlockSize()));
+    BOOST_CHECK(!CheckTransaction(CTransaction(bigTx), txState, laterLimit));
     BOOST_CHECK_EQUAL(txState.GetRejectReason(), "bad-txns-oversize");
 
     CBlock block;
@@ -316,16 +317,12 @@ BOOST_AUTO_TEST_CASE(checkblock_tx_size_uses_block_height_limit)
     block.vtx.push_back(MakeTransactionRef(coinbase));
     block.vtx.push_back(MakeTransactionRef(bigTx));
 
-    CBlockIndex at50;
-    at50.nHeight = 50;
     CValidationState state;
-    const bool ok = CheckBlock(block, state, m_node.chainman->RulesAt(at50, history), false, false);
+    const bool ok = CheckBlock(block, state, genesisRules, false, false);
     BOOST_CHECK_MESSAGE(ok, FormatStateMessage(state));
 
-    CBlockIndex at150;
-    at150.nHeight = 150;
     CValidationState laterState;
-    BOOST_CHECK(!CheckBlock(block, laterState, m_node.chainman->RulesAt(at150, history), false, false));
+    BOOST_CHECK(!CheckBlock(block, laterState, laterRules, false, false));
     BOOST_CHECK_EQUAL(laterState.GetRejectReason(), "bad-blk-length");
 }
 

@@ -20,7 +20,7 @@
 #include <tinyformat.h>
 #include <script/standard.h>
 #include <stdio.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 
 static const int CONTINUE_EXECUTION=-1;
 
@@ -110,7 +110,7 @@ static int generateGenesis(CPubKey aggpubkey, CKey& privatekey, long long blockT
     CBlock genesis { createGenesisBlock(aggpubkey, privatekey, blockTime, payToAddress) };
 
     // check validity against the genesis block's own rules
-    const HeightDerivedConsensusRules consensusAtHeight(0, ConsensusConstants::MAX_BLOCK_SIZE, aggpubkey, SCRIPT_VERIFY_NONE);
+    const BlockVerificationRules consensusAtHeight(0, ConsensusConstants::MAX_BLOCK_SIZE, aggpubkey, SCRIPT_VERIFY_NONE);
     CValidationState state;
     bool fCheckProof = privatekey.IsValid();
     if(!CheckBlock(genesis, state, consensusAtHeight, fCheckProof)) {

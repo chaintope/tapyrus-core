@@ -64,9 +64,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <tapyrusmodes.h>
-#include <xfieldhistory.h>
-#include <xfieldhistorymap.h>
-#include <tempxfieldhistory.h>
+#include <xfieldindex.h>
 #include <verifydb.h>
 #include <file_io.h>
 
@@ -427,15 +425,13 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, 
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     RenameThread("tapyrus-loadblk");
     ScheduleBatchPriority();
-    CTempXFieldHistory tempXFieldHistory(chainman.XFieldHistory());
 
     {
     CImportingNow imp{chainman.GetBlockFileManager()};
-    std::vector<XFieldAggpubkey> xFieldList;
 
     // -reindex
     BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    if (chainman.ShouldWipeBlockTree()) {
+    if (chainman.IsReindexing()) {
         // To avoid ending up in a situation without genesis block, initialize it:
         chainman.ActiveChainstate().LoadGenesisBlock();
 
@@ -448,7 +444,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, 
             if (!file)
                 break; // This error is logged in OpenBlockFile
             LogPrintf("Reindexing block file blk%05u.dat...\n", (unsigned int)nFile);
-            chainman.LoadExternalBlockFile(file, &pos, &tempXFieldHistory);
+            chainman.LoadExternalBlockFile(file, &pos);
             nFile++;
         }
         {
@@ -466,7 +462,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, 
         if (file) {
             fs::path pathBootstrapOld = FederationParams().Paths().BootstrapOldFile();
             LogPrintf("Importing bootstrap.dat...\n");
-            chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
+            chainman.LoadExternalBlockFile(file);
             RenameOver(pathBootstrap, pathBootstrapOld);
         } else {
             LogPrintf("Warning: Could not open bootstrap file %s\n", pathBootstrap.string());
@@ -478,7 +474,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, 
         FILE *file = fsbridge::fopen(path, "rb");
         if (file) {
             LogPrintf("Importing blocks file %s...\n", path.string());
-            chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
+            chainman.LoadExternalBlockFile(file);
         } else {
             LogPrintf("Warning: Could not open blocks file %s\n", path.string());
         }
@@ -490,20 +486,6 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, 
         LogPrintf("Failed to connect best block (%s)\n", FormatStateMessage(state));
         StartShutdown();
         return;
-    }
-
-    if (chainman.GetOptions().fReloadXField) {
-        // Rebuild the persisted xfield list from the active chain only.
-        // tempXFieldHistory was populated from all processed blocks including orphans;
-        // after ActivateBestChain the chain's CXFieldHistory only contains active-chain entries.
-        CXFieldHistory& xfieldHistory = chainman.XFieldHistory();
-        for (const auto& type : XFIELDTYPES_INIT_LIST) {
-            XFieldChangeList changes = xfieldHistory.GetListCopy(type);
-            if (!changes.empty()) {
-                LOCK(cs_main);
-                blockIndex.DB().RewriteXField(changes);
-            }
-        }
     }
 
     if (stop_after_block_import) {
@@ -836,7 +818,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     //Read genesis block from file now - we are sure that data dir exists.
     try {
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), FederationParams().Mode(), FederationParams().NetworkId()));
-        chainman.InitXFieldHistory();
+        chainman.InitXFieldIndex();
     } catch (const std::exception& e) {
         return InitError(e.what());
     }
@@ -1002,7 +984,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     bool fLoaded = false;
     while (!fLoaded && !ShutdownRequested()) {
         // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
-        const bool wipeBlockTree = chainman.ShouldWipeBlockTree();
+        const bool wipeBlockTree = chainman.IsReindexing();
         std::string strLoadError;
 
         uiInterface.InitMessage(_("Loading block index..."));
@@ -1057,10 +1039,6 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 if (!chainman.IsReindexing() && !chainman.ActiveChainstate().LoadGenesisBlock()) {
                     strLoadError = _("Error initializing block database");
                     break;
-                } else {
-                    // Initialize xfieldHistory here as it is not initialized
-                    // when genesis block is loaded from the file during reindex
-                    chainman.InitXFieldHistory();
                 }
 
                 // At this point we're either in reindex or we've loaded a useful
@@ -1109,18 +1087,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         break;
                     }
                 }
-                // Step 7a: Load Xfield data from db
-                CXFieldHistory& xFieldHistory = chainman.XFieldHistory();
-                for(auto x : XFIELDTYPES_INIT_LIST)
-                {
-                    const char key = xFieldHistory.DBKey(x);
-                    XFieldChangeListWrapper xFieldListDB(key);
-                    blockIndex.DB().ReadXField(key, xFieldListDB);
-                    for(auto &XFieldDB:xFieldListDB)
-                        xFieldHistory.Add(x, XFieldDB);
-                }
-
-                // Step 7b: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
+                // Step 7a: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
                 // The set lives in the same LevelDB as the UTXO state, so it is automatically
                 // wiped by -reindex or -reindex-chainstate (both construct CCoinsViewDB with
                 // fWipe=true).  ConnectBlock then rebuilds both stores as blocks are reconnected.
@@ -1195,8 +1162,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
     // The block size limit that caps -maxstandardtxsize is known only now. With -reindex the
-    // xfield history holds only the genesis entries here, so this checks the genesis limit.
-    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.RulesLatest().MaxBlockSize());
+    // tip is still genesis here, so this checks the genesis limit.
+    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.XFieldIndex().GetCurrentMaxBlockSize());
     if (!standardSizeError.empty()) {
         return InitError(standardSizeError);
     }

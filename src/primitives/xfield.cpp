@@ -16,13 +16,6 @@ inline std::string XFieldMaxBlockSize::ToString() const {
     return std::to_string(data);
 }
 
-template <typename T>
-bool GetXFieldValueFrom(XFieldData& xfieldValue, T& value) {
-    value = std::get<T>(xfieldValue);
-    // Convert character digit to integer without locale dependency
-    return (value.BLOCKTREE_DB_KEY - '0') == static_cast<int>(GetXFieldTypeFrom(xfieldValue));
-}
-
 std::string CXField::ToString() const {
     std::stringstream s;
     s << strprintf("CXField(xfieldType=%d, xfieldValue={%s})\n",
@@ -34,6 +27,19 @@ bool CXField::IsValid() const {
     return ::IsValid(this->xfieldType)
         && std::visit(XFieldValidityVisitor(), this->xfieldValue)
         && GetXFieldTypeFrom(this->xfieldValue) == this->xfieldType;
+}
+
+char GetXFieldDBKey(const XFieldData& xfieldValue) {
+    switch(GetXFieldTypeFrom(xfieldValue))
+    {
+        case TAPYRUS_XFIELDTYPES::AGGPUBKEY:
+            return XFieldAggPubKey::BLOCKTREE_DB_KEY;
+        case TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE:
+            return XFieldMaxBlockSize::BLOCKTREE_DB_KEY;
+        case TAPYRUS_XFIELDTYPES::NONE:
+        default:
+            return '\0';
+    }
 }
 
 std::string XFieldDataToString(const XFieldData &xfieldValue) {
@@ -50,25 +56,13 @@ std::string XFieldDataToString(const XFieldData &xfieldValue) {
 }
 
 
-char GetXFieldDBKey(const XFieldData& xfieldValue) {
-    switch(GetXFieldTypeFrom(xfieldValue))
-    {
-        case TAPYRUS_XFIELDTYPES::AGGPUBKEY:
-            return std::get<XFieldAggPubKey>(xfieldValue).BLOCKTREE_DB_KEY;
-        case TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE:
-            return std::get<XFieldMaxBlockSize>(xfieldValue).BLOCKTREE_DB_KEY;
-        case TAPYRUS_XFIELDTYPES::NONE:
-        default:
-            return '\0';
-    }
-}
-
 void BadXFieldException::constructMessage(TAPYRUS_XFIELDTYPES type, XFieldData xfieldValue) {
-    std::ostringstream oss;
+    // The types as numbers; a uint8_t would be written as a character.
+    const std::string typeNumber = std::to_string(static_cast<int>(type));
     if (unknown) {
-        oss << "Upgrade node. Unknown xfield found in block. Node cannot sync to the blockchain with xfieldType=" << (uint8_t)type << std::endl;
+        message = "Upgrade node. Unknown xfield found in block. Node cannot sync to the blockchain with xfieldType=" + typeNumber;
     } else {
-        oss << "Type and data mismatch in CXField. xfieldType=" << (uint8_t)type <<"  expected =" << (uint8_t)GetXFieldTypeFrom(xfieldValue) << std::endl;
+        message = "Type and data mismatch in CXField. xfieldType=" + typeNumber
+                + " expected=" + std::to_string(static_cast<int>(GetXFieldTypeFrom(xfieldValue)));
     }
-    message = oss.str();
 }

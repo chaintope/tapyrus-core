@@ -22,7 +22,6 @@
 #include <chain.h>
 #include <blockindex.h>
 #include <diskblockpos.h>
-#include <xfieldhistorymap.h>
 #include <txmempool.h>
 #include <chainstate.h>
 
@@ -45,8 +44,7 @@ class CScriptCheck;
 class ValidationCache;
 class CTxMemPool;
 class CValidationState;
-class HeightDerivedConsensusRules;
-struct XFieldChange;
+class BlockVerificationRules;
 
 struct LockPoints;
 

@@ -288,10 +288,8 @@ target_link_libraries(tapyrus_netbase
 
 # Scripting/consensus-adjacent state shared by different executables and
 # libraries: keys, keystores, script signing/standardness/solvability,
-# coins, pstt, the xfield history class, output-type classification, and
-# reading genesis.dat (genesisfile.cpp). xfieldhistory sits here -- not in tapyrus_chainstate
-# -- because federationparams.cpp (tapyrus_global, a lower layer) already
-# depends on it; its own consumers span every layer above this one.
+# coins, pstt, output-type classification, and reading genesis.dat
+# (genesisfile.cpp).
 add_library(tapyrus_scripting STATIC EXCLUDE_FROM_ALL
   coins.cpp
   coinsviewcache.cpp
@@ -303,7 +301,6 @@ add_library(tapyrus_scripting STATIC EXCLUDE_FROM_ALL
   script/ismine.cpp
   script/sign.cpp
   script/standard.cpp
-  xfieldhistory.cpp
 )
 target_link_libraries(tapyrus_scripting
   PUBLIC
@@ -378,6 +375,7 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   validationinterface.cpp
   verificationprogress.cpp
   verifydb.cpp
+  xfieldindex.cpp
 )
 target_link_libraries(tapyrus_chainstate
   PUBLIC

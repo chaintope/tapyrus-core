@@ -37,13 +37,6 @@ extern UniValue dumpwallet(const JSONRPCRequest& request);
 extern UniValue importwallet(const JSONRPCRequest& request);
 extern UniValue generate(const JSONRPCRequest& request);
 
-//! Declared a friend of BlockIndexMap; defined here so that only the tests build it.
-CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
-{
-    return block_index.InsertBlockIndex(hash);
-}
-
 BOOST_FIXTURE_TEST_SUITE(wallet_tests, WalletTestingSetup)
 
 static void AddKey(CWallet& wallet, const CKey& key)

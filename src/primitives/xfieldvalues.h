@@ -21,9 +21,9 @@
  * TO add a new xField :
  * 1. Add new type in TAPYRUS_XFIELDTYPES, XFIELDTYPES_INIT_LIST and IsValid
  * 2. Add new class to represent the xfieldValue with all methods defined in XFieldEmpty
- * 3. Update the serialization in XFieldChange, XFieldChangeListWrapper and CXField
- * 4. Update string conversion in XFieldDataToString, GetXFieldNameForRpc and GetXFieldDBKey
- * 5. Add its initialization to CXFieldHistory::Init
+ * 3. Update the serialization in CXField
+ * 4. Update string conversion in XFieldDataToString and GetXFieldNameForRpc
+ * 5. Add its genesis value to CXFieldIndex
  * 6. Add code to verify the property represented by the new xfield during block validation
  */
 
@@ -45,7 +45,7 @@ inline bool IsValid(TAPYRUS_XFIELDTYPES type) {
         || type == TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE;
 }
 
-// This list does not include NONE. IT is used to initialize and loop throught xfieldHistory
+// This list does not include NONE. It is used to loop through the xfield types
 static const std::initializer_list<TAPYRUS_XFIELDTYPES> XFIELDTYPES_INIT_LIST
 {
     TAPYRUS_XFIELDTYPES::AGGPUBKEY,
@@ -55,16 +55,13 @@ static const std::initializer_list<TAPYRUS_XFIELDTYPES> XFIELDTYPES_INIT_LIST
 /*
  * Following classes represent the XFIELD Values
  * One Value type is associated with one TAPYRUS_XFIELDTYPES
- * The association is enforced using
- * GetXFieldTypeFrom
- * GetXFieldValueFrom
+ * The association is enforced using GetXFieldTypeFrom
  *
  */
 
 // TAPYRUS_XFIELDTYPES::NONE
 class XFieldEmpty {
 public:
-    static constexpr char BLOCKTREE_DB_KEY = '0';//unnused key to pass compilation
     XFieldEmpty(){};
     inline bool IsValid() const { return true; }
     inline std::string ToString() const { return ""; }
@@ -75,6 +72,7 @@ public:
 class XFieldAggPubKey {
 public:
     std::vector<unsigned char> data;
+    //! Key of the change records earlier versions kept in the block tree database.
     static constexpr char BLOCKTREE_DB_KEY = '1';
     explicit XFieldAggPubKey():data() { }
     XFieldAggPubKey(const std::vector<unsigned char>& dataIn):data(dataIn.begin(), dataIn.end()){};
@@ -104,6 +102,7 @@ public:
 class XFieldMaxBlockSize {
 public:
     uint32_t data;
+    //! Key of the change records earlier versions kept in the block tree database.
     static constexpr char BLOCKTREE_DB_KEY = '2';
     explicit XFieldMaxBlockSize():data() { }
     XFieldMaxBlockSize(uint32_t dataIn):data(dataIn) { }
@@ -162,12 +161,5 @@ public:
 private:
     void constructMessage(TAPYRUS_XFIELDTYPES type, XFieldData xfieldValue);
 };
-
-/*
- * This method defines the association between TAPYRUS_XFIELDTYPES and XFieldData classes
- */
-
-template <typename T>
-bool GetXFieldValueFrom(XFieldData& xfieldValue, T& value);
 
 #endif // TAPYRUS_PRIMITIVES_XFIELDVALUES_H
