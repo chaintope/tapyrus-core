@@ -5,6 +5,7 @@
 #include <zmq/zmqrpc.h>
 
 #include <rpc/server.h>
+#include <nodecontext.h>
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
 #include <zmq/zmqabstractnotifier.h>
@@ -37,8 +38,8 @@ UniValue getzmqnotifications(const JSONRPCRequest& request)
     }
 
     UniValue result(UniValue::VARR);
-    if (g_zmq_notification_interface != nullptr) {
-        for (const auto* n : g_zmq_notification_interface->GetActiveNotifiers()) {
+    if (request.context.zmq) {
+        for (const auto* n : request.context.zmq->GetActiveNotifiers()) {
             UniValue obj(UniValue::VOBJ);
             obj.pushKV("type", n->GetType());
             obj.pushKV("address", n->GetAddress());

@@ -9,18 +9,22 @@
 #include <nodeargsmanager.h>
 
 #include <blockfilemanager.h>
+#include <blockimporter.h>
 #include <cachesettings.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
 #include <clientversion.h>
+#include <connman.h>
 #include <consensusconstants.h>
 #include <federationparams.h>
 #include <filesystempaths.h>
 #include <httpserver.h>
+#include <httpservermanager.h>
 #include <localaddress.h>
 #include <logging.h>
 #include <miner.h>
 #include <net.h>
+#include <net_processing.h>
 #include <netbase.h>
 #include <networkselection.h>
 #include <policy/policysettings.h>
@@ -89,7 +93,8 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
             "(default: 0 = disable pruning blocks, 1 = allow manual pruning via RPC, >=%u = automatically prune block files to stay under the specified target size in MiB)", BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024), false, OptionsCategory::OPTIONS);
     AddArg("-reindex", "Rebuild chain state and block index from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
     AddArg("-reindex-chainstate", "Rebuild chain state from the currently indexed blocks", false, OptionsCategory::OPTIONS);
-    AddArg("-reloadxfield", "Rebuild xfield change list in blocktree db from xfield in block headers from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
+    // Deprecated: the xfield changes are rebuilt from the block headers at every start-up.
+    hidden_args.emplace_back("-reloadxfield");
 #ifndef WIN32
     AddArg("-sysperms", "Create new files with system default permissions, instead of umask 077 (only effective with disabled wallet functionality)", false, OptionsCategory::OPTIONS);
 #else
@@ -155,7 +160,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-checkpoints", strprintf("Disable expensive verification for known chain history (default: %u)", DEFAULT_CHECKPOINTS_ENABLED), true, OptionsCategory::DEBUG_TEST);
     AddArg("-deprecatedrpc=<method>", "Allows deprecated RPC method(s) to be used", true, OptionsCategory::DEBUG_TEST);
     AddArg("-dropmessagestest=<n>", "Randomly drop 1 of every <n> network messages", true, OptionsCategory::DEBUG_TEST);
-    AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT), true, OptionsCategory::DEBUG_TEST);
+    AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", BlockImporter::DEFAULT_STOP_AFTER_IMPORT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-stopatheight", strprintf("Stop running after reaching the given height in the main chain (default: %u)", DEFAULT_STOPATHEIGHT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-limitancestorcount=<n>", strprintf("Do not accept transactions if number of in-mempool ancestors is <n> or more (default: %u)", DEFAULT_ANCESTOR_LIMIT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-limitancestorsize=<n>", strprintf("Do not accept transactions whose size with all in-mempool ancestors exceeds <n> kilobytes (default: %u)", DEFAULT_ANCESTOR_SIZE_LIMIT), true, OptionsCategory::DEBUG_TEST);
@@ -210,7 +215,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-blockfeatures=<n>", "Override block features to test forking scenarios", true, OptionsCategory::BLOCK_CREATION);
     AddArg("-blockmaxsize=<n>", strprintf("Set maximum block size in bytes (default: %d)", DEFAULT_BLOCK_MAX_SIZE), false, OptionsCategory::BLOCK_CREATION);
 
-    AddArg("-rest", strprintf("Accept public REST requests (default: %u)", DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
+    AddArg("-rest", strprintf("Accept public REST requests (default: %u)", HTTPServerManager::DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
     AddArg("-rpcallowip=<ip>", "Allow JSON-RPC connections from specified source. Valid for <ip> are a single IP (e.g. 1.2.3.4 or 2001:db8::1), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24 or 2001:db8::/32). This option can be specified multiple times", false, OptionsCategory::RPC);
     AddArg("-rpcauth=<userpw>", "Username and hashed password for JSON-RPC connections. The field <userpw> comes in the format: <USERNAME>:<SALT>$<HASH>. A canonical python script is included in share/rpcauth. The client then connects normally using the rpcuser=<USERNAME>/rpcpassword=<PASSWORD> pair of arguments. This option can be specified multiple times", false, OptionsCategory::RPC);
     AddArg("-rpcbind=<addr>[:port]", "Bind to given address to listen for JSON-RPC connections. This option is ignored unless -rpcallowip is also passed. Port is optional and overrides -rpcport. Use [host]:port notation for IPv6. This option can be specified multiple times (default: 127.0.0.1 and ::1 i.e., localhost, or if -rpcallowip has been specified, 0.0.0.0 and :: i.e., all addresses)", false, OptionsCategory::RPC);
@@ -245,82 +250,59 @@ bool NodeArgsManager::SelectNetwork(std::string& error)
     return NetworkSelection::Select(*this, error);
 }
 
-bool NodeArgsManager::ParseFeeRate(const std::string& name, CAmount defaultFee, CFeeRate& fee_rate, std::string& error) const
+CFeeRate NodeArgsManager::ParseFeeRate(const std::string& name, CAmount default_fee) const
 {
-    if (!IsArgSet("-" + name)) {
-        fee_rate = CFeeRate(defaultFee);
-        return true;
-    }
+    if (!IsArgSet("-" + name)) return CFeeRate(default_fee);
     CAmount n = 0;
-    if (!ParseMoney(GetArg("-" + name, ""), n)) {
-        error = AmountErrMsg(name.c_str(), GetArg("-" + name, ""));
-        return false;
-    }
-    fee_rate = CFeeRate(n);
-    return true;
+    if (!ParseMoney(GetArg("-" + name, ""), n)) throw OptionsError(AmountErrMsg(name.c_str(), GetArg("-" + name, "")));
+    return CFeeRate(n);
 }
 
-bool NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incrementalRelayFee, CFeeRate& min_relay_tx_fee, std::string& error) const
+CFeeRate NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incremental_relay_fee) const
 {
-    if (IsArgSet("-minrelaytxfee")) {
-        // High fee check is done when the wallet is created
-        return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE, min_relay_tx_fee, error);
-    }
-    min_relay_tx_fee = CFeeRate(DEFAULT_MIN_RELAY_TX_FEE);
-    if (incrementalRelayFee > min_relay_tx_fee) {
+    // High fee check is done when the wallet is created
+    if (IsArgSet("-minrelaytxfee")) return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE);
+    const CFeeRate min_relay_tx_fee(DEFAULT_MIN_RELAY_TX_FEE);
+    if (incremental_relay_fee > min_relay_tx_fee) {
         // Allow only setting incrementalRelayFee to control both
-        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incrementalRelayFee.ToString());
-        min_relay_tx_fee = incrementalRelayFee;
+        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incremental_relay_fee.ToString());
+        return incremental_relay_fee;
     }
-    return true;
+    return min_relay_tx_fee;
 }
 
-bool NodeArgsManager::ParseMaxTxFee(const CFeeRate& minRelayTxFee, CAmount& max_tx_fee, std::string& error) const
+CAmount NodeArgsManager::ParseMaxTxFee(const CFeeRate& min_relay_tx_fee) const
 {
-    if (!IsArgSet("-maxtxfee")) {
-        max_tx_fee = DEFAULT_TRANSACTION_MAXFEE;
-        return true;
-    }
-    if (!ParseMoney(GetArg("-maxtxfee", ""), max_tx_fee)) {
-        error = AmountErrMsg("maxtxfee", GetArg("-maxtxfee", ""));
-        return false;
-    }
+    if (!IsArgSet("-maxtxfee")) return DEFAULT_TRANSACTION_MAXFEE;
+    CAmount max_tx_fee = 0;
+    if (!ParseMoney(GetArg("-maxtxfee", ""), max_tx_fee)) throw OptionsError(AmountErrMsg("maxtxfee", GetArg("-maxtxfee", "")));
     // A lower limit would leave transactions stuck below the relay fee.
-    if (CFeeRate(max_tx_fee, 1000) < minRelayTxFee) {
-        error = strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
-                          GetArg("-maxtxfee", ""), minRelayTxFee.ToString());
-        return false;
+    if (CFeeRate(max_tx_fee, 1000) < min_relay_tx_fee) {
+        throw OptionsError(strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
+                                     GetArg("-maxtxfee", ""), min_relay_tx_fee.ToString()));
     }
-    return true;
+    return max_tx_fee;
 }
 
-bool NodeArgsManager::ParseMaxDatacarrierBytes(uint32_t& max_datacarrier_bytes, std::string& error) const
+uint32_t NodeArgsManager::ParseMaxDatacarrierBytes() const
 {
     const int64_t nArg = GetArg("-datacarriersize", MAX_OP_RETURN_RELAY);
-    if (nArg < 0) {
-        error = _("-datacarriersize cannot be configured with a negative value.");
-        return false;
-    }
-    if (nArg > std::numeric_limits<uint32_t>::max()) {
-        error = _("-datacarriersize must be less than 4294967296.");
-        return false;
-    }
-    max_datacarrier_bytes = static_cast<uint32_t>(nArg);
-    return true;
+    if (nArg < 0) throw OptionsError(_("-datacarriersize cannot be configured with a negative value."));
+    if (nArg > std::numeric_limits<uint32_t>::max()) throw OptionsError(_("-datacarriersize must be less than 4294967296."));
+    return static_cast<uint32_t>(nArg);
 }
 
-bool NodeArgsManager::ParseAcceptNonStdTxn(bool& accept_non_std_txn, std::string& error) const
+bool NodeArgsManager::ParseAcceptNonStdTxn() const
 {
 #ifdef DEBUG
-    accept_non_std_txn = GetBoolArg("-acceptnonstdtxn", false);
+    const bool accept_non_std_txn = GetBoolArg("-acceptnonstdtxn", false);
     if (GetChainMode() == TAPYRUS_OP_MODE::PROD && accept_non_std_txn) {
-        error = strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD));
-        return false;
+        throw OptionsError(strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD)));
     }
+    return accept_non_std_txn;
 #else
-    accept_non_std_txn = false;
+    return false;
 #endif
-    return true;
 }
 
 bool NodeArgsManager::ParseEnableReplacement() const
@@ -337,41 +319,36 @@ bool NodeArgsManager::ParseEnableReplacement() const
 }
 
 template <typename T>
-bool NodeArgsManager::ParseInRange(const std::string& name, int64_t defaultValue, int64_t min, int64_t max, T& value, std::string& error) const
+T NodeArgsManager::ParseInRange(const std::string& name, int64_t default_value, int64_t min, int64_t max) const
 {
-    const int64_t arg = GetArg("-" + name, defaultValue);
-    if (arg < min || arg > max) {
-        error = strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max);
-        return false;
-    }
-    value = static_cast<T>(arg);
-    return true;
+    const int64_t arg = GetArg("-" + name, default_value);
+    if (arg < min || arg > max) throw OptionsError(strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max));
+    return static_cast<T>(arg);
 }
 
-bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::string& error) const
+PolicySettings::Options NodeArgsManager::BuildPolicyOptions() const
 {
     constexpr int64_t UINT32_LIMIT{std::numeric_limits<uint32_t>::max()};
-    if (!ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE, options.incrementalRelayFee, error) ||
-        !ParseMinRelayTxFee(options.incrementalRelayFee, options.minRelayTxFee, error) ||
-        // Feerate used to define dust. Shouldn't be changed lightly as old
-        // implementations may inadvertently create non-standard transactions
-        !ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE, options.dustRelayFee, error) ||
-        !ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE, options.blockMinTxFee, error) ||
-        !ParseMaxTxFee(options.minRelayTxFee, options.maxTxFee, error) ||
-        !ParseInRange("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT, options.bytesPerSigOp, error) ||
-        !ParseMaxDatacarrierBytes(options.maxDatacarrierBytes, error) ||
-        !ParseAcceptNonStdTxn(options.acceptNonStdTxn, error) ||
-        !ParseInRange("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT, options.maxOrphanTxSize, error) ||
-        !ParseInRange("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT, options.maxStandardTxSize, error) ||
-        !ParseInRange("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize, options.minStandardTxSize, error) ||
-        !ParseInRange("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT, options.maxScriptSigSize, error) ||
-        !ParseInRange("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG, options.maxBareMultisigKeys, error) ||
-        !ParseInRange("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT, options.maxP2shSigOps, error) ||
-        !ParseInRange("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT, options.maxReplacementCandidates, error) ||
-        !ParseInRange("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT, options.orphanExpiry, error) ||
-        !ParseInRange("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT, options.maxPackageCount, error)) {
-        return false;
-    }
+    PolicySettings::Options options;
+    options.incrementalRelayFee = ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE);
+    options.minRelayTxFee = ParseMinRelayTxFee(options.incrementalRelayFee);
+    // Feerate used to define dust. Shouldn't be changed lightly as old
+    // implementations may inadvertently create non-standard transactions
+    options.dustRelayFee = ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE);
+    options.blockMinTxFee = ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE);
+    options.maxTxFee = ParseMaxTxFee(options.minRelayTxFee);
+    options.bytesPerSigOp = ParseInRange<uint32_t>("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT);
+    options.maxDatacarrierBytes = ParseMaxDatacarrierBytes();
+    options.acceptNonStdTxn = ParseAcceptNonStdTxn();
+    options.maxOrphanTxSize = ParseInRange<uint32_t>("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT);
+    options.maxStandardTxSize = ParseInRange<uint32_t>("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT);
+    options.minStandardTxSize = ParseInRange<uint32_t>("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize);
+    options.maxScriptSigSize = ParseInRange<uint32_t>("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT);
+    options.maxBareMultisigKeys = ParseInRange<uint32_t>("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG);
+    options.maxP2shSigOps = ParseInRange<uint32_t>("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT);
+    options.maxReplacementCandidates = ParseInRange<uint32_t>("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT);
+    options.orphanExpiry = ParseInRange<int64_t>("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT);
+    options.maxPackageCount = ParseInRange<uint32_t>("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT);
     options.acceptDatacarrier = GetBoolArg("-datacarrier", options.acceptDatacarrier);
     options.acceptMultipleDatacarrier = GetBoolArg("-datacarriermultiple", options.acceptMultipleDatacarrier);
     options.enableReplacement = ParseEnableReplacement();
@@ -391,7 +368,7 @@ bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::
         options.blockFeatures = static_cast<int32_t>(GetArg("-blockfeatures", ConsensusConstants::TAPYRUS_BLOCK_FEATURES));
     }
     options.printPriority = GetBoolArg("-printpriority", options.printPriority);
-    return true;
+    return options;
 }
 
 CacheSettings::Options NodeArgsManager::BuildCacheOptions() const
@@ -420,7 +397,6 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_
 {
     ChainstateManager::Options options;
     options.fReindexChainState = GetBoolArg("-reindex-chainstate", options.fReindexChainState);
-    options.fReloadXField = GetBoolArg("-reloadxfield", options.fReloadXField);
     options.fCheckBlockIndex = GetBoolArg("-checkblockindex", default_consistency_checks);
     options.fCheckpointsEnabled = GetBoolArg("-checkpoints", options.fCheckpointsEnabled);
     options.hashAssumeValid = uint256S(GetArg("-assumevalid", ""));
@@ -626,6 +602,9 @@ bool NodeArgsManager::CheckParameters(std::string& error) const
     if (IsArgSet("-blockminsize"))
         InitWarning("Unsupported argument -blockminsize ignored.");
 
+    if (GetBoolArg("-reloadxfield", false))
+        InitWarning(_("Deprecated argument -reloadxfield ignored: the xfield changes are rebuilt from the block headers at every start-up."));
+
     if (!GetBoolArg("-dnsseed", true) && IsArgSet("-addseeder")) {
         error = "DNS seeding is disabled. But DNS seeders are configured in -addseeder.";
         return false;
@@ -688,8 +667,15 @@ NotificationHub::Options NodeArgsManager::BuildNotificationOptions() const
 NodeArgsManager::ConnectionLimits NodeArgsManager::BuildConnectionLimits() const
 {
     ConnectionLimits limits;
-    limits.max_connections = GetArg("-maxconnections", DEFAULT_MAX_PEER_CONNECTIONS);
-    limits.binds = GetArgs("-bind").size() + GetArgs("-whitebind").size();
+    limits.user_max_connections = GetArg("-maxconnections", DEFAULT_MAX_PEER_CONNECTIONS);
+    // Make sure enough file descriptors are available
+    const int32_t nBind = static_cast<int32_t>(std::max<uint64_t>(GetArgs("-bind").size() + GetArgs("-whitebind").size(), 1));
+    // Trim requested connection counts, to fit into system limitations
+    // <int> in std::min<int>(...) to work around FreeBSD compilation issue described in #2695
+    int32_t max_connections = std::max(std::min<int>(std::max(limits.user_max_connections, 0), FD_SETSIZE - nBind - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS), 0);
+    limits.available_fds = RaiseFileDescriptorLimit(max_connections + MIN_CORE_FILEDESCRIPTORS + MAX_ADDNODE_CONNECTIONS);
+    if (limits.available_fds < MIN_CORE_FILEDESCRIPTORS) throw OptionsError(_("Not enough file descriptors available."));
+    limits.max_connections = std::min(limits.available_fds - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS, max_connections);
     return limits;
 }
 
@@ -762,15 +748,11 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     options.discover = GetBoolArg("-discover", options.discover);
     options.relay_txes = !GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY);
     options.addrman_test = GetBoolArg("-addrmantest", options.addrman_test);
-    options.peer_bloom_filters = GetBoolArg("-peerbloomfilters", options.peer_bloom_filters);
-    options.upnp = GetBoolArg("-upnp", options.upnp);
     options.connect_timeout = GetArg("-timeout", options.connect_timeout);
     if (options.connect_timeout <= 0)
         options.connect_timeout = DEFAULT_CONNECT_TIMEOUT;
 
-    if (!ParseInRange("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max(), options.listen_port, error)) {
-        return false;
-    }
+    options.listen_port = ParseInRange<uint16_t>("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAddr : GetArgs("-externalip")) {
         CService addrLocal;
         if (Lookup(strAddr.c_str(), addrLocal, options.listen_port, options.name_lookup) && addrLocal.IsValid()) {
@@ -781,103 +763,97 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
         }
     }
 
-    options.peerman.ban_score = GetArg("-banscore", options.peerman.ban_score);
-    if (IsArgSet("-dropmessagestest")) {
-        options.peerman.drop_messages_ratio = GetArg("-dropmessagestest", 0);
+    return true;
+}
+
+CConnman::Options NodeArgsManager::BuildConnmanOptions() const
+{
+    CConnman::Options options;
+    options.nLocalServices = LocalServices();
+    options.nMaxConnections = BuildConnectionLimits().max_connections;
+    options.nMaxOutbound = std::min(MAX_OUTBOUND_CONNECTIONS, options.nMaxConnections);
+    options.nMaxAddnode = MAX_ADDNODE_CONNECTIONS;
+    options.nMaxFeeler = 1;
+    options.nSendBufferMaxSize = 1000 * GetArg("-maxsendbuffer", DEFAULT_MAXSENDBUFFER);
+    options.nReceiveFloodSize = 1000 * GetArg("-maxreceivebuffer", DEFAULT_MAXRECEIVEBUFFER);
+    options.nMaxOutboundTimeframe = MAX_UPLOAD_TIMEFRAME;
+    // unlimited unless -maxuploadtarget is set
+    options.nMaxOutboundLimit = IsArgSet("-maxuploadtarget") ? GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET) * 1024 * 1024 : 0;
+    options.vSeedNodes = GetArgs("-seednode");
+    // Initiate outbound connections unless connect=0
+    options.m_use_addrman_outgoing = !IsArgSet("-connect");
+    options.m_added_nodes = GetArgs("-addnode");
+    options.default_ban_time = GetArg("-bantime", options.default_ban_time);
+    options.dns_seed = GetBoolArg("-dnsseed", options.dns_seed);
+    options.force_dns_seed = GetBoolArg("-forcednsseed", options.force_dns_seed);
+    options.upnp = GetBoolArg("-upnp", DEFAULT_UPNP);
+    if (!options.m_use_addrman_outgoing) {
+        const std::vector<std::string> connect = GetArgs("-connect");
+        if (connect.size() != 1 || connect[0] != "0") options.m_specified_outgoing = connect;
     }
 
-    CConnman::Options& connOptions = options.connman;
-    connOptions.nSendBufferMaxSize = 1000*GetArg("-maxsendbuffer", DEFAULT_MAXSENDBUFFER);
-    connOptions.nReceiveFloodSize = 1000*GetArg("-maxreceivebuffer", DEFAULT_MAXRECEIVEBUFFER);
-    connOptions.m_added_nodes = GetArgs("-addnode");
-    connOptions.nMaxOutboundTimeframe = MAX_UPLOAD_TIMEFRAME;
-    //unlimited unless -maxuploadtarget is set
-    connOptions.nMaxOutboundLimit = 0;
-    if (IsArgSet("-maxuploadtarget")) {
-        connOptions.nMaxOutboundLimit = GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET)*1024*1024;
-    }
-    connOptions.default_ban_time = GetArg("-bantime", connOptions.default_ban_time);
-    connOptions.dns_seed = GetBoolArg("-dnsseed", connOptions.dns_seed);
-    connOptions.force_dns_seed = GetBoolArg("-forcednsseed", connOptions.force_dns_seed);
+    const bool listen = GetBoolArg("-listen", DEFAULT_LISTEN);
+    const bool name_lookup = GetBoolArg("-dns", DEFAULT_NAME_LOOKUP);
+    const uint16_t listen_port = ParseInRange<uint16_t>("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max());
 
     // An int64_t sum, so -port=65535 leaves no default onion port rather than wrapping to 0.
-    const int64_t default_onion_port = int64_t{options.listen_port} + 1;
-    const std::string no_default_onion_port = strprintf(_("-port=%u leaves no port for an onion bind at the P2P port + 1. Give the onion bind its own port with -bind=<addr>:<port>=onion."), options.listen_port);
+    const int64_t default_onion_port = int64_t{listen_port} + 1;
+    const std::string no_default_onion_port = strprintf(_("-port=%u leaves no port for an onion bind at the P2P port + 1. Give the onion bind its own port with -bind=<addr>:<port>=onion."), listen_port);
     for (const std::string& strBind : GetArgs("-bind")) {
         CService addrBind;
         const size_t suffix_pos = strBind.rfind('=');
         if (suffix_pos == std::string::npos) {
-            if (!Lookup(strBind.c_str(), addrBind, options.listen_port, false)) {
-                error = ResolveErrMsg("bind", strBind);
-                return false;
-            }
-            connOptions.vBinds.push_back(addrBind);
+            if (!Lookup(strBind.c_str(), addrBind, listen_port, false)) throw OptionsError(ResolveErrMsg("bind", strBind));
+            options.vBinds.push_back(addrBind);
         } else if (strBind.substr(suffix_pos + 1) == "onion") {
-            if (!Lookup(strBind.substr(0, suffix_pos).c_str(), addrBind, 0, false)) {
-                error = ResolveErrMsg("bind", strBind);
-                return false;
-            }
+            if (!Lookup(strBind.substr(0, suffix_pos).c_str(), addrBind, 0, false)) throw OptionsError(ResolveErrMsg("bind", strBind));
             if (addrBind.GetPort() == 0) {
-                if (options.listen && default_onion_port > 65535) {
-                    error = no_default_onion_port;
-                    return false;
-                }
+                if (listen && default_onion_port > 65535) throw OptionsError(no_default_onion_port);
                 addrBind = CService(addrBind, static_cast<uint16_t>(default_onion_port));
             }
-            connOptions.onion_binds.push_back(addrBind);
+            options.onion_binds.push_back(addrBind);
         } else {
-            error = ResolveErrMsg("bind", strBind);
-            return false;
+            throw OptionsError(ResolveErrMsg("bind", strBind));
         }
     }
     for (const std::string& strBind : GetArgs("-whitebind")) {
         CService addrBind;
-        if (!Lookup(strBind.c_str(), addrBind, 0, false)) {
-            error = ResolveErrMsg("whitebind", strBind);
-            return false;
-        }
-        if (addrBind.GetPort() == 0) {
-            error = strprintf(_("Need to specify a port with -whitebind: '%s'"), strBind);
-            return false;
-        }
-        connOptions.vWhiteBinds.push_back(addrBind);
+        if (!Lookup(strBind.c_str(), addrBind, 0, false)) throw OptionsError(ResolveErrMsg("whitebind", strBind));
+        if (addrBind.GetPort() == 0) throw OptionsError(strprintf(_("Need to specify a port with -whitebind: '%s'"), strBind));
+        options.vWhiteBinds.push_back(addrBind);
     }
-    connOptions.bind_on_any = GetArgs("-bind").empty() && GetArgs("-whitebind").empty();
+    options.bind_on_any = GetArgs("-bind").empty() && GetArgs("-whitebind").empty();
 
     // Tor forwards the onion service to the first onion bind. With no onion bind and no -bind, listen
     // for Tor on loopback at the P2P port + 1, so Tor inbound peers never share a port with clearnet ones.
     const bool listen_onion = GetBoolArg("-listenonion", DEFAULT_LISTEN_ONION);
-    CService onion_service_target;
-    bool onion_target_is_clearnet{false};
-    if (!connOptions.onion_binds.empty()) {
-        onion_service_target = connOptions.onion_binds.front();
-    } else if (!connOptions.vBinds.empty()) {
-        onion_service_target = connOptions.vBinds.front();
-        onion_target_is_clearnet = true;
+    CService service_target;
+    bool target_is_clearnet{false};
+    if (!options.onion_binds.empty()) {
+        service_target = options.onion_binds.front();
+    } else if (!options.vBinds.empty()) {
+        service_target = options.vBinds.front();
+        target_is_clearnet = true;
         if (listen_onion) {
-            InitWarning(strprintf(_("No onion bind is given, so the Tor onion service forwards to the clearnet listener %s and its peers are not tagged as Tor. Add -bind=<addr>=onion to listen for them separately."), onion_service_target.ToStringIPPort()));
+            InitWarning(strprintf(_("No onion bind is given, so the Tor onion service forwards to the clearnet listener %s and its peers are not tagged as Tor. Add -bind=<addr>=onion to listen for them separately."), service_target.ToStringIPPort()));
         }
     } else {
-        if (options.listen && default_onion_port > 65535) {
-            error = no_default_onion_port;
-            return false;
-        }
+        if (listen && default_onion_port > 65535) throw OptionsError(no_default_onion_port);
         struct in_addr loopback;
         loopback.s_addr = htonl(INADDR_LOOPBACK);
-        onion_service_target = CService(loopback, static_cast<uint16_t>(default_onion_port));
-        connOptions.onion_binds.push_back(onion_service_target);
+        service_target = CService(loopback, static_cast<uint16_t>(default_onion_port));
+        options.onion_binds.push_back(service_target);
     }
-    if (listen_onion) connOptions.onion_service_target = onion_service_target;
+    if (listen_onion) options.onion_service_target = service_target;
 
-    if (options.listen) {
-        if (connOptions.vBinds.empty() && !connOptions.bind_on_any) {
+    if (listen) {
+        if (options.vBinds.empty() && !options.bind_on_any) {
             InitWarning(_("Every -bind is an onion bind, so clearnet peers can connect only to a -whitebind. Add -bind=<addr> to listen for them."));
         }
         // On some platforms both binds succeed, and clearnet peers on the shared port are then tagged as Tor.
-        for (const CService& onion_bind : connOptions.onion_binds) {
-            if (const CService* clearnet_bind = connOptions.FindClearnetBindOnPort(onion_bind)) {
-                error = strprintf(_("The onion bind %s shares its port with the clearnet bind %s. Give the onion bind its own port."), onion_bind.ToStringIPPort(), clearnet_bind->ToStringIPPort());
-                return false;
+        for (const CService& onion_bind : options.onion_binds) {
+            if (const CService* clearnet_bind = options.FindClearnetBindOnPort(onion_bind)) {
+                throw OptionsError(strprintf(_("The onion bind %s shares its port with the clearnet bind %s. Give the onion bind its own port."), onion_bind.ToStringIPPort(), clearnet_bind->ToStringIPPort()));
             }
         }
     }
@@ -885,44 +861,33 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     for (const auto& net : GetArgs("-whitelist")) {
         CSubNet subnet;
         LookupSubNet(net.c_str(), subnet);
-        if (!subnet.IsValid()) {
-            error = strprintf(_("Invalid netmask specified in -whitelist: '%s'"), net);
-            return false;
-        }
-        connOptions.vWhitelistedRange.push_back(subnet);
+        if (!subnet.IsValid()) throw OptionsError(strprintf(_("Invalid netmask specified in -whitelist: '%s'"), net));
+        options.vWhitelistedRange.push_back(subnet);
     }
 
-    TorControlOptions tor_control;
-    tor_control.control = GetArg("-torcontrol", tor_control.control);
-    tor_control.password = GetArg("-torpassword", tor_control.password);
-    tor_control.onion_proxy_given = !onionArg.empty();
-    tor_control.service_target = onion_service_target;
+    TorControlOptions tor;
+    tor.control = GetArg("-torcontrol", tor.control);
+    tor.password = GetArg("-torpassword", tor.password);
+    tor.onion_proxy_given = !GetArg("-onion", "").empty();
+    tor.service_target = service_target;
 
     // Tor connects to the node from its own address, so a -whitelist range covering it whitelists Tor
     // peers that arrive on a clearnet port. Refuse when -listenonion forwards to one; otherwise only a
     // Tor service set up by hand in torrc can, so only log it, as a common -whitelist=127.0.0.1 hits this on every start.
-    if (options.listen) {
-        std::vector<CNetAddr> tor_addrs;
-        // The proxies init sets: -proxy for IPv4, and -onion, or else -proxy, for onion addresses.
-        if (options.proxy) tor_addrs.push_back(options.proxy->proxy);
-        if (options.onion_proxy) {
-            tor_addrs.push_back(options.onion_proxy->proxy);
-        } else if (options.proxy) {
-            tor_addrs.push_back(options.proxy->proxy);
-        }
+    if (listen) {
+        std::vector<CNetAddr> tor_addrs{ProxyAddresses(name_lookup)};
         if (listen_onion) {
             tor_addrs.push_back(LookupNumeric("127.0.0.1"));
             tor_addrs.push_back(LookupNumeric("::1"));
             CService tor_control_addr;
-            if (Lookup(tor_control.control.c_str(), tor_control_addr, 9051, options.name_lookup)) {
+            if (Lookup(tor.control.c_str(), tor_control_addr, 9051, name_lookup)) {
                 tor_addrs.push_back(tor_control_addr);
             }
         }
         for (const CNetAddr& tor_addr : tor_addrs) {
-            if (const CSubNet* range = connOptions.FindWhitelistedRange(tor_addr)) {
-                if (listen_onion && onion_target_is_clearnet) {
-                    error = strprintf(_("-whitelist=%s covers %s, an address Tor inbound peers can connect from, and the onion service forwards to the clearnet listener %s, so they would be whitelisted. Add an onion bind with -bind=<addr>=onion, narrow the range, or use -listenonion=0."), range->ToString(), tor_addr.ToString(), onion_service_target.ToStringIPPort());
-                    return false;
+            if (const CSubNet* range = options.FindWhitelistedRange(tor_addr)) {
+                if (listen_onion && target_is_clearnet) {
+                    throw OptionsError(strprintf(_("-whitelist=%s covers %s, an address Tor inbound peers can connect from, and the onion service forwards to the clearnet listener %s, so they would be whitelisted. Add an onion bind with -bind=<addr>=onion, narrow the range, or use -listenonion=0."), range->ToString(), tor_addr.ToString(), service_target.ToStringIPPort()));
                 }
                 LogPrintf("Warning: -whitelist=%s covers %s, an address Tor inbound peers can connect from. Peers on the onion bind are never whitelisted, so an onion service set up in torrc must forward to the onion bind, not to a clearnet port.\n", range->ToString(), tor_addr.ToString());
                 break;
@@ -931,23 +896,59 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     }
 
     if (listen_onion) {
-        if (connOptions.onion_binds.size() > 1) {
-            InitWarning(strprintf(_("More than one onion bind address is provided. Using %s for the automatically created Tor onion service."), onion_service_target.ToStringIPPort()));
+        if (options.onion_binds.size() > 1) {
+            InitWarning(strprintf(_("More than one onion bind address is provided. Using %s for the automatically created Tor onion service."), service_target.ToStringIPPort()));
         }
-        options.tor_control = tor_control;
+        options.tor_control = tor;
     }
+    return options;
+}
 
-    connOptions.vSeedNodes = GetArgs("-seednode");
-
-    // Initiate outbound connections unless connect=0
-    connOptions.m_use_addrman_outgoing = !IsArgSet("-connect");
-    if (!connOptions.m_use_addrman_outgoing) {
-        const auto connect = GetArgs("-connect");
-        if (connect.size() != 1 || connect[0] != "0") {
-            connOptions.m_specified_outgoing = connect;
-        }
+PeerManager::Options NodeArgsManager::BuildPeerManagerOptions() const
+{
+    PeerManager::Options options;
+    options.ban_score = GetArg("-banscore", options.ban_score);
+    if (IsArgSet("-dropmessagestest")) {
+        options.drop_messages_ratio = GetArg("-dropmessagestest", 0);
     }
-    return true;
+    return options;
+}
+
+ServiceFlags NodeArgsManager::LocalServices() const
+{
+    ServiceFlags services{ServiceFlags(NODE_NETWORK | NODE_NETWORK_LIMITED)};
+    if (GetBoolArg("-peerbloomfilters", DEFAULT_PEERBLOOMFILTERS)) services = ServiceFlags(services | NODE_BLOOM);
+    // A pruning node cannot serve the whole chain; the blockstore itself is pruned at step 10.
+    if (GetArg("-prune", 0) != 0) {
+        LogPrintf("Unsetting NODE_NETWORK on prune mode\n");
+        services = ServiceFlags(services & ~NODE_NETWORK);
+    }
+    return services;
+}
+
+std::vector<CNetAddr> NodeArgsManager::ProxyAddresses(bool name_lookup) const
+{
+    std::string error;
+    std::optional<proxyType> proxy;
+    const std::string proxy_arg = GetArg("-proxy", "");
+    if (proxy_arg != "" && proxy_arg != "0") {
+        proxy = ParseProxy("proxy", proxy_arg, name_lookup, error);
+        if (!proxy) throw OptionsError(error);
+    }
+    std::optional<proxyType> onion_proxy;
+    const std::string onion_arg = GetArg("-onion", "");
+    if (onion_arg != "" && onion_arg != "0") {
+        onion_proxy = ParseProxy("onion", onion_arg, name_lookup, error);
+        if (!onion_proxy) throw OptionsError(error);
+    }
+    std::vector<CNetAddr> addrs;
+    if (proxy) addrs.push_back(proxy->proxy);
+    if (onion_proxy) {
+        addrs.push_back(onion_proxy->proxy);
+    } else if (proxy) {
+        addrs.push_back(proxy->proxy);
+    }
+    return addrs;
 }
 
 std::string NodeArgsManager::ResolveErrMsg(const char* const optname, const std::string& strBind) const
@@ -955,29 +956,28 @@ std::string NodeArgsManager::ResolveErrMsg(const char* const optname, const std:
     return strprintf(_("Cannot resolve -%s address: '%s'"), optname, strBind);
 }
 
-bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) const
+NodeArgsManager::RPCOptions NodeArgsManager::BuildRPCOptions() const
 {
+    RPCOptions options;
     options.server = GetBoolArg("-server", options.server);
-    options.rest = GetBoolArg("-rest", options.rest);
     // The GUI's RPC console runs RPCs without the server.
     options.rpc.deprecated_rpcs = GetArgs("-deprecatedrpc");
-    // The rest only matters, and is only checked, when the server runs.
-    if (!options.server) return true;
+    return options;
+}
 
-    if (GetBoolArg("-rpcssl", false)) {
-        error = "SSL mode for RPC (-rpcssl) is no longer supported.";
-        return false;
-    }
+HTTPServerManager::Options NodeArgsManager::BuildHTTPServerOptions() const
+{
+    if (GetBoolArg("-rpcssl", false)) throw OptionsError("SSL mode for RPC (-rpcssl) is no longer supported.");
+    HTTPServerManager::Options options;
+    options.rest = GetBoolArg("-rest", options.rest);
+
     HTTPServerOptions& http = options.http;
-    if (!ParseInRange("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max(), http.port, error)) {
-        return false;
-    }
+    http.port = ParseInRange<uint16_t>("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAllow : GetArgs("-rpcallowip")) {
         CSubNet subnet;
         LookupSubNet(strAllow.c_str(), subnet);
         if (!subnet.IsValid()) {
-            error = strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow);
-            return false;
+            throw OptionsError(strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow));
         }
         http.allow_subnets.push_back(subnet);
     }
@@ -992,7 +992,7 @@ bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) c
     http_rpc.auth = GetArgs("-rpcauth");
     http_rpc.whitelist = GetArgs("-rpcwhitelist");
     http_rpc.whitelist_default = GetBoolArg("-rpcwhitelistdefault", IsArgSet("-rpcwhitelist"));
-    return true;
+    return options;
 }
 
 CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
@@ -1078,10 +1078,27 @@ NodeArgsManager::StartupOptions NodeArgsManager::BuildStartupOptions() const
     }
     options.reindex = GetBoolArg("-reindex", options.reindex);
     options.txindex = GetBoolArg("-txindex", options.txindex);
+    options.block_notify = GetArg("-blocknotify", options.block_notify);
+    return options;
+}
+
+BlockImporter::Options NodeArgsManager::BuildBlockImportOptions() const
+{
+    BlockImporter::Options options;
     for (const std::string& file : GetArgs("-loadblock")) {
         options.load_blocks.push_back(file);
     }
-    options.stop_after_block_import = GetBoolArg("-stopafterblockimport", options.stop_after_block_import);
-    options.block_notify = GetArg("-blocknotify", options.block_notify);
+    options.stop_after_import = GetBoolArg("-stopafterblockimport", options.stop_after_import);
+    options.persist_mempool = GetBoolArg("-persistmempool", options.persist_mempool);
+    options.bootstrap_file = FederationParams().Paths().BootstrapFile();
+    options.bootstrap_old_file = FederationParams().Paths().BootstrapOldFile();
+    return options;
+}
+
+ChainServicesManager::Options NodeArgsManager::BuildChainServicesOptions() const
+{
+    ChainServicesManager::Options options;
+    options.txindex = GetBoolArg("-txindex", options.txindex);
+    options.txindex_cache_size = static_cast<uint64_t>(CacheSettings(*this).nTxIndexCache);
     return options;
 }

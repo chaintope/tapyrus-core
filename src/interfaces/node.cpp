@@ -18,7 +18,6 @@
 #include <net.h>
 #include <connman.h>
 #include <netnode.h>
-#include <mapport.h>
 #include <net_processing.h>
 #include <nodecontext.h>
 #include <netaddress.h>
@@ -94,12 +93,7 @@ public:
     bool shutdownRequested() override { return ShutdownRequested(); }
     void mapPort(bool use_upnp) override
     {
-        if (use_upnp) {
-            StartMapPort();
-        } else {
-            InterruptMapPort();
-            StopMapPort();
-        }
+        if (m_context.connman) m_context.connman->MapPort(use_upnp);
     }
     bool getProxy(Network net, proxyType& proxy_info) override { return GetProxy(net, proxy_info); }
     size_t getNodeCount(CConnman::NumConnections flags) override

@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chainservicesmanager.h>
 #include <chainstate.h>
 #include <chainstatemanager.h>
 #include <core_io.h>
@@ -559,7 +560,7 @@ static UniValue savemempool(const JSONRPCRequest& request)
     }
 
     assert(request.context.mempool);
-    if (!request.context.mempool_loaded) {
+    if (!request.context.chain_services || !request.context.chain_services->IsMempoolLoaded()) {
         throw JSONRPCError(RPC_MISC_ERROR, "The mempool was not loaded yet");
     }
 

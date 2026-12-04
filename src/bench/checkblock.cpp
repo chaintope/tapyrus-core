@@ -6,6 +6,7 @@
 
 #include <chainparams.h>
 #include <chainstatemanager.h>
+#include <validationinterface.h>
 #include <checkblock.h>
 #include <consensussettings.h>
 #include <federationparams.h>
@@ -46,9 +47,10 @@ static void DeserializeAndCheckBlockTest(benchmark::State& state)
     stream.write(&a, 1); // Prevent compaction
 
     const auto chainParams = CreateChainParams(TAPYRUS_OP_MODE::PROD);
-    ChainstateManager chainman;
+    CMainSignals signals;
+    ChainstateManager chainman(signals);
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
-    chainman.InitXFieldHistory();
+    chainman.InitXFieldIndex();
 
     while (state.KeepRunning()) {
         CBlock block; // Note that CBlock caches its checked state, so we need to recreate it here
@@ -56,7 +58,8 @@ static void DeserializeAndCheckBlockTest(benchmark::State& state)
         assert(stream.Rewind(sizeof(block_bench::block413567)));
 
         CValidationState validationState;
-        assert(CheckBlock(block, validationState, chainman.RulesLatest()));
+        // The block's parent is not indexed: it is checked with the genesis values.
+        assert(CheckBlock(block, validationState, *chainman.RulesToVerifyBlock(uint256())));
     }
 }
 

@@ -15,7 +15,7 @@
 #include <vector>
 
 class CTxMemPool;
-class HeightDerivedConsensusRules;
+class BlockVerificationRules;
 
 class PartiallyDownloadedBlock {
 protected:
@@ -29,7 +29,7 @@ public:
     // extra_txn is a list of extra transactions to look at, in <hash, reference> form
     ReadStatus InitData(const CBlockHeaderAndShortTxIDs& cmpctblock, const std::vector<std::pair<uint256, CTransactionRef>>& extra_txn, uint32_t max_block_size);
     bool IsTxAvailable(size_t index) const;
-    ReadStatus FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, const HeightDerivedConsensusRules& consensusAtHeight);
+    ReadStatus FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, const BlockVerificationRules& consensusAtHeight);
 };
 
 #endif // TAPYRUS_PARTIALLYDOWNLOADEDBLOCK_H

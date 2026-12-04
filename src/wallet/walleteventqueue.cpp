@@ -6,6 +6,7 @@
 
 #include <chain.h>
 #include <cs_main.h>
+#include <interfaces/chain.h>
 #include <primitives/block.h>
 #include <reverselock.h>
 #include <sync.h>
@@ -19,29 +20,30 @@ WalletEventQueue::~WalletEventQueue()
     Stop();
 }
 
-void WalletEventQueue::Start()
+void WalletEventQueue::Start(interfaces::Chain& chain)
 {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         assert(!m_running && !m_thread.joinable());
         m_stop = false;
         m_running = true;
-        m_subscribed = true;
     }
     m_thread = std::thread(&TraceThread, "wallet", [this] { ThreadMain(); });
-    RegisterValidationInterface(this);
+    std::unique_ptr<interfaces::Handler> handler = chain.handleNotifications(*this);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_handler = std::move(handler);
 }
 
 void WalletEventQueue::Stop()
 {
-    bool subscribed;
+    std::unique_ptr<interfaces::Handler> handler;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        subscribed = m_subscribed;
-        m_subscribed = false;
+        handler = std::move(m_handler);
         m_stop = true;
     }
-    if (subscribed) UnregisterValidationInterface(this);
+    // Unsubscribes outside m_mutex: a callback running on the scheduler thread may be waiting for it.
+    handler.reset();
     m_cond.notify_all();
     if (m_thread.joinable()) m_thread.join();
 

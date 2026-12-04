@@ -10,7 +10,6 @@
 #include <hash.h>
 #include <consensusconstants.h>
 #include <utilstrencodings.h>
-#include <xfieldhistory.h>
 
 
 CMerkleBlock::CMerkleBlock(const CBlock& block, CBloomFilter* filter, const std::set<uint256>* txids)

@@ -22,7 +22,7 @@ class CValidationState;
 
 /**
  * The consensus rules that need the chain or the coins, which are given as arguments.
- * The rules that need only a block's HeightDerivedConsensusRules are in tapyrus_consensus.
+ * The rules that need only a block's BlockVerificationRules are in tapyrus_consensus.
  * Holds nothing, so its methods are static.
  */
 class ContextualConsensusRules

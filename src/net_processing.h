@@ -49,12 +49,22 @@ static const bool DEFAULT_PEERBLOOMFILTERS = true;
 
 class PeerManager final : public CValidationInterface, public NetEventsInterface {
 public:
-    /** Read once from tapyrus.conf and the command line at start-up, by NodeArgsManager. */
+    /** Read once from tapyrus.conf and the command line at start-up. */
     struct Options {
         //! -banscore: a peer whose misbehavior reaches it is disconnected and discouraged.
         int32_t ban_score{DEFAULT_BANSCORE_THRESHOLD};
         //! -dropmessagestest: for testing, drop one received message in this many; unset never.
         std::optional<int64_t> drop_messages_ratio;
+    };
+
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        virtual Options BuildPeerManagerOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
     };
 
 private:
@@ -64,9 +74,18 @@ private:
     ChainstateManager& m_chainman;
     //! Transactions peers send are accepted into it and relayed from it.
     CTxMemPool& m_mempool;
+    //! Set while subscribed to the validation signals.
+    bool m_started{false};
 
 public:
-    PeerManager(const Options& options, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications);
+    PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications);
+    //! Unsubscribes, if Stop() has not.
+    ~PeerManager();
+
+    //! Subscribes to the chain manager's validation signals.
+    void Start();
+    //! Unsubscribes; safe to call again.
+    void Stop();
 
     /**
      * Overridden from CValidationInterface.

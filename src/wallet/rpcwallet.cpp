@@ -43,7 +43,6 @@
 #include <wallet/walletmessages.h>
 #include <federationparams.h>
 #include <walletinitinterface.h>
-#include <xfieldhistory.h>
 
 #include <stdexcept>
 #include <stdint.h>

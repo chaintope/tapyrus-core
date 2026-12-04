@@ -25,9 +25,7 @@
 #endif
 
 #if USE_UPNP
-static CThreadInterrupt g_upnp_interrupt;
-static std::thread g_upnp_thread;
-static void ThreadMapPort()
+void PortMapper::ThreadMapPort()
 {
     if (!IsReachable(NET_IPV4)) {
         LogPrintf("UPnP: skipping port mapping — UPnP IGD only discovers IPv4 external addresses and the node has no IPv4 reachability\n");
@@ -87,7 +85,7 @@ static void ThreadMapPort()
             else
                 LogPrintf("UPnP Port Mapping successful.\n");
         }
-        while(g_upnp_interrupt.sleep_for(std::chrono::minutes(20)));
+        while(m_interrupt.sleep_for(std::chrono::minutes(20)));
 
         r = UPNP_DeletePortMapping(urls.controlURL, data.first.servicetype, port.c_str(), "TCP", 0);
         LogPrintf("UPNP_DeletePortMapping() returned: %d\n", r);
@@ -101,40 +99,46 @@ static void ThreadMapPort()
     }
 }
 
-void StartMapPort()
+void PortMapper::Start()
 {
-    if (!g_upnp_thread.joinable()) {
-        assert(!g_upnp_interrupt);
-        g_upnp_thread = std::thread((std::bind(&TraceThread, "upnp", &ThreadMapPort)));
+    if (!m_thread.joinable()) {
+        assert(!m_interrupt);
+        m_thread = std::thread(&TraceThread, "upnp", [this] { ThreadMapPort(); });
     }
 }
 
-void InterruptMapPort()
+void PortMapper::Interrupt()
 {
-    if(g_upnp_thread.joinable()) {
-        g_upnp_interrupt();
+    if(m_thread.joinable()) {
+        m_interrupt();
     }
 }
 
-void StopMapPort()
+void PortMapper::Stop()
 {
-    if(g_upnp_thread.joinable()) {
-        g_upnp_thread.join();
-        g_upnp_interrupt.reset();
+    if(m_thread.joinable()) {
+        m_thread.join();
+        m_interrupt.reset();
     }
 }
 
 #else
-void StartMapPort()
+void PortMapper::Start()
 {
     // Intentionally left blank.
 }
-void InterruptMapPort()
+void PortMapper::Interrupt()
 {
     // Intentionally left blank.
 }
-void StopMapPort()
+void PortMapper::Stop()
 {
     // Intentionally left blank.
 }
 #endif
+
+PortMapper::~PortMapper()
+{
+    Interrupt();
+    Stop();
+}
