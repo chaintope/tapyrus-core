@@ -70,8 +70,8 @@
 #   tapyrus_types       -- tapyrus_crypto
 #
 # tapyrus_rpc links tapyrus_wallet, one-directionally: wallet/rpcwallet.cpp,
-# wallet/rpcdump.cpp and WalletInit (wallet/init.cpp) compile into tapyrus_rpc,
-# not tapyrus_wallet, since WalletInit registers the wallet RPCs.
+# wallet/rpcdump.cpp and WalletManager (wallet/walletmanager.cpp) compile into
+# tapyrus_rpc, not tapyrus_wallet, since WalletManager registers the wallet RPCs.
 
 include(AddWindowsResources)
 
@@ -288,10 +288,8 @@ target_link_libraries(tapyrus_netbase
 
 # Scripting/consensus-adjacent state shared by different executables and
 # libraries: keys, keystores, script signing/standardness/solvability,
-# coins, pstt, the xfield history class, output-type classification, and
-# reading genesis.dat (genesisfile.cpp). xfieldhistory sits here -- not in tapyrus_chainstate
-# -- because federationparams.cpp (tapyrus_global, a lower layer) already
-# depends on it; its own consumers span every layer above this one.
+# coins, pstt, output-type classification, and reading genesis.dat
+# (genesisfile.cpp).
 add_library(tapyrus_scripting STATIC EXCLUDE_FROM_ALL
   coins.cpp
   coinsviewcache.cpp
@@ -303,7 +301,6 @@ add_library(tapyrus_scripting STATIC EXCLUDE_FROM_ALL
   script/ismine.cpp
   script/sign.cpp
   script/standard.cpp
-  xfieldhistory.cpp
 )
 target_link_libraries(tapyrus_scripting
   PUBLIC
@@ -369,6 +366,9 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   policy/rbf.cpp
   precomputedcolordata.cpp
   script/sigcache.cpp
+  blockimporter.cpp
+  chainservicesmanager.cpp
+  signalsmanager.cpp
   transactioncolorchecker.cpp
   txdb.cpp
   txmempool.cpp
@@ -378,6 +378,7 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   validationinterface.cpp
   verificationprogress.cpp
   verifydb.cpp
+  xfieldindex.cpp
 )
 target_link_libraries(tapyrus_chainstate
   PUBLIC
@@ -447,12 +448,13 @@ if(ENABLE_WALLET)
 endif()
 
 # JSON-RPC and REST server functionality used by `tapyrusd` and
-# `tapyrus-qt`. The wallet RPCs and WalletInit compile here, not into
-# tapyrus_wallet: WalletInit registers the wallet RPCs, and the wallet RPCs
-# load wallets through WalletInit.
+# `tapyrus-qt`. The wallet RPCs and WalletManager compile here, not into
+# tapyrus_wallet: WalletManager registers the wallet RPCs, and the wallet RPCs
+# load wallets through WalletManager.
 set(TAPYRUS_RPC_SOURCES
   httprpc.cpp
   httpserver.cpp
+  httpservermanager.cpp
   rest.cpp
   rpc/blockchain.cpp
   rpc/mempool.cpp
@@ -467,7 +469,7 @@ set(TAPYRUS_RPC_SOURCES
 )
 if(ENABLE_WALLET)
   list(APPEND TAPYRUS_RPC_SOURCES
-    wallet/init.cpp
+    wallet/walletmanager.cpp
     wallet/rpcdump.cpp
     wallet/rpcwallet.cpp
   )

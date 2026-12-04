@@ -51,12 +51,6 @@ public:
     virtual void Sync() = 0;
 };
 
-bool AddWallet(const std::shared_ptr<CWallet>& wallet);
-bool RemoveWallet(const std::shared_ptr<CWallet>& wallet);
-bool HasWallets();
-std::vector<std::shared_ptr<CWallet>> GetWallets();
-std::shared_ptr<CWallet> GetWallet(const std::string& name);
-
 //! -paytxfee default
 constexpr CAmount DEFAULT_PAY_TX_FEE = 0;
 //! -fallbackfee default
@@ -844,9 +838,9 @@ public:
     unsigned int nMasterKeyMaxID = 0;
 
     /** Construct wallet with specified name and database implementation. chain is the node it
-     *  reads from and submits to, null when it runs without one; it must outlive the wallet. */
-    CWallet(interfaces::Chain* chain, std::string name, std::unique_ptr<WalletDatabase> database)
-        : m_chain(chain), m_name(std::move(name)), database(std::move(database))
+     *  reads from and submits to, null when it runs without one; it and options must outlive the wallet. */
+    CWallet(interfaces::Chain* chain, const WalletOptions& options, std::string name, std::unique_ptr<WalletDatabase> database)
+        : m_chain(chain), m_name(std::move(name)), database(std::move(database)), m_options(options)
     {
     }
 
@@ -1065,8 +1059,8 @@ public:
     bool DummySignInput(CTxIn &tx_in, const CTxOut &txout, bool use_max_sig = false) const;
 
     CFeeRate m_pay_tx_fee{DEFAULT_PAY_TX_FEE};
-    //! What CreateWalletFromFile loaded the wallet with; the defaults for a wallet made otherwise.
-    WalletOptions m_options;
+    //! Its WalletManager's options, or for a wallet made without one, its creator's.
+    const WalletOptions& m_options;
     //! LoadWallet found a transaction record it could not read, so the wallet rescans unless -rescan says otherwise.
     bool m_bad_tx_record{false};
     unsigned int m_confirm_target{DEFAULT_TX_CONFIRM_TARGET};
@@ -1215,7 +1209,8 @@ public:
     bool MarkReplaced(const uint256& originalHash, const uint256& newHash);
 
     //! Verify wallet naming and perform salvage on the wallet if required; salvaged is set when a corrupt file was salvaged
-    static bool Verify(std::string wallet_file, bool salvage_wallet, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged);
+    //! A salvage recovers the keys into a scratch wallet built with options.
+    static bool Verify(std::string wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged);
 
     /* Initializes the wallet, returns a new CWallet instance or a null pointer in case of an error */
     static std::shared_ptr<CWallet> CreateWalletFromFile(interfaces::Chain* chain, WalletEvents& events, const std::string& name, const fs::path& path, const WalletOptions& options, uint64_t wallet_creation_flags = 0);

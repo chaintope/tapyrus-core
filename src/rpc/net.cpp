@@ -403,8 +403,8 @@ static UniValue getnettotals(const JSONRPCRequest& request)
     outboundLimit.pushKV("timeframe", connman.GetMaxOutboundTimeframe());
     outboundLimit.pushKV("target", connman.GetMaxOutboundTarget());
     ChainstateManager& chainman = EnsureChainman(request.context);
-    outboundLimit.pushKV("target_reached", connman.OutboundTargetReached(false, chainman.XFieldHistory().GetCurrentMaxBlockSize()));
-    outboundLimit.pushKV("serve_historical_blocks", !connman.OutboundTargetReached(true, chainman.XFieldHistory().GetCurrentMaxBlockSize()));
+    outboundLimit.pushKV("target_reached", connman.OutboundTargetReached(false, chainman.XFieldIndex().GetCurrentMaxBlockSize()));
+    outboundLimit.pushKV("serve_historical_blocks", !connman.OutboundTargetReached(true, chainman.XFieldIndex().GetCurrentMaxBlockSize()));
     outboundLimit.pushKV("bytes_left_in_cycle", connman.GetOutboundTargetBytesLeft());
     outboundLimit.pushKV("time_left_in_cycle", connman.GetMaxOutboundTimeLeftInCycle());
     obj.pushKV("uploadtarget", outboundLimit);

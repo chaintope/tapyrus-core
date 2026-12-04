@@ -12,6 +12,7 @@
 #include <key.h>
 
 #include <list>
+#include <memory>
 #include <stdint.h>
 #include <string>
 #include <utility>
@@ -248,7 +249,7 @@ private:
     WalletDatabase& m_database;
 };
 
-//! Compacts BDB state so that wallet.dat is self-contained (if there are changes)
-void MaybeCompactWalletDB();
+//! Compacts BDB state of wallets so that each wallet.dat is self-contained (if there are changes)
+void MaybeCompactWalletDB(const std::vector<std::shared_ptr<CWallet>>& wallets);
 
 #endif // BITCOIN_WALLET_WALLETDB_H

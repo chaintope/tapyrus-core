@@ -25,7 +25,7 @@ class CBlockIndex;
 class CBlockUndo;
 class CValidationState;
 class ChainNotifications;
-class HeightDerivedConsensusRules;
+class BlockVerificationRules;
 
 /**
  * Owns the block and undo files (blk?????.dat and rev?????.dat), as Bitcoin
@@ -97,9 +97,9 @@ public:
     void FlushBlockFile(bool fFinalize = false);
 
     /** Functions for disk access for blocks */
-    bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const HeightDerivedConsensusRules& consensusAtHeight) const;
+    bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const BlockVerificationRules& consensusAtHeight) const;
     /** consensusAtHeight are the rules at pindex's height, which the header is checked against. */
-    bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const HeightDerivedConsensusRules& consensusAtHeight) const;
+    bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const BlockVerificationRules& consensusAtHeight) const;
     bool UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex* pindex, const CBlock& block) const;
 
     /** Open a block file (blk?????.dat) */

@@ -6,9 +6,10 @@
 #ifndef TAPYRUS_NODECONTEXT_H
 #define TAPYRUS_NODECONTEXT_H
 
+#include <tapyrus-config.h>
+
 #include <notificationhub.h>
 
-#include <atomic>
 #include <memory>
 
 class CBlockPolicyEstimator;
@@ -19,12 +20,22 @@ class CTxMemPool;
 class MempoolFeeListener;
 class PeerManager;
 struct PolicySettings;
+class ChainServicesManager;
+class HTTPServerManager;
+class TxIndex;
+class SignalsManager;
+class WalletManagerInterface;
+#if ENABLE_ZMQ
+class CZMQNotificationInterface;
+#endif
 
 /** The objects a running node owns, held in one place instead of globals.
  *  tapyrusd and tapyrus-qt create one and pass it to init, which fills it;
  *  RPC reaches it through the request context and the interfaces hold a
  *  reference. The pointer members are null until init creates them. */
 struct NodeContext {
+    //! The scheduler and the validation signals; first, as the components below subscribe to the signals.
+    std::unique_ptr<SignalsManager> signals;
     //! First, so the objects below that read it are destroyed before it.
     std::unique_ptr<const PolicySettings> policy;
     //! What the components publish to; keeps the warnings the GUI and RPC read.
@@ -42,16 +53,28 @@ struct NodeContext {
     //! The chain state; its chainstate refers to the mempool and it reports to
     //! notifications, so it comes after both and is destroyed before them.
     std::unique_ptr<ChainstateManager> chainman;
-    //! Set once the mempool has been loaded from disk (or loading was skipped);
-    //! until then it is not dumped at shutdown and savemempool refuses.
-    std::atomic_bool mempool_loaded{false};
+    //! The transaction index and the block import, which read chainman; after it, so destroyed first.
+    std::unique_ptr<ChainServicesManager> chain_services;
+#if ENABLE_ZMQ
+    //! Publishes the chain's events; reads blocks through chainman, so comes after it. Null when nothing is published.
+    std::unique_ptr<CZMQNotificationInterface> zmq;
+#endif
     std::unique_ptr<CConnman> connman;
     std::unique_ptr<PeerManager> peerman;
+    //! The loaded wallets; null without wallet support or with -disablewallet. Its chain
+    //! interface reads the members above, so it comes after them.
+    std::unique_ptr<WalletManagerInterface> wallet;
+    //! The HTTP, RPC and REST servers; null without -server. Their requests read
+    //! every member above, so it comes last and is destroyed first.
+    std::unique_ptr<HTTPServerManager> http_server;
 
     //! Declared here and defined in the .cpp, so this header needs only
     //! forward declarations of the pointer members' types.
     NodeContext();
     ~NodeContext();
+
+    //! Null without -txindex, or before init opens it.
+    TxIndex* GetTxIndex() const;
 };
 
 #endif // TAPYRUS_NODECONTEXT_H

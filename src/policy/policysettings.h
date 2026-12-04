@@ -106,7 +106,7 @@ static_assert(DEFAULT_ANCESTOR_LIMIT >= DEFAULT_MAX_PACKAGE_COUNT);
  */
 struct PolicySettings : PolicyConstants
 {
-    /** The policy options, which NodeArgsManager reads and checks; each field is the PolicySettings field of the same name. */
+    /** The policy options; each field is the PolicySettings field of the same name. */
     struct Options {
         CFeeRate incrementalRelayFee{DEFAULT_INCREMENTAL_RELAY_FEE};
         CFeeRate minRelayTxFee{DEFAULT_MIN_RELAY_TX_FEE};
@@ -143,7 +143,19 @@ struct PolicySettings : PolicyConstants
         bool printPriority{DEFAULT_PRINTPRIORITY};
     };
 
-    explicit PolicySettings(const Options& options);
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        //! @throws OptionsError for an invalid policy option.
+        virtual Options BuildPolicyOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
+    //! @throws OptionsError for an invalid policy option.
+    explicit PolicySettings(const OptionsBuilder& builder);
 
     /** The minimum feerate increase for mempool limiting and BIP 125 replacement. */
     const CFeeRate incrementalRelayFee;
@@ -212,6 +224,10 @@ struct PolicySettings : PolicyConstants
      * Checked once the chainstate has loaded, as the block size limit comes from it.
      */
     std::string CheckMinStandardTxSize(uint32_t max_block_size) const;
+
+private:
+    //! Each setting is the options' field of the same name.
+    explicit PolicySettings(const Options& options);
 };
 
 /**

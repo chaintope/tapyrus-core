@@ -44,50 +44,6 @@
 
 static const size_t OUTPUT_GROUP_MAX_ENTRIES = 10;
 
-static RecursiveMutex cs_wallets;
-static std::vector<std::shared_ptr<CWallet>> vpwallets GUARDED_BY(cs_wallets);
-
-bool AddWallet(const std::shared_ptr<CWallet>& wallet)
-{
-    LOCK(cs_wallets);
-    assert(wallet);
-    std::vector<std::shared_ptr<CWallet>>::const_iterator i = std::find(vpwallets.begin(), vpwallets.end(), wallet);
-    if (i != vpwallets.end()) return false;
-    vpwallets.push_back(wallet);
-    return true;
-}
-
-bool RemoveWallet(const std::shared_ptr<CWallet>& wallet)
-{
-    LOCK(cs_wallets);
-    assert(wallet);
-    std::vector<std::shared_ptr<CWallet>>::iterator i = std::find(vpwallets.begin(), vpwallets.end(), wallet);
-    if (i == vpwallets.end()) return false;
-    vpwallets.erase(i);
-    return true;
-}
-
-bool HasWallets()
-{
-    LOCK(cs_wallets);
-    return !vpwallets.empty();
-}
-
-std::vector<std::shared_ptr<CWallet>> GetWallets()
-{
-    LOCK(cs_wallets);
-    return vpwallets;
-}
-
-std::shared_ptr<CWallet> GetWallet(const std::string& name)
-{
-    LOCK(cs_wallets);
-    for (const std::shared_ptr<CWallet>& wallet : vpwallets) {
-        if (wallet->GetName() == name) return wallet;
-    }
-    return nullptr;
-}
-
 // Custom deleter for shared_ptr<CWallet>.
 static void ReleaseWallet(CWallet* wallet)
 {
@@ -4088,7 +4044,7 @@ void CWallet::MarkPreSplitKeys()
     }
 }
 
-bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged)
+bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged)
 {
     // Do some checking on wallet path. It should be either a:
     //
@@ -4096,7 +4052,6 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& 
     // 2. Path to an existing directory.
     // 3. Path to a symlink to a directory.
     // 4. For backwards compatibility, the name of a data file in -walletdir.
-    LOCK(cs_wallets);
     fs::path wallet_path = fs::path(FederationParams().Paths().WalletDir() / fs::path(wallet_file));
     fs::file_type path_type = fs::symlink_status(wallet_path).type();
     if (!(path_type == std::filesystem::file_type::not_found ||
@@ -4111,14 +4066,6 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& 
         return false;
     }
 
-    // Make sure that the wallet path doesn't clash with an existing wallet path
-    for (auto wallet : GetWallets()) {
-        if (fs::path(FederationParams().Paths().WalletDir() / wallet->GetName()) == wallet_path) {
-            error_string = strprintf("Error loading wallet %s. Duplicate -wallet filename specified.", wallet_file);
-            return false;
-        }
-    }
-
     try {
         if (!WalletBatch::VerifyEnvironment(wallet_path, error_string)) {
             return false;
@@ -4130,7 +4077,7 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, std::string& 
 
     if (salvage_wallet) {
         // Recover readable keypairs:
-        CWallet dummyWallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+        CWallet dummyWallet(nullptr, options, "dummy", WalletDatabase::CreateDummy());
         std::string backup_filename;
         if (!WalletBatch::Recover(wallet_path, (void *)&dummyWallet, WalletBatch::RecoverKeysOnlyFilter, backup_filename)) {
             return false;
@@ -4151,7 +4098,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     if (options.zap_wallet_txes) {
         uiInterface.InitMessage(_("Zapping all transactions from wallet..."));
 
-        std::unique_ptr<CWallet> tempWallet = MakeUnique<CWallet>(chain, name, WalletDatabase::Create(path));
+        std::unique_ptr<CWallet> tempWallet = MakeUnique<CWallet>(chain, options, name, WalletDatabase::Create(path));
         DBErrors nZapWalletRet = tempWallet->ZapWalletTx(vWtx);
         if (nZapWalletRet != DBErrors::LOAD_OK) {
             InitError(strprintf(_("Error loading %s: Wallet corrupted"), walletFile));
@@ -4165,8 +4112,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
     bool fFirstRun = true;
     // TODO: Can't use std::make_shared because we need a custom deleter but
     // should be possible to use std::allocate_shared.
-    std::shared_ptr<CWallet> walletInstance(new CWallet(chain, name, WalletDatabase::Create(path)), ReleaseWallet);
-    walletInstance->m_options = options;
+    std::shared_ptr<CWallet> walletInstance(new CWallet(chain, options, name, WalletDatabase::Create(path)), ReleaseWallet);
     DBErrors nLoadWalletRet = walletInstance->LoadWallet(fFirstRun);
     if (nLoadWalletRet != DBErrors::LOAD_OK)
     {

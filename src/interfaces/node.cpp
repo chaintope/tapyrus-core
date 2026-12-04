@@ -38,6 +38,7 @@
 #include <ui_interface.h>
 #include <util.h>
 #include <validation.h>
+#include <walletmanagerinterface.h>
 
 #include <tapyrus-config.h>
 #if ENABLE_WALLET
@@ -235,7 +236,8 @@ public:
     {
 #if ENABLE_WALLET
         std::vector<std::unique_ptr<Wallet>> wallets;
-        for (const std::shared_ptr<CWallet>& wallet : GetWallets()) {
+        if (!m_context.wallet) return wallets;
+        for (const std::shared_ptr<CWallet>& wallet : m_context.wallet->GetWallets()) {
             wallets.emplace_back(MakeWallet(wallet));
         }
         return wallets;

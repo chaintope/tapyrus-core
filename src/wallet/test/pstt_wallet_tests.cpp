@@ -21,6 +21,7 @@
 #include <wallet/test/test_tapyrus_wallet.h>
 #include <wallet/test/wallet_test_fixture.h>
 #include <wallet/wallet.h>
+#include <wallet/walletmanager.h>
 
 #include <stdexcept>
 
@@ -38,9 +39,8 @@ extern bool ParseHDKeypath(std::string keypath_str, std::vector<uint32_t>& keypa
 // SignPSTTInput underneath them.
 //
 // GetWalletForJSONRPCRequest() resolves the request's wallet via the
-// process-wide vpwallets list (AddWallet/GetWallets), not via the fixture's
-// own `wallet` member directly, so it must be registered there for
-// dispatch to find it. TestWalletSetup owns `wallet` as a unique_ptr and
+// WalletManager of the request's node, not via the fixture's own `wallet`
+// member directly, so it must be added there for dispatch to find it. TestWalletSetup owns `wallet` as a unique_ptr and
 // isn't itself RPC-dispatch-ready, so this derives from it (per house
 // style: inherit and extend, don't edit the shared fixture) instead of
 // duplicating its chain/wallet setup.
@@ -52,25 +52,26 @@ struct PsttWalletTestingSetup : public TestWalletSetup
     // base class's `wallet` unique_ptr already owns and destroys.
     PsttWalletTestingSetup() : TestWalletSetup(), sharedWallet(wallet.get(), [](CWallet*) {})
     {
-        AddWallet(sharedWallet);
+        m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(m_node), m_args);
+        WalletManager::FromContext(m_node)->AddWallet(sharedWallet);
         RegisterWalletRPCCommands(tableRPC);
     }
 
     ~PsttWalletTestingSetup()
     {
-        RemoveWallet(sharedWallet);
+        m_node.wallet.reset();
     }
+
+    UniValue CallPsttWalletRPC(const std::string& method, const UniValue& params);
+    UniValue CallPsttWalletRPCFromCli(const std::string& args);
 
     std::shared_ptr<CWallet> sharedWallet;
 };
 
-BOOST_FIXTURE_TEST_SUITE(pstt_wallet_tests, WalletTestingSetup)
-
-static UniValue CallPsttWalletRPC(const std::string& method, const UniValue& params)
+UniValue PsttWalletTestingSetup::CallPsttWalletRPC(const std::string& method, const UniValue& params)
 {
     BOOST_REQUIRE(tableRPC[method]);
-    NodeContext node;
-    JSONRPCRequest request(node);
+    JSONRPCRequest request(m_node);
     request.strMethod = method;
     request.params = params;
     request.fHelp = false;
@@ -90,15 +91,14 @@ static UniValue CallPsttWalletRPC(const std::string& method, const UniValue& par
 // raised by the RPC body itself (rather than by argument parsing) would
 // escape as a UniValue and fail the calling BOOST_CHECK_THROW(...,
 // std::runtime_error) case as an unrecognized exception instead of cleanly.
-static UniValue CallPsttWalletRPCFromCli(const std::string& args)
+UniValue PsttWalletTestingSetup::CallPsttWalletRPCFromCli(const std::string& args)
 {
     std::vector<std::string> vArgs;
     boost::split(vArgs, args, boost::is_any_of(" \t"));
     std::string strMethod = vArgs[0];
     vArgs.erase(vArgs.begin());
     BOOST_REQUIRE(tableRPC[strMethod]);
-    NodeContext node;
-    JSONRPCRequest request(node);
+    JSONRPCRequest request(m_node);
     request.strMethod = strMethod;
     request.params = RPCConvertValues(strMethod, vArgs);
     request.fHelp = false;
@@ -110,6 +110,8 @@ static UniValue CallPsttWalletRPCFromCli(const std::string& args)
         throw std::runtime_error(objError.find_value("message").get_str());
     }
 }
+
+BOOST_FIXTURE_TEST_SUITE(pstt_wallet_tests, WalletTestingSetup)
 
 // Funds `setup`'s wallet with a spendable P2PKH coin (confirmed on chain,
 // scanned into the wallet) by spending its first coinbase output. Returns

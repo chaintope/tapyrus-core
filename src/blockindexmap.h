@@ -11,6 +11,7 @@
 #include <hasher.h>
 #include <sync.h>
 #include <uint256.h>
+#include <xfieldindex.h>
 
 #include <cassert>
 #include <cstddef>
@@ -21,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+class CBlock;
 class CBlockFileInfo;
 class CBlockHeader;
 class CBlockIndex;
@@ -43,9 +45,21 @@ public:
     /** Every block header we know of, by hash. */
     const BlockMap& Entries() const EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_entries; }
 
+    /** The headers in the index that change an xfield; readable without cs_main. */
+    const CXFieldIndex& XFieldIndex() const { return m_xfield_index; }
+    /** Sets the xfield values that apply before any change, from the genesis block. */
+    void InitXFieldIndex(const CBlock& genesis);
+    /** Follows the active tip, which decides the latest xfield values. */
+    void SetXFieldTip(const CBlockIndex* tip);
+    /** Takes out the xfield change of a block found invalid. */
+    void ForgetXFieldChange(const CBlockIndex& index) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    /** Puts back the xfield change of a block no longer marked invalid. */
+    void RestoreXFieldChange(const CBlockIndex& index) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+
     CBlockIndex* LookupBlockIndex(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    /** Adds a header unless it is known; returns its entry. */
+    /** Adds a header unless it is known; returns its entry.
+     *  A header with a known parent that changes an xfield is added to the xfield index. */
     CBlockIndex* AddToBlockIndex(const CBlockHeader& block) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Marks pindex to be written to the block tree database at the next flush. */
     void MarkDirty(CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { m_dirty.insert(pindex); }
@@ -72,20 +86,23 @@ public:
 
     /**
      * Loads the index from the block tree database and links it: chain transaction counts,
-     * unlinked blocks, failed children and skip pointers.
+     * unlinked blocks, failed children, skip pointers and the xfield changes
+     * of headers not marked invalid.
      * @param[out] vSortedByHeight every entry, lowest height first
      */
     bool LoadBlockIndex(std::vector<CBlockIndex*>& vSortedByHeight) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    /** Deletes every entry and forgets the unlinked and dirty ones; the database stays open. */
+    /** Deletes every entry and forgets the unlinked and dirty ones and the xfield changes; the database stays open. */
     void Unload() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 private:
     /** Create a new block index entry for a given block hash */
     CBlockIndex* InsertBlockIndex(const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    //! Test only, defined by the tests that use it: adds an empty entry for hash, with no header.
+    //! Test only, defined in the test library: adds an empty entry for hash, with no header.
     friend CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    //! Test only, defined in the test library: deletes the entry for hash.
+    friend void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     BlockMap m_entries GUARDED_BY(cs_main);
     /** All pairs A->B, where A (or one of its ancestors) misses transactions, but B has transactions.
@@ -95,6 +112,9 @@ private:
     /** Entries changed since the last write to the database. */
     std::set<CBlockIndex*> m_dirty GUARDED_BY(cs_main);
     std::unique_ptr<CBlockTreeDB> m_db GUARDED_BY(cs_main);
+
+    //! Points into m_entries' entries, so it follows them as they are added, loaded and deleted.
+    CXFieldIndex m_xfield_index;
 };
 
 #endif // TAPYRUS_BLOCKINDEXMAP_H

@@ -21,6 +21,7 @@ struct WalletTestingSetup: public TestingSetup {
     ~WalletTestingSetup();
 
     std::unique_ptr<interfaces::Chain> m_chain{interfaces::MakeChain(m_node)};
+    const WalletOptions m_wallet_options = m_args.BuildWalletOptions();
     CWallet m_wallet;
     //! Delivers m_wallet's validation events on a wallet thread, as the node does.
     WalletEventQueue m_wallet_events;

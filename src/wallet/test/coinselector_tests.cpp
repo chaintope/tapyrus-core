@@ -10,6 +10,7 @@
 #include <primitives/transaction.h>
 #include <random.h>
 #include <test/test_tapyrus.h>
+#include <utilargs.h>
 #include <wallet/test/wallet_test_fixture.h>
 
 #include <boost/test/unit_test.hpp>
@@ -29,7 +30,8 @@ std::vector<std::unique_ptr<CWalletTx>> wtxn;
 typedef std::set<CInputCoin> CoinSet;
 
 static std::vector<COutput> vCoins;
-static CWallet testWallet(nullptr, "dummy", WalletDatabase::CreateDummy());
+static const WalletOptions testWalletOptions = NodeArgsManager{}.BuildWalletOptions();
+static CWallet testWallet(nullptr, testWalletOptions, "dummy", WalletDatabase::CreateDummy());
 static CAmount balance = 0;
 
 CoinEligibilityFilter filter_standard(1, 6, 0);

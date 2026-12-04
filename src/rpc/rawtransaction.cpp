@@ -47,7 +47,7 @@
 #include <uint256.h>
 #include <utilstrencodings.h>
 #include <blockfilemanager.h>
-#include <walletinitinterface.h>
+#include <walletmanagerinterface.h>
 
 #if ENABLE_WALLET
 #include <wallet/rpcwallet.h>
@@ -194,20 +194,21 @@ static UniValue getrawtransaction(const JSONRPCRequest& request)
     }
 
     bool f_txindex_ready = false;
-    if (g_txindex && !blockindex) {
-        f_txindex_ready = g_txindex->BlockUntilSyncedToCurrentChain();
+    TxIndex* const txindex = request.context.GetTxIndex();
+    if (txindex && !blockindex) {
+        f_txindex_ready = txindex->BlockUntilSyncedToCurrentChain();
     }
 
     CTransactionRef tx;
     uint256 hash_block;
-    if (!GetTransaction(chainman, hash, tx, hash_block, true, blockindex)) {
+    if (!GetTransaction(chainman, txindex, hash, tx, hash_block, true, blockindex)) {
         std::string errmsg;
         if (blockindex) {
             if (!(blockindex->nStatus & BLOCK_HAVE_DATA)) {
                 throw JSONRPCError(RPC_MISC_ERROR, "Block not available");
             }
             errmsg = "No such transaction found in the provided block";
-        } else if (!g_txindex) {
+        } else if (!txindex) {
             errmsg = "No such mempool transaction. Use -txindex to enable blockchain transaction queries";
         } else if (!f_txindex_ready) {
             errmsg = "No such mempool transaction. Blockchain transactions are still in the process of being indexed";
@@ -288,8 +289,9 @@ static UniValue gettxoutproof(const JSONRPCRequest& request)
 
 
     // Allow txindex to catch up if we need to query it and before we acquire cs_main.
-    if (g_txindex && !pblockindex) {
-        g_txindex->BlockUntilSyncedToCurrentChain();
+    TxIndex* const txindex = request.context.GetTxIndex();
+    if (txindex && !pblockindex) {
+        txindex->BlockUntilSyncedToCurrentChain();
     }
 
     LOCK(cs_main);
@@ -297,7 +299,7 @@ static UniValue gettxoutproof(const JSONRPCRequest& request)
     if (pblockindex == nullptr)
     {
         CTransactionRef tx;
-        if (!GetTransaction(chainman, oneTxid, tx, hashBlock, false) || hashBlock.IsNull())
+        if (!GetTransaction(chainman, txindex, oneTxid, tx, hashBlock, false) || hashBlock.IsNull())
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Transaction not yet in block");
         pblockindex = blockIndex.LookupBlockIndex(hashBlock);
         if (!pblockindex) {
@@ -346,7 +348,7 @@ static UniValue verifytxoutproof(const JSONRPCRequest& request)
 
     std::vector<uint256> vMatch;
     std::vector<unsigned int> vIndex;
-    if (merkleBlock.txn.ExtractMatches(vMatch, vIndex, chainman.XFieldHistory().GetCurrentMaxBlockSize()) != merkleBlock.header.hashImMerkleRoot)
+    if (merkleBlock.txn.ExtractMatches(vMatch, vIndex, chainman.XFieldIndex().GetCurrentMaxBlockSize()) != merkleBlock.header.hashImMerkleRoot)
         return res;
 
     LOCK(cs_main);
@@ -1223,7 +1225,7 @@ static UniValue sendrawtransaction(const JSONRPCRequest& request)
             // where a user might call sendrawtransaction with a transaction
             // to/from their wallet, immediately call some wallet RPC, and get
             // a stale result because callbacks have not yet been processed.
-            CallFunctionInValidationInterfaceQueue([&promise] {
+            chainman.ValidationSignals().CallFunctionInValidationInterfaceQueue([&promise] {
                 promise.set_value();
             });
         }
@@ -1238,10 +1240,8 @@ static UniValue sendrawtransaction(const JSONRPCRequest& request)
     } // cs_main
 
     promise.get_future().wait();
-#if ENABLE_WALLET
     // The node's queue has handed the wallets' events on to the wallet thread; wait for those too.
-    g_wallet_init_interface.SyncWalletEvents();
-#endif
+    if (request.context.wallet) request.context.wallet->SyncWalletEvents();
 
     assert(request.context.connman);
     CConnman& connman = *request.context.connman;

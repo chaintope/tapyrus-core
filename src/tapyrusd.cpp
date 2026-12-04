@@ -13,7 +13,6 @@
 #include <compat.h>
 #include <fs.h>
 #include <init.h>
-#include <interfaces/chain.h>
 #include <nodecontext.h>
 #include <noui.h>
 #include <shutdown.h>
@@ -21,8 +20,10 @@
 #include <httpserver.h>
 #include <httprpc.h>
 #include <threadnames.h>
+#include <ui_interface.h>
+#include <utilargs.h>
 #include <utilstrencodings.h>
-#include <walletinitinterface.h>
+#include <walletmanagerinterface.h>
 
 #include <stdio.h>
 
@@ -60,8 +61,6 @@ static void WaitForShutdown(NodeContext& node)
 static bool AppInit(int argc, char* argv[])
 {
     NodeContext node;
-    std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(node);
-    g_wallet_init_interface.SetChainInterface(chain.get());
 
     bool fRet = false;
 
@@ -71,7 +70,8 @@ static bool AppInit(int argc, char* argv[])
     // If Qt is used, parameters/tapyrus.conf are parsed in qt/tapyrus.cpp's main()
     std::string error;
     NodeArgsManager args;
-    args.RegisterOptions(g_wallet_init_interface);
+    args.RegisterOptions();
+    WalletManagerInterface::RegisterOptions(args);
 
     if (!args.ParseParameters(argc, argv, error)) {
         fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
@@ -172,6 +172,9 @@ static bool AppInit(int argc, char* argv[])
         }
 
         fRet = AppInitMain(node, args);
+    }
+    catch (const OptionsError& e) {
+        fRet = InitError(e.what());
     }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, "AppInit()");
