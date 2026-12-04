@@ -25,6 +25,8 @@ public:
     void ReportInvalidChainAhead() override {}
     void ReportForkResolved() override {}
     void ReportStopHeightReached(int height) override {}
+    void ReportChainLoaded(const CBlockIndex* tip) override {}
+    void ReportBlockTip(const CBlockIndex& tip) override {}
     void ReportUpgradeProgress(int percent) override {}
     void ReportFeeSettingHigh(WalletFeeSetting setting) override {}
     void ReportWalletFileSalvaged(const std::string& wallet_file, const std::string& backup_file, const std::string& wallet_dir) override {}

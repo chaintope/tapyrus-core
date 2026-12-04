@@ -204,6 +204,11 @@ void WalletEventQueue::UpdatedBlockTip(const CBlockIndex* pindexNew, const CBloc
     Add([pindexNew, pindexFork, fInitialDownload](CWallet& wallet) { wallet.UpdatedBlockTip(pindexNew, pindexFork, fInitialDownload); }, false);
 }
 
+void WalletEventQueue::ReplayMempoolTransactions(const std::vector<CTransactionRef>& txs)
+{
+    for (const CTransactionRef& tx : txs) TransactionAddedToMempool(tx);
+}
+
 void WalletEventQueue::TransactionAddedToMempool(const CTransactionRef& ptx)
 {
     Add([ptx](CWallet& wallet) { wallet.TransactionAddedToMempool(ptx); }, false);

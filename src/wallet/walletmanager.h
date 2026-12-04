@@ -54,16 +54,7 @@ public:
     //! Register wallet RPCs. Defined with them in rpcwallet.cpp, which uses this class.
     void RegisterRPC(CRPCTable& tableRPC) override;
 
-    //! Responsible for reading and validating the -wallet arguments and verifying the wallet database.
-    //  This function will perform salvage on the wallet if requested, as long as only one wallet is
-    //  being loaded (NodeArgsManager::CheckParameters forbids -salvagewallet, -zapwallettxes or -upgradewallet with multiwallet).
-    bool Verify() override;
-
-    //! Load wallet databases.
-    bool Open() override;
-
-    //! Complete startup of wallets.
-    void Start() override;
+    bool StartWallets() override;
 
     //! Flush all wallets in preparation for shutdown.
     void Flush() override;
@@ -99,6 +90,15 @@ public:
     bool UnloadWallet(const std::shared_ptr<CWallet>& wallet);
 
 private:
+    //! Responsible for reading and validating the -wallet arguments and verifying the wallet database.
+    //  This function will perform salvage on the wallet if requested, as long as only one wallet is
+    //  being loaded (NodeArgsManager::CheckParameters forbids -salvagewallet, -zapwallettxes or -upgradewallet with multiwallet).
+    bool Verify();
+    //! Load wallet databases.
+    bool Open();
+    //! Complete startup of wallets.
+    void Start();
+
     //! Declared first, so it outlives the wallet thread.
     const std::unique_ptr<interfaces::Chain> m_chain;
     //! Every wallet it opens refers to them, so like m_chain they must outlive the wallets.

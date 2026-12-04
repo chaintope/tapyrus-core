@@ -6,28 +6,71 @@
 
 #include <blockindex.h>
 #include <chain.h>
+#include <chainnotifications.h>
 #include <chainstate.h>
+#include <federationparams.h>
 #include <primitives/block.h>
 #include <primitives/xfieldvalues.h>
+#include <shutdownstatus.h>
 #include <txdb.h>
+#include <ui_interface.h>
+#include <util.h>
 
+#include <algorithm>
 #include <assert.h>
-#include <utility>
+#include <ctime>
 
-ChainstateManager::ChainstateManager(const OptionsBuilder& builder, const ShutdownStatus& shutdown_status, CMainSignals& signals)
-    : m_options(builder.BuildChainstateOptions()), m_shutdown_status(shutdown_status), m_signals(signals) {}
-
-ChainstateManager::~ChainstateManager() = default;
-
-void ChainstateManager::InitXFieldIndex()
+ChainstateManager::ChainstateManager(const OptionsBuilder& builder, const CFederationParams& federation, const std::vector<unsigned char>& genesis_block,
+                                     CTxMemPool& mempool, ChainNotifications& notifications, const ShutdownStatus& shutdown_status, CMainSignals& signals)
+    : m_options(builder.BuildChainstateOptions()),
+      m_validation_cache(static_cast<size_t>(m_options.validation_cache_bytes)),
+      m_consensus_settings(std::make_unique<const ConsensusSettings>(genesis_block, federation.Mode(), federation.NetworkId())),
+      m_notifications(notifications),
+      m_shutdown_status(shutdown_status),
+      m_signals(signals),
+      m_block_file_manager(std::make_unique<BlockFileManager>(builder, m_block_index, notifications)),
+      m_reindexing(m_options.reindex),
+      m_active_chainstate(std::make_unique<Chainstate>(*this, mempool))
 {
     m_block_index.InitXFieldIndex(Settings().GenesisBlock());
+
+    // The progress estimate starts from the genesis block's time, expecting a
+    // transaction per block interval since, so it means something during IBD.
+    if (!Settings().GenesisBlock().vtx.empty()) {
+        const int64_t genesis_time{Settings().GenesisBlock().nTime};
+        const double tx_rate{1.0 / CFederationParams::EXPECTED_BLOCK_TIME};
+        const int64_t now{static_cast<int64_t>(std::time(nullptr))};
+        const int64_t tx_count{std::max(int64_t{1}, static_cast<int64_t>((now - genesis_time) * tx_rate))};
+        m_progress.Set({now, tx_count, tx_rate});
+    }
 }
 
-void ChainstateManager::InitConsensusSettings(std::unique_ptr<const ConsensusSettings> settings)
+ChainstateManager::~ChainstateManager()
 {
-    m_consensus_settings = std::move(settings);
+    Stop();
 }
+
+void ChainstateManager::Start()
+{
+    if (ScriptCheckThreads()) StartScriptCheckWorkerThreads();
+    m_load_thread = std::thread(&ChainstateManager::LoadChain, this);
+}
+
+void ChainstateManager::Stop()
+{
+    if (m_load_thread.joinable()) m_load_thread.join();
+}
+
+void ChainstateManager::AllowPruning()
+{
+    GetBlockFileManager().AllowPruning();
+    // The prune that waited for the wallets' rescans.
+    if (GetBlockFileManager().IsPruneMode() && !IsReindexing()) {
+        uiInterface.InitMessage(_("Pruning blockstore..."));
+        ActiveChainstate().PruneAndFlush();
+    }
+}
+
 
 const ConsensusSettings& ChainstateManager::Settings() const
 {
@@ -54,11 +97,6 @@ BlockVerificationRules ChainstateManager::RulesToVerifyBlockOn(const CBlockIndex
     const XFieldMaxBlockSize maxBlockSize = std::get<XFieldMaxBlockSize>(xfieldIndex.ValueAfter(TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE, prev));
     const int32_t height = prev ? prev->nHeight + 1 : 0;
     return BlockVerificationRules(height, maxBlockSize.data, aggregatePubKey.getPubKey(), Settings().ScriptFlagsAt(height));
-}
-
-void ChainstateManager::InitBlockFileManager(const BlockFileManager::OptionsBuilder& builder)
-{
-    m_block_file_manager = std::make_unique<BlockFileManager>(builder, m_block_index, Notifications());
 }
 
 void ChainstateManager::ConsiderBestHeader(CBlockIndex* pindex)
@@ -148,11 +186,6 @@ void ChainstateManager::LoadPersistentFlags()
     bool fReindexing = false;
     blocktree.ReadReindexing(fReindexing);
     if (fReindexing) m_reindexing = true;
-}
-
-void ChainstateManager::InitializeChainstate(CTxMemPool& mempool)
-{
-    m_active_chainstate = std::make_unique<Chainstate>(*this, mempool);
 }
 
 Chainstate& ChainstateManager::ActiveChainstate() const

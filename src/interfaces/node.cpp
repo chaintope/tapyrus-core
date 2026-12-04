@@ -64,7 +64,7 @@ public:
     {
         return m_args.ParseParameters(argc, argv, error);
     }
-    bool readConfigFiles(std::string& error) override { return m_args.ReadConfigFiles(error, true); }
+    bool loadConfiguration(std::string& error) override { return LoadConfiguration(m_args, error); }
     std::string getArg(const std::string& arg, const std::string& default_value) override { return m_args.GetArg(arg, default_value); }
     bool getBoolArg(const std::string& arg, bool default_value) override { return m_args.GetBoolArg(arg, default_value); }
     int64_t getIntArg(const std::string& arg, int64_t default_value) override { return m_args.GetArg(arg, default_value); }
@@ -79,12 +79,20 @@ public:
         return m_context.notifications.GetWarnings(type);
     }
     uint32_t getLogCategories() override { return LogInstance().GetCategoryMask(); }
+    // Phases 1 and 2 on the GUI thread, once its main() has read the parameters; there is no -daemon.
     bool baseInitialize() override
     {
-        return AppInitBasicSetup(m_context, m_args) && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
-               AppInitLockDataDirectory();
+        // Phase 1 runs here rather than first, so its errors show in the window the GUI has opened by now.
+        if (!CheckProcess()) return false;
+        if (!CheckBeforeStart(m_context, m_args, m_genesis_block)) return false;
+        return TakeOverDataDirectory(m_context, m_args);
     }
-    bool appInitMain() override { return AppInitMain(m_context, m_args); }
+    // Phase 3 on the core thread, which is also the thread the node's shutdown requests are handled on.
+    bool appInitMain() override
+    {
+        m_context.node_shutdown.SetMainThread();
+        return AppInitComponents(m_context, m_args, m_genesis_block);
+    }
     void appShutdown() override
     {
         Interrupt(m_context);
@@ -294,6 +302,8 @@ public:
 private:
     NodeContext& m_context;
     NodeArgsManager& m_args;
+    //! Read in baseInitialize(), built into the chain in appInitMain().
+    std::vector<unsigned char> m_genesis_block;
 };
 
 } // namespace

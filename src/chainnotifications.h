@@ -8,6 +8,8 @@
 #include <notificationsinterface.h>
 #include <uint256.h>
 
+class CBlockIndex;
+
 /** What the chain classes and the indexes publish. */
 class ChainNotifications : public virtual NotificationsInterface
 {
@@ -20,6 +22,10 @@ public:
     virtual void ReportForkResolved() = 0;
     /** The tip reached height, the height -stopatheight asks the node to stop at. */
     virtual void ReportStopHeightReached(int height) = 0;
+    /** The chain is loaded at start-up; tip is null when a reindex starts from nothing. */
+    virtual void ReportChainLoaded(const CBlockIndex* tip) = 0;
+    /** The active chain's tip is now tip. */
+    virtual void ReportBlockTip(const CBlockIndex& tip) = 0;
     /** Moving the txindex out of the block tree database is percent done; 100 when finished. */
     virtual void ReportUpgradeProgress(int percent) = 0;
 };

@@ -195,6 +195,9 @@ public:
     //! Whether a mempool transaction has descendants in the mempool.
     virtual bool hasDescendantsInMempool(const uint256& txid) const = 0;
 
+    //! Every transaction in the mempool now, for a wallet that started after they were added.
+    virtual std::vector<CTransactionRef> mempoolTransactions() const = 0;
+
     //! Ancestor and descendant counts of a mempool transaction, both zero when it is absent.
     virtual void getTransactionAncestry(const uint256& txid, size_t& ancestors, size_t& descendants) const = 0;
 

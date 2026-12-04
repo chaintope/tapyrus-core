@@ -113,6 +113,7 @@ add_executable(test_tapyrus
         multisig_tests.cpp
         net_tests.cpp
         netbase_tests.cpp
+        nodeargsmanager_tests.cpp
         nodeshutdownrequestmanager_tests.cpp
         notificationhub_tests.cpp
         pmt_tests.cpp

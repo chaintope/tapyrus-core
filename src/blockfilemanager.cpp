@@ -599,7 +599,7 @@ void BlockFileManager::SetCheckForPruning()
 void BlockFileManager::FindFilesToPruneOnFlush(std::set<int>& setFilesToPrune, int nManualPruneHeight, const CBlockIndex* tip, bool fInitialBlockDownload, bool reindexing)
 {
     LOCK(cs_LastBlockFile);
-    if (m_options.fPruneMode && (fCheckForPruning || nManualPruneHeight > 0) && !reindexing) {
+    if (m_options.fPruneMode && m_prune_allowed && (fCheckForPruning || nManualPruneHeight > 0) && !reindexing) {
         if (nManualPruneHeight > 0) {
             FindFilesToPruneManual(setFilesToPrune, nManualPruneHeight, tip);
         } else {

@@ -53,6 +53,9 @@ public:
     //! Waits for the delivery or task in progress to finish, so the wallet is not used once it returns.
     void Unregister(CWallet& wallet) override;
 
+    //! Delivers txs as if each had just entered the mempool.
+    void ReplayMempoolTransactions(const std::vector<CTransactionRef>& txs);
+
     //! Rebroadcasts the registered wallets' unconfirmed transactions; scheduled on the wallet thread.
     void ResendWalletTransactions();
 

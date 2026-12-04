@@ -148,11 +148,13 @@ public:
 
     /** Makes the next flush check whether files can be pruned. */
     void SetCheckForPruning();
+    /** Lets flushes prune. Until then nothing is pruned, so the wallets can still read the blocks they rescan. */
+    void AllowPruning() { m_prune_allowed = true; }
 
     /**
      * The files a flush can prune, marked pruned in the index: up to
      * nManualPruneHeight when it is positive, else those over the prune target
-     * if a check is due. Nothing is pruned while reindexing.
+     * if a check is due. Nothing is pruned while reindexing, or before AllowPruning().
      * tip is the active chain's tip; fInitialBlockDownload leaves a larger buffer.
      */
     void FindFilesToPruneOnFlush(std::set<int>& setFilesToPrune, int nManualPruneHeight, const CBlockIndex* tip, bool fInitialBlockDownload, bool reindexing) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
@@ -213,6 +215,7 @@ private:
      *  space when we're in prune mode.
      */
     bool fCheckForPruning GUARDED_BY(cs_LastBlockFile) = false;
+    std::atomic_bool m_prune_allowed{false};
 };
 
 #endif // TAPYRUS_BLOCKFILEMANAGER_H

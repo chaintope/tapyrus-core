@@ -22,6 +22,8 @@ enum class FatalErrorReason {
     BLOCK_READ_FAILED,
     SYSTEM_ERROR,
     FLUSH_SYSTEM_ERROR,
+    //! The block import could not connect the best chain it found.
+    BEST_CHAIN_CONNECT_FAILED,
     // The indexes
     INDEX_BLOCK_READ_FAILED,
     INDEX_BLOCK_WRITE_FAILED,

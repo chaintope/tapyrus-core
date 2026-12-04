@@ -346,6 +346,7 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   blockindexmap.cpp
   cachesettings.cpp
   chain.cpp
+  chainload.cpp
   chainstate.cpp
   chainstatemanager.cpp
   coinsviews.cpp

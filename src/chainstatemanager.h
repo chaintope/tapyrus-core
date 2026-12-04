@@ -28,6 +28,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 class CBlock;
@@ -36,6 +38,7 @@ class CBlockIndex;
 class CChain;
 class CCoinsViewCache;
 class CMainSignals;
+class CFederationParams;
 class Chainstate;
 class ChainNotifications;
 class ShutdownStatus;
@@ -63,11 +66,30 @@ static const unsigned int DEFAULT_CHECKLEVEL = 3;
  * the verification progress estimate, the validation caches and the
  * notifications it reports to.
  */
+/** How a chain load ended, as Core's ChainstateLoadStatus. */
+enum class ChainstateLoadStatus : uint8_t {
+    SUCCESS,
+    //! A failure that reindexing may fix.
+    FAILURE,
+    //! The data directory holds another network's chain.
+    FAILURE_INCOMPATIBLE_DB,
+    //! A shutdown was requested during the load; nothing failed.
+    INTERRUPTED,
+};
+
+/** A chain load's status and, for a failure, what to tell the user. */
+struct ChainstateLoadResult {
+    ChainstateLoadStatus status{ChainstateLoadStatus::SUCCESS};
+    std::string error;
+};
+
 class ChainstateManager
 {
 public:
     /** Read once from tapyrus.conf and the command line at start-up, by NodeArgsManager, and fixed for the node's lifetime. */
     struct Options {
+        /** -reindex: the block index and the coins database are rebuilt from the block files. */
+        bool reindex{false};
         /** -reindex-chainstate: the coins database is rebuilt from the block files. */
         bool fReindexChainState{false};
         /** -checkblockindex: the block index is checked for consistency after every change. */
@@ -92,10 +114,16 @@ public:
         DBOptions db_options;
         /** How the coins database writes its changes. */
         CoinsViewOptions coins_view_options;
+        /** The block tree and coins databases' caches, in bytes: their share of -dbcache. */
+        int64_t block_tree_db_cache{0};
+        int64_t coin_db_cache{0};
+        /** Bytes for each of the signature and script execution caches: half of -maxsigcachesize. */
+        uint64_t validation_cache_bytes{0};
     };
 
-    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
-    class OptionsBuilder
+    /** Builds the options, and the block file manager's, from the arguments; implemented by NodeArgsManager,
+     *  which keeps the argument names. */
+    class OptionsBuilder : public BlockFileManager::OptionsBuilder
     {
     public:
         virtual Options BuildChainstateOptions() const = 0;
@@ -104,12 +132,27 @@ public:
         ~OptionsBuilder() = default;
     };
 
-    //! Declared here and defined in the .cpp, so this header needs only a
-    //! forward declaration of Chainstate.
-    //! signals delivers what the chain does to its subscribers.
-    //! The built options are fixed for the manager's life.
-    ChainstateManager(const OptionsBuilder& builder, const ShutdownStatus& shutdown_status, CMainSignals& signals);
+    //! Builds everything the chain needs, without starting a thread or reading the databases:
+    //! the block file manager, the chainstate, which updates mempool as the tip moves, the
+    //! consensus settings and xfields from the genesis block, and the sized validation caches.
+    //! The genesis block is only parsed here; it is validated when the chain loads, like any
+    //! other block. notifications hears of fatal errors, the fork warnings and the loaded
+    //! chain; signals delivers what the chain does to its subscribers. The built options are
+    //! fixed for the manager's life. @throws OptionsError for an invalid option.
+    ChainstateManager(const OptionsBuilder& builder, const CFederationParams& federation, const std::vector<unsigned char>& genesis_block,
+                      CTxMemPool& mempool, ChainNotifications& notifications, const ShutdownStatus& shutdown_status, CMainSignals& signals);
+    //! Stops the chain load, if it is still running.
     ~ChainstateManager();
+
+    //! Starts the script-check threads and the chain load on its own thread, which reports
+    //! ReportChainLoaded() through the notifications. A load that fails reports its error and
+    //! requests a shutdown; with the GUI it first asks whether to reindex.
+    void Start();
+    //! Waits for the chain load to finish; it stops early once a shutdown is requested.
+    void Stop();
+    //! Lets the chain prune, and prunes what it can at once. Init calls it once the wallets
+    //! have rescanned the blocks they need.
+    void AllowPruning();
 
     //! Long chain loops (block activation, mempool loading, block verification) stop once it says a shutdown is requested.
     const ShutdownStatus& GetShutdownStatus() const { return m_shutdown_status; }
@@ -139,14 +182,8 @@ public:
     /** How the coins database writes its changes. */
     const CoinsViewOptions& CoinsDBWriteOptions() const { return m_options.coins_view_options; }
 
-    /** Sets the xfield values that apply before any change, from the network's genesis block. */
-    void InitXFieldIndex();
-
     /** The headers that change an xfield, and the values after the active tip; readable without cs_main. */
     const CXFieldIndex& XFieldIndex() const { return m_block_index.XFieldIndex(); }
-
-    /** Sets the consensus settings once at start-up; tests set them again for each fixture. */
-    void InitConsensusSettings(std::unique_ptr<const ConsensusSettings> settings);
 
     const ConsensusSettings& Settings() const;
 
@@ -177,7 +214,7 @@ public:
     /** Forgets the best invalid block if it is pindex, which is valid again. */
     void ClearBestInvalid(const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    /** The signature and script execution caches; init sizes them with ValidationCache::Resize. */
+    /** The signature and script execution caches, sized by the options when the manager is built. */
     ValidationCache& ValidationCaches() { return m_validation_cache; }
 
     /** How far chain sync has got; readable without cs_main. */
@@ -187,15 +224,8 @@ public:
     //! A locator for the best header, built on the active chain.
     CBlockLocator BestHeaderLocator() const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    /** Where fatal errors and the fork warnings are reported; NodeContext owns it.
-     *  Set at start-up, before anything can fail. */
-    void SetNotifications(ChainNotifications* notifications) { m_notifications = notifications; }
-    ChainNotifications& Notifications() const { assert(m_notifications); return *m_notifications; }
-
-    /** Creates the block file manager once the federation's paths are known; replaces any earlier one, keeping
-     *  the block index. Requires SetNotifications first; the block file manager reports its fatal file errors
-     *  through them. @throws OptionsError for an invalid -prune. */
-    void InitBlockFileManager(const BlockFileManager::OptionsBuilder& builder);
+    /** Where fatal errors, the fork warnings and the loaded chain are reported; NodeContext owns it. */
+    ChainNotifications& Notifications() const { return m_notifications; }
 
     BlockFileManager& GetBlockFileManager() { assert(m_block_file_manager); return *m_block_file_manager; }
     /** Destroys the block file manager before the notifications it reports to. */
@@ -220,8 +250,6 @@ public:
     /** Whether the block of this index entry has been pruned. */
     bool IsBlockPruned(const CBlockIndex* pblockindex) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    /** Creates the chainstate, which updates mempool as the tip moves; replaces any earlier one. */
-    void InitializeChainstate(CTxMemPool& mempool);
     bool HasChainstate() const { return m_active_chainstate != nullptr; }
 
     Chainstate& ActiveChainstate() const;
@@ -271,6 +299,10 @@ private:
     uint256 m_best_block GUARDED_BY(m_best_block_mutex);
 
     bool LoadBlockIndexDB() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    //! The chain load thread: loads the block index and the chain, and reports the result.
+    void LoadChain();
+    //! One attempt at loading them.
+    ChainstateLoadResult LoadChainOnce(bool wipe_block_tree) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Tells the GUI when the best header changes. */
     void NotifyHeaderTip() LOCKS_EXCLUDED(cs_main);
 
@@ -283,10 +315,10 @@ private:
     std::unique_ptr<const ConsensusSettings> m_consensus_settings;
     //! Declared before the block file manager, which keeps a reference to it.
     BlockIndexMap m_block_index;
-    ChainNotifications* m_notifications{nullptr};
+    ChainNotifications& m_notifications;
     const ShutdownStatus& m_shutdown_status;
     CMainSignals& m_signals;
-    //! Built from the start-up options, so it cannot be a plain member.
+    //! A pointer, so Shutdown can destroy it before the notifications it reports to.
     std::unique_ptr<BlockFileManager> m_block_file_manager;
     //! Read by the network thread while the import thread clears it.
     std::atomic_bool m_reindexing{false};
@@ -298,6 +330,8 @@ private:
     std::multimap<uint256, CDiskBlockPos> m_blocks_unknown_parent;
     //! The best header NotifyHeaderTip last reported.
     CBlockIndex* m_last_notified_header GUARDED_BY(cs_main){nullptr};
+    //! Loads the chain at start-up; joined by Stop().
+    std::thread m_load_thread;
 };
 
 #endif // TAPYRUS_CHAINSTATEMANAGER_H

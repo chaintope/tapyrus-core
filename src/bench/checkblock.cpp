@@ -11,10 +11,12 @@
 #include <shutdownstatus.h>
 #include <checkblock.h>
 #include <consensussettings.h>
+#include <notificationhub.h>
 #include <federationparams.h>
 #include <genesisfile.h>
 #include <validation.h>
 #include <streams.h>
+#include <txmempool.h>
 #include <consensus/validation.h>
 
 namespace block_bench {
@@ -49,11 +51,14 @@ static void DeserializeAndCheckBlockTest(benchmark::State& state)
     stream.write(&a, 1); // Prevent compaction
 
     const auto chainParams = CreateChainParams(TAPYRUS_OP_MODE::PROD);
+    const BenchOptionsBuilder builder;
+    // Before the manager, which refers to them, so they are destroyed after it.
+    NotificationHub notifications;
+    CTxMemPool mempool{builder};
     ShutdownStatus shutdown_status;
     CMainSignals signals;
-    ChainstateManager chainman(BenchOptionsBuilder{}, shutdown_status, signals);
-    chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
-    chainman.InitXFieldIndex();
+    ChainstateManager chainman(builder, FederationParams(), ReadGenesisBlock(FederationParams().Paths().GenesisFile()), mempool,
+                               notifications, shutdown_status, signals);
 
     while (state.KeepRunning()) {
         CBlock block; // Note that CBlock caches its checked state, so we need to recreate it here

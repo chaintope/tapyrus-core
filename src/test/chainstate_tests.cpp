@@ -22,6 +22,12 @@
 #include <checkblock.h>
 #include <test/test_tapyrus.h>
 #include <chainstatemanager.h>
+#include <genesisblock.h>
+#include <nodecontext.h>
+#include <noui.h>
+#include <streams.h>
+#include <ui_interface.h>
+#include <federationparams.h>
 #include <validation.h>
 #include <consensus/validation.h>
 #include <coin.h>
@@ -43,6 +49,7 @@
 
 #include <limits>
 
+#include <boost/signals2/connection.hpp>
 #include <boost/test/unit_test.hpp>
 
 BOOST_FIXTURE_TEST_SUITE(chainstate_tests, TestChainSetup)
@@ -1356,6 +1363,74 @@ BOOST_AUTO_TEST_CASE(connectblock_premature_coinbase_dos_score_is_zero)
     int nDoS = -1;
     state.IsInvalid(nDoS);
     BOOST_CHECK_EQUAL(nDoS, 0);
+}
+
+// Start() on a fresh data directory, with the basic fixture, whose chain is not loaded yet.
+
+BOOST_FIXTURE_TEST_CASE(start_loads_the_chain_and_reports_it, BasicTestingSetup)
+{
+    FederationParams().Paths().CreateDirectories();
+    ChainstateManager& chainman = *m_node.chainman;
+    chainman.Start();
+    const CBlockIndex* tip{nullptr};
+    BOOST_REQUIRE(m_node.notifications.WaitForChainLoaded(m_node.shutdown_status, tip));
+    chainman.Stop();
+    // A fresh chain has only the genesis block on disk; the block import activates it.
+    BOOST_CHECK(!tip);
+    LOCK(cs_main);
+    BOOST_CHECK(chainman.BlockIndex().LookupBlockIndex(chainman.Settings().GenesisBlock().GetHash()));
+    BOOST_CHECK(!m_node.shutdown_status.IsShutdownRequested());
+}
+
+BOOST_FIXTURE_TEST_CASE(a_shutdown_request_stops_the_chain_load_unreported, BasicTestingSetup)
+{
+    FederationParams().Paths().CreateDirectories();
+    m_node.notifications.ReportShutdownRequested();
+    m_node.chainman->Start();
+    const CBlockIndex* tip{nullptr};
+    BOOST_CHECK(!m_node.notifications.WaitForChainLoaded(m_node.shutdown_status, tip));
+    m_node.chainman->Stop();
+}
+
+BOOST_FIXTURE_TEST_CASE(another_networks_chain_is_refused, BasicTestingSetup)
+{
+    FederationParams().Paths().CreateDirectories();
+    noui_test_redirect();
+    std::vector<std::string> errors;
+    const boost::signals2::scoped_connection box{uiInterface.ThreadSafeMessageBox.connect(
+        [&errors](const std::string& message, const std::string&, unsigned int) { errors.push_back(message); return false; })};
+
+    // Store this network's chain, then close its databases for the next manager.
+    ChainstateManager& chainman = *m_node.chainman;
+    chainman.Start();
+    const CBlockIndex* tip{nullptr};
+    BOOST_REQUIRE(m_node.notifications.WaitForChainLoaded(m_node.shutdown_status, tip));
+    chainman.Stop();
+    // Written out as at a shutdown, so the next load finds this network's genesis block.
+    chainman.ActiveChainstate().ForceFlushStateToDisk();
+    {
+        LOCK(cs_main);
+        chainman.ActiveChainstate().ResetCoinsViews();
+        chainman.BlockIndex().CloseDB();
+    }
+
+    // The same data directory with another network's genesis block.
+    CKey key;
+    key.MakeNewKey(true);
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << createGenesisBlock(key.GetPubKey(), key);
+    const std::vector<unsigned char> other_genesis(stream.begin(), stream.end());
+    NodeContext other;
+    {
+        ChainstateManager other_chainman(TestChainstateArgs({}, TEST_COIN_CACHE_USAGE), FederationParams(), other_genesis, *m_node.mempool,
+                                         other.notifications, other.shutdown_status, m_node.signals->ValidationSignals());
+        other_chainman.Start();
+        BOOST_CHECK(!other.notifications.WaitForChainLoaded(other.shutdown_status, tip));
+        other_chainman.Stop();
+    }
+    noui_reconnect();
+    BOOST_CHECK(other.shutdown_status.IsShutdownRequested());
+    BOOST_CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& error) { return error.find("Incorrect or no genesis block found") != std::string::npos; }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,8 +1,20 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
 // Copyright (c) 2009-2018 The Bitcoin Core developers
-// Copyright (c) 2018-2021 Chaintope Inc.
+// Copyright (c) 2018-2026 Chaintope Inc.
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+// The node's start-up and shutdown, shared by tapyrusd and tapyrus-qt, which differ only in where
+// they report errors, how they daemonize and which thread runs each phase. The node starts in five phases:
+//   1. CheckProcess(): sanity and security checks;
+//   2. the parameters: each front end parses its command line, then LoadConfiguration(), InitLogging(),
+//      CheckBeforeStart() and TakeOverDataDirectory(), before any thread starts (tapyrusd daemonizes
+//      between the last two);
+//   3. AppInitComponents(), on tapyrusd's init thread or tapyrus-qt's core thread: the node's components,
+//      then the wallets;
+//   4. the main thread's event loop (tapyrus-qt's GUI loop): shutdown requests and its timers;
+//   5. Interrupt() and Shutdown().
+// The functions name no threads; each front end names its own, so a log line tells which process wrote it.
 
 #include <tapyrus-config.h>
 
@@ -76,6 +88,7 @@
 #include <boost/interprocess/sync/file_lock.hpp>
 
 #include <thread>
+#include <vector>
 
 #if ENABLE_ZMQ
 #include <zmq/zmqnotificationinterface.h>
@@ -84,6 +97,8 @@
 
 // Set once by InitLogging(), before the signal handlers are installed; null with -nodebuglogfile.
 static DebugLogFile* g_debug_log_file = nullptr;
+
+static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
 #if !defined(ENABLE_WALLET) || !(ENABLE_WALLET)
 std::unique_ptr<WalletManagerInterface> WalletManagerInterface::Make(std::unique_ptr<interfaces::Chain> chain, const WalletOptionsBuilder& builder)
@@ -104,39 +119,258 @@ void WalletManagerInterface::RegisterOptions(ArgsManager& args)
 
 //////////////////////////////////////////////////////////////////////////////
 //
-// Shutdown
+// Phase 1: sanity and security checks
 //
 
-//
-// Thread management and startup/shutdown:
-//
-// The network-processing threads are all part of a thread group
-// created by AppInit() or the Qt main() function.
-//
-// A clean exit happens when a shutdown request reaches the node's
-// NodeShutdownRequestManager, through the NotificationHub or the SIGTERM handler,
-// which sets the ShutdownStatus and wakes the main thread sleeping in its WaitUntil(), so that it
-// tells every component and stops them.
-// And then, all other on-going threads in the thread group join the main thread.
-// Shutdown() is then called to clean up database connections, and stop other
-// threads that should only be stopped after the main network-processing
-// threads have exited.
-//
-// Shutdown for Qt is very similar, only it uses a QTimer to detect
-// the request, and then does the normal Qt
-// shutdown thing.
-//
-
-static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
-
-void Interrupt(NodeContext& node)
+[[noreturn]] static void new_handler_terminate()
 {
-    // The HTTP server stops taking requests before the components are told: its requests read every component.
-    if (node.http_server) node.http_server->Interrupt();
-    // A signal handler only sets the status, and a failed start-up asks nothing, so a request is posted on their behalf.
-    if (!node.node_shutdown.WasPosted()) node.notifications.ReportShutdownRequested();
-    // Tells every component, on this thread, why the node shuts down.
-    node.node_shutdown.Process();
+    // Rather than throwing std::bad-alloc if allocation fails, terminate
+    // immediately to (try to) avoid chain corruption.
+    // Since LogPrintf may itself allocate memory, set the handler directly
+    // to terminate first.
+    std::set_new_handler(std::terminate);
+    LogPrintf("Error: Out of memory. Terminating.\n");
+
+    // The log was successful, terminate now.
+    std::terminate();
+};
+
+static bool SetupProcess()
+{
+#ifdef _MSC_VER
+    // Turn off Microsoft heap dump noise
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, CreateFileA("NUL", GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, 0));
+    // Disable confusing "helpful" text message on abort, Ctrl-C
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
+#ifdef WIN32
+    // Enable Data Execution Prevention (DEP)
+    // Minimum supported OS versions: WinXP SP3, WinVista >= SP1, Win Server 2008
+    // A failure is non-critical and needs no further attention!
+#ifndef PROCESS_DEP_ENABLE
+    // We define this here, because GCCs winbase.h limits this to _WIN32_WINNT >= 0x0601 (Windows 7),
+    // which is not correct. Can be removed, when GCCs winbase.h is fixed!
+#define PROCESS_DEP_ENABLE 0x00000001
+#endif
+    typedef BOOL (WINAPI *PSETPROCDEPPOL)(DWORD);
+    PSETPROCDEPPOL setProcDEPPol = (PSETPROCDEPPOL)GetProcAddress(GetModuleHandleA("Kernel32.dll"), "SetProcessDEPPolicy");
+    if (setProcDEPPol != nullptr) setProcDEPPol(PROCESS_DEP_ENABLE);
+#endif
+
+    if (!SetupNetworking())
+        return InitError("Initializing networking failed");
+
+#ifndef WIN32
+    // Ignore SIGPIPE, otherwise it will bring the daemon down if the client closes unexpectedly
+    signal(SIGPIPE, SIG_IGN);
+#endif
+
+    std::set_new_handler(new_handler_terminate);
+    return true;
+}
+
+/** Sanity checks
+ *  Ensure that Bitcoin is running in a usable environment with all
+ *  necessary library support.
+ */
+static bool InitSanityCheck(void)
+{
+    if(!ECC_InitSanityCheck()) {
+        InitError("Elliptic curve cryptography sanity check failure. Aborting.");
+        return false;
+    }
+
+    if (!Random_SanityCheck()) {
+        InitError("OS cryptographic RNG sanity check failure. Aborting.");
+        return false;
+    }
+
+    return true;
+}
+
+static bool CheckCrypto()
+{
+    // Initialize elliptic curve code
+    std::string sha256_algo = SHA256AutoDetect();
+    LogPrintf("Using the '%s' SHA256 implementation\n", sha256_algo);
+    RandomInit();
+    ECC_Start();
+    globalVerifyHandle.reset(new ECCVerifyHandle());
+
+    if (!InitSanityCheck())
+        return InitError(strprintf(_("Initialization sanity check failed. %s is shutting down."), _(PACKAGE_NAME)));
+    return true;
+}
+
+bool CheckProcess()
+{
+    if (!SetupProcess()) return false;
+    if (!CheckCrypto()) return false;
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Phase 2: the parameters
+//
+
+/**
+ * Initialize global loggers.
+ *
+ * Note that this is called very early in the process lifetime, so you should be
+ * careful about what global state you rely on here.
+ */
+void InitLogging(const NodeArgsManager& args)
+{
+    const BCLog::Logger::Options options = args.BuildLoggingOptions();
+    if (options.print_to_file) {
+        g_debug_log_file = new DebugLogFile(FederationParams().Paths().DebugLogFile());
+        SetLogInstance(g_debug_log_file);
+    }
+
+    // Add newlines to the logfile to distinguish this execution from the last
+    // one; called before console logging is set up, so this is only sent to
+    // debug.log.
+    LogPrintf("\n\n\n\n\n");
+
+    for (const auto& [option, value] : LogInstance().ApplyOptions(options)) {
+        if (option != "-loglevel") {
+            InitWarning(strprintf(_("Unsupported logging category %s=%s."), option, value));
+        } else if (value.find(':') == std::string::npos) {
+            InitWarning(strprintf(_("Unsupported global logging level %s=%s. Valid values: %s."), option, value, BCLog::Logger::LogLevelsString()));
+        } else {
+            InitWarning(strprintf(_("Unsupported category-specific logging level %s=%s. Expected %s=<category>:<loglevel>. Valid categories: %s. Valid loglevels: %s."), option, value, option, ListLogCategories(), BCLog::Logger::LogLevelsString()));
+        }
+    }
+
+    std::string version_string = FormatFullVersion();
+#ifdef DEBUG
+    version_string += " (debug build)";
+#else
+    version_string += " (release build)";
+#endif
+    LogPrintf(PACKAGE_NAME " version %s\n", version_string);
+}
+
+static void SetFilePermissions(const NodeArgsManager& args)
+{
+#ifndef WIN32
+    if (!args.BuildStartupOptions().sysperms) {
+        umask(077);
+    }
+#endif
+}
+
+bool LoadConfiguration(NodeArgsManager& args, std::string& error)
+{
+    if (args.GetDataDirBase().empty()) {
+        error = strprintf("Error: Specified data directory \"%s\" does not exist.", args.GetArg("-datadir", ""));
+        return false;
+    }
+    std::string config_error;
+    if (!args.ReadConfigFiles(config_error, true)) {
+        error = strprintf("Error reading configuration file: %s", config_error);
+        return false;
+    }
+    // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
+    std::string network_error;
+    if (!args.SelectNetwork(network_error)) {
+        error = strprintf("Error: %s", network_error);
+        return false;
+    }
+    // Before the first file or directory is created.
+    SetFilePermissions(args);
+    FederationParams().Paths().CreateDirectories();
+    return true;
+}
+
+static bool CheckStartupParameters(const NodeArgsManager& args)
+{
+    // also see: NodeArgsManager::InterpretParameters()
+    std::string error;
+    if (!args.CheckParameters(error)) {
+        return InitError(error);
+    }
+    if (!args.CheckPaths(error)) {
+        return InitError(error);
+    }
+
+    const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
+    if (limits.max_connections < limits.user_max_connections)
+        InitWarning(strprintf(_("Reducing -maxconnections from %d to %d, because of system limitations."), limits.user_max_connections, limits.max_connections));
+
+    // Each component builds its options from args when phase 3 constructs it, after daemonizing;
+    // building them once here reports an invalid option now, as Core does.
+    const PolicySettings::Options policy_options = args.BuildPolicyOptions();
+    // Also the raw-transaction RPCs' limit, so warned about with or without a wallet.
+    if (policy_options.maxTxFee > HIGH_MAX_TX_FEE) {
+        InitWarning(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
+    }
+
+    args.BuildCacheOptions();
+    args.BuildMempoolOptions();
+    args.BuildChainstateOptions();
+    args.BuildBlockFileOptions();
+    args.BuildChainServicesOptions();
+    args.BuildBlockImportOptions();
+    args.BuildConnmanOptions();
+    args.BuildPeerManagerOptions();
+    args.BuildHTTPServerOptions();
+    args.BuildZMQOptions();
+    args.BuildWalletOptions();
+
+    // Option to startup with mocktime set (used for regression testing):
+    SetMockTime(args.BuildStartupOptions().mock_time); // SetMockTime(0) is a no-op
+    return true;
+}
+
+static bool ReadGenesisFile(std::vector<unsigned char>& genesis_block)
+{
+    try {
+        genesis_block = ReadGenesisBlock(FederationParams().Paths().GenesisFile());
+    } catch (const std::exception& e) {
+        return InitError(e.what());
+    }
+    return true;
+}
+
+static bool LockOrProbeDataDirectory(bool probeOnly)
+{
+    // Make sure only a single Tapyrus process is using the data directory.
+    const fs::path lock_file = FederationParams().Paths().LockFile();
+    const fs::path datadir = lock_file.parent_path();
+    switch(LockDirectory(datadir, lock_file.filename(), probeOnly))
+    {
+        case LockResult::ErrorWrite:
+            return InitError(strprintf(_("Cannot write to data directory '%s'; check permissions."), datadir.string()));
+        case LockResult::ErrorLock:
+            return InitError(strprintf(_("Cannot obtain a lock on data directory %s. %s is probably already running."), datadir.string(), PACKAGE_NAME));
+        case LockResult::Success:
+            return true;
+    } // no default case, so the compiler can warn about missing cases
+    return true;
+}
+
+static bool ProbeDataDirectory()
+{
+    // Probe the data directory lock to give an early error message, if possible.
+    // We cannot hold the data directory lock here, as the forking for daemon() hasn't yet happened,
+    // and a fork will cause weird behavior to it.
+    return LockOrProbeDataDirectory(true);
+}
+
+static bool LockDataDirectory(NodeContext& node)
+{
+    // After daemonization get the data directory lock again and hold on to it until exit
+    // This creates a slight window for a race condition to happen, however this condition is harmless: it
+    // will at most make us exit without printing a message to console.
+    if (!LockOrProbeDataDirectory(false)) return false;
+#ifndef WIN32
+    CreatePidFile(FederationParams().Paths().PidFile(), getpid());
+    node.pid_file_created = true;
+#endif
+    return true;
 }
 
 #ifndef WIN32
@@ -160,6 +394,374 @@ static void IgnoreShutdownSignals()
 #endif
 }
 
+/**
+ * Signal handlers are very limited in what they are allowed to do.
+ * The execution context the handler is invoked in is not guaranteed,
+ * so we restrict handler operations to just touching variables:
+ */
+#ifndef WIN32
+static void HandleSIGTERM(int)
+{
+    IgnoreShutdownSignals();
+    NodeShutdownRequestManager::RequestFromSignal();
+}
+
+static void HandleSIGHUP(int)
+{
+    if (g_debug_log_file) g_debug_log_file->Reopen();
+}
+#else
+static BOOL WINAPI consoleCtrlHandler(DWORD dwCtrlType)
+{
+    NodeShutdownRequestManager::RequestFromSignal();
+    Sleep(INFINITE);
+    return true;
+}
+#endif
+
+static void RegisterShutdownSignals(NodeContext& node)
+{
+    node.node_shutdown.ReceiveSignals();
+#ifndef WIN32
+    // Clean shutdown on SIGTERM
+    registerSignalHandler(SIGTERM, HandleSIGTERM);
+    registerSignalHandler(SIGINT, HandleSIGTERM);
+
+    // Reopen debug.log on SIGHUP
+    registerSignalHandler(SIGHUP, HandleSIGHUP);
+#else
+    SetConsoleCtrlHandler(consoleCtrlHandler, true);
+#endif
+}
+
+static bool OpenDebugLog(const NodeArgsManager& args)
+{
+    const BCLog::Logger::Options logging_options = args.BuildLoggingOptions();
+    if (g_debug_log_file) {
+        if (logging_options.shrink_debug_file.value_or(g_debug_log_file->DefaultShrink())) {
+            // Do this first since it both loads a bunch of debug.log into memory,
+            // and because this needs to happen before any other debug.log printing
+            g_debug_log_file->Shrink();
+        }
+        if (!g_debug_log_file->Open()) {
+            return InitError(strprintf("Could not open debug log file %s",
+                                       g_debug_log_file->m_file_path.string()));
+        }
+    }
+
+    if (!LogInstance().m_log_timestamps)
+        LogPrintf("Startup time: %s\n", FormatISO8601DateTime(GetTime()));
+    LogPrintf("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
+    LogPrintf("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
+    LogPrintf("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
+    const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
+    LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", limits.max_connections, limits.available_fds);
+
+    // Warn about relative -datadir path.
+    const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
+    if (!startup.relative_data_dir.empty()) {
+        LogPrintf("Warning: relative datadir option '%s' specified, which will be interpreted relative to the " /* Continued */
+                  "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
+                  "from a different location, it will be unable to locate the current data files. There could "
+                  "also be data loss if tapyrus is started while in a temporary directory.\n",
+            startup.relative_data_dir, fs::current_path().string());
+    }
+
+    // tapyrusd's main thread, or tapyrus-qt's timer, starts a new window every RATELIMIT_WINDOW.
+    if (logging_options.rate_limit) {
+        LogInstance().SetRateLimiting(std::make_shared<BCLog::LogRateLimiter>(BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
+    } else {
+        LogPrintf("Log rate limiting disabled\n");
+    }
+    return true;
+}
+
+bool CheckBeforeStart(NodeContext& node, const NodeArgsManager& args, std::vector<unsigned char>& genesis_block)
+{
+    if (!CheckStartupParameters(args)) return false;
+    if (!ReadGenesisFile(genesis_block)) return false;
+    if (!ProbeDataDirectory()) return false;
+    RegisterShutdownSignals(node);
+    return true;
+}
+
+bool TakeOverDataDirectory(NodeContext& node, const NodeArgsManager& args)
+{
+    if (!LockDataDirectory(node)) return false;
+    if (!OpenDebugLog(args)) return false;
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Phase 3: the components
+//
+
+static void OnRPCStarted()
+{
+    uiInterface.NotifyBlockTip.connect(&RPCNotifyBlockChange);
+}
+
+static void OnRPCStopped(NodeContext& node)
+{
+    uiInterface.NotifyBlockTip.disconnect(&RPCNotifyBlockChange);
+    RPCNotifyBlockChange(false, nullptr);
+    if (node.chainman) node.chainman->InterruptBestBlockWaits();
+    LogPrint(BCLog::RPC, "RPC stopped.\n");
+}
+
+static void BlockNotifyCallback(const std::string& command, bool initialSync, const CBlockIndex *pBlockIndex)
+{
+    if (initialSync || !pBlockIndex)
+        return;
+
+    std::string strCmd = command;
+    if (!strCmd.empty()) {
+        boost::replace_all(strCmd, "%s", pBlockIndex->GetBlockHash().GetHex());
+        std::thread t(runCommand, strCmd);
+        t.detach(); // thread runs free
+    }
+}
+
+//! The node's components, built, wired and started in their stages.
+static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, const std::vector<unsigned char>& genesis_block)
+{
+    // The node's settings, the scheduler with the validation signals, and the stores the chain uses.
+    node.policy = std::make_unique<const PolicySettings>(args);
+    g_policy_settings = node.policy.get();
+    node.cache = std::make_unique<const CacheSettings>(args);
+    node.signals = std::make_unique<SignalsManager>();
+    node.fee_estimator = std::make_unique<CBlockPolicyEstimator>(FederationParams().Paths().FeeEstimatesFile());
+    node.mempool = std::make_unique<CTxMemPool>(args);
+    node.notifications.InitOptions(args.BuildNotificationOptions());
+    node.notifications.Subscribe(FatalErrorDialog::Instance());
+
+    // Built now so its RPCs are registered with the others; its wallets start after the node.
+    node.wallet = WalletManagerInterface::Make(interfaces::MakeChain(node), args);
+    if (node.wallet) {
+        node.node_shutdown.Subscribe(*node.wallet);
+    } else {
+#if ENABLE_WALLET
+        LogPrintf("Wallet disabled!\n");
+#else
+        LogPrintf("No wallet support compiled in!\n");
+#endif
+    }
+
+    // The chain. It parses the genesis block now and validates it once it loads.
+    node.chainman = std::make_unique<ChainstateManager>(args, FederationParams(), genesis_block, *node.mempool, node.notifications,
+                                                        node.shutdown_status, node.signals->ValidationSignals());
+    ChainstateManager& chainman = *node.chainman;
+    const uint256& hashAssumeValid = chainman.AssumeValidBlock();
+    if (!hashAssumeValid.IsNull())
+        LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
+    else
+        LogPrintf("Validating signatures for all blocks.\n");
+    LogPrintf("Genesis Block [%s] of Tapyrus network [%s] Loaded successfully\n", chainman.Settings().GenesisBlock().GetHash().ToString(), FederationParams().NetworkIDString());
+    // ChainstateManager starts them with the chain load.
+    LogPrintf("Using %u threads for script verification\n", chainman.ScriptCheckThreads());
+
+    // Start the lightweight task scheduler thread, which delivers the validation signals.
+    node.signals->Start();
+    node.signals->ValidationSignals().RegisterWithMempoolSignals(*node.mempool);
+    node.mempool_fee_listener = std::make_unique<MempoolFeeListener>(*node.mempool, *node.fee_estimator);
+
+    /* Register RPC commands regardless of -server setting so they will be
+     * available in the GUI RPC console even if external calls are disabled.
+     */
+    RegisterAllCoreRPCCommands(tableRPC);
+    if (node.wallet) node.wallet->RegisterRPC(tableRPC);
+#if ENABLE_ZMQ
+    RegisterZMQRPCCommands(tableRPC);
+#endif
+
+    /* Start the RPC server already.  It will be started in "warmup" mode
+     * and not really process calls already (but it will signify connections
+     * that the server is there and will be ready later).  Warmup mode will
+     * be disabled when initialisation is finished.
+     */
+    const NodeArgsManager::RPCOptions rpc_options = args.BuildRPCOptions();
+    SetRPCServerOptions(rpc_options.rpc);
+    if (rpc_options.server)
+    {
+        uiInterface.InitMessage.connect(SetRPCWarmupStatus);
+        RPCServer::OnStarted(&OnRPCStarted);
+        RPCServer::OnStopped([&node] { OnRPCStopped(node); });
+        node.http_server = std::make_unique<HTTPServerManager>(args, node);
+        if (!node.http_server->Start())
+            return InitError(_("Unable to start HTTP server. See debug log for details."));
+    }
+
+    // The network. Note that we absolutely cannot open any actual connections
+    // until the very end ("start node") as the UTXO/block state
+    // is not yet setup and may end up being set up twice if we
+    // need to reindex later.
+    NodeArgsManager::NetOptions net_options;
+    std::string net_error;
+    if (!args.BuildNetOptions(net_options, net_error)) {
+        return InitError(net_error);
+    }
+
+    strSubVersion = net_options.sub_version;
+
+    assert(!node.connman);
+    node.connman = std::make_unique<CConnman>(args, GetRand(std::numeric_limits<uint64_t>::max()), GetRand(std::numeric_limits<uint64_t>::max()), &uiInterface);
+    node.node_shutdown.Subscribe(*node.connman);
+    CConnman& connman = *node.connman;
+
+    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.notifications));
+    node.peerman->Start();
+
+    if (!net_options.only_nets.empty()) {
+        for (int n = 0; n < NET_MAX; n++) {
+            enum Network net = (enum Network)n;
+            if (!net_options.only_nets.count(net))
+                SetLimited(net);
+        }
+    }
+
+    fNameLookup = net_options.name_lookup;
+    nConnectTimeout = net_options.connect_timeout;
+    SetListenPort(net_options.listen_port);
+    g_addrman_test = net_options.addrman_test;
+
+    SetLimited(NET_ONION);
+    if (net_options.proxy) {
+        SetProxy(NET_IPV4, *net_options.proxy);
+        SetProxy(NET_IPV6, *net_options.proxy);
+        SetProxy(NET_ONION, *net_options.proxy);
+        SetNameProxy(*net_options.proxy);
+        SetLimited(NET_ONION, false); // by default, -proxy sets onion as reachable, unless -noonion later
+    }
+    if (net_options.onion_disabled) {
+        SetLimited(NET_ONION); // set onions as unreachable
+    } else if (net_options.onion_proxy) {
+        SetProxy(NET_ONION, *net_options.onion_proxy);
+        SetLimited(NET_ONION, false);
+    }
+
+    fListen = net_options.listen;
+    fDiscover = net_options.discover;
+    fRelayTxes = net_options.relay_txes;
+
+    for (const CService& addrLocal : net_options.external_ips) {
+        AddLocal(addrLocal, LOCAL_MANUAL);
+    }
+
+#if ENABLE_ZMQ
+    node.zmq = CZMQNotificationInterface::Create(args, node.signals->ValidationSignals(),
+        [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
+    if (node.zmq) node.zmq->Start();
+#endif
+
+    // The chain load.
+    const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
+    const CacheSettings& cache = *node.cache;
+    int64_t nMempoolSizeMax = node.mempool->MaxSize();
+    LogPrintf("Cache configuration:\n");
+    LogPrintf("* Using %.1fMiB for block index database\n", cache.nBlockTreeDBCache * (1.0 / 1024 / 1024));
+    if (startup.txindex) {
+        LogPrintf("* Using %.1fMiB for transaction index database\n", cache.nTxIndexCache * (1.0 / 1024 / 1024));
+    }
+    LogPrintf("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
+    LogPrintf("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", cache.nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
+
+    // The chain loads on ChainstateManager's own thread; init waits for its tip, or for a shutdown request.
+    chainman.Start();
+    const CBlockIndex* loaded_tip{nullptr};
+    if (!node.notifications.WaitForChainLoaded(node.shutdown_status, loaded_tip)) {
+        LogInfo("Exiting before start-up finished.\n");
+        return false;
+    }
+    if (loaded_tip) RPCNotifyBlockChange(true, loaded_tip);
+
+    // The block size limit that caps -maxstandardtxsize is known only now. With -reindex the
+    // tip is still genesis here, so this checks the genesis limit.
+    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.XFieldIndex().GetCurrentMaxBlockSize());
+    if (!standardSizeError.empty()) {
+        return InitError(standardSizeError);
+    }
+
+    node.fee_estimator->Load();
+
+    // The indexes, which start with the block import.
+    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
+    node.node_shutdown.Subscribe(*node.chain_services);
+
+    BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
+    // Each reports its own error; as in Core, either directory short of space stops the start.
+    if (!blockFileManager.CheckDiskSpace()) return false;
+    if (!blockFileManager.CheckDiskSpace(0, true)) return false;
+
+    if (!startup.block_notify.empty()) {
+        uiInterface.NotifyBlockTip.connect([command = startup.block_notify](bool initialSync, const CBlockIndex* pBlockIndex, double) {
+            BlockNotifyCallback(command, initialSync, pBlockIndex);
+        });
+    }
+
+    node.chain_services->Start();
+
+    // A chain that loaded with a tip has one already; a fresh one gets it once the import connects genesis.
+    if (!node.notifications.WaitForTip(node.shutdown_status)) {
+        return false;
+    }
+
+    // Start the node. The height the chain loaded at is the one the version message starts from.
+    const int chain_active_height{loaded_tip ? loaded_tip->nHeight : -1};
+    LogPrintf("nBestHeight = %d\n", chain_active_height);
+    if (node.peerman) node.peerman->SetBestHeight(chain_active_height);
+
+    Discover();
+
+    if (!connman.Start(node.peerman.get())) {
+        return false;
+    }
+    return true;
+}
+
+static void FinishStartup(NodeContext& node)
+{
+    // Pruning waited for the wallets to rescan the blocks they need; the service bit was unset with the network.
+    node.chainman->AllowPruning();
+
+    SetRPCWarmupFinished();
+    uiInterface.InitMessage(_("Done loading"));
+
+    // A request made during start-up keeps the status; the main thread then stops at once.
+    node.node_shutdown.SetRunning();
+}
+
+bool AppInitComponents(NodeContext& node, const NodeArgsManager& args, const std::vector<unsigned char>& genesis_block)
+{
+    try {
+        if (!StartNodeComponents(node, args, genesis_block)) return false;
+        // The wallets start only after the node has started.
+        if (node.wallet) {
+            if (!node.wallet->StartWallets()) return false;
+        }
+    } catch (const OptionsError& e) {
+        // An invalid option the phase-2 checks did not reach, reported as any other start-up error.
+        return InitError(e.what());
+    }
+    FinishStartup(node);
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Phase 5: shutdown
+//
+
+void Interrupt(NodeContext& node)
+{
+    // The HTTP server stops taking requests before the components are told: its requests read every component.
+    if (node.http_server) node.http_server->Interrupt();
+    // A signal handler only sets the status, and a failed start-up asks nothing, so a request is posted on their behalf.
+    if (!node.node_shutdown.WasPosted()) node.notifications.ReportShutdownRequested();
+    // Tells every component, on this thread, why the node shuts down.
+    node.node_shutdown.Process();
+}
+
 void Shutdown(NodeContext& node)
 {
     IgnoreShutdownSignals();
@@ -173,7 +775,6 @@ void Shutdown(NodeContext& node)
     /// for example if the data directory was found to be locked.
     /// Be sure that anything that writes files or flushes caches only does this if the respective
     /// module was initialized.
-    RenameThread("tapyrus-shutoff");
     if (node.mempool) node.mempool->AddTransactionsUpdated(1);
 
     // The HTTP server stops first, an exception to the reverse start order:
@@ -198,6 +799,8 @@ void Shutdown(NodeContext& node)
         // Joins the block import before the scheduler it may wait on stops.
         node.chain_services->Wait();
     }
+    // A start-up stopped during the chain load: its thread ends at its next check of the status.
+    if (node.chainman) node.chainman->Stop();
     if (node.peerman) node.peerman->Stop();
     // Stopped explicitly, after the services that wait on it; its last events are delivered below.
     if (node.signals) node.signals->Stop();
@@ -288,44 +891,6 @@ void Shutdown(NodeContext& node)
     LogPrintf("%s: done\n", __func__);
 }
 
-/**
- * Signal handlers are very limited in what they are allowed to do.
- * The execution context the handler is invoked in is not guaranteed,
- * so we restrict handler operations to just touching variables:
- */
-#ifndef WIN32
-static void HandleSIGTERM(int)
-{
-    IgnoreShutdownSignals();
-    NodeShutdownRequestManager::RequestFromSignal();
-}
-
-static void HandleSIGHUP(int)
-{
-    if (g_debug_log_file) g_debug_log_file->Reopen();
-}
-#else
-static BOOL WINAPI consoleCtrlHandler(DWORD dwCtrlType)
-{
-    NodeShutdownRequestManager::RequestFromSignal();
-    Sleep(INFINITE);
-    return true;
-}
-#endif
-
-static void OnRPCStarted()
-{
-    uiInterface.NotifyBlockTip.connect(&RPCNotifyBlockChange);
-}
-
-static void OnRPCStopped(NodeContext& node)
-{
-    uiInterface.NotifyBlockTip.disconnect(&RPCNotifyBlockChange);
-    RPCNotifyBlockChange(false, nullptr);
-    if (node.chainman) node.chainman->InterruptBestBlockWaits();
-    LogPrint(BCLog::RPC, "RPC stopped.\n");
-}
-
 std::string CopyrightInfo()
 {
     std::string strCopyrightHolderBitcoin = strprintf("Copyright (C) %i-%i %s", 2009, COPYRIGHT_YEAR, COPYRIGHT_HOLDERS_FINAL);
@@ -354,728 +919,3 @@ std::string LicenseInfo()
            "\n";
 }
 
-static void BlockNotifyCallback(const std::string& command, bool initialSync, const CBlockIndex *pBlockIndex)
-{
-    if (initialSync || !pBlockIndex)
-        return;
-
-    std::string strCmd = command;
-    if (!strCmd.empty()) {
-        boost::replace_all(strCmd, "%s", pBlockIndex->GetBlockHash().GetHex());
-        std::thread t(runCommand, strCmd);
-        t.detach(); // thread runs free
-    }
-}
-
-static bool fHaveGenesis = false;
-static Mutex cs_GenesisWait;
-static CConditionVariable condvar_GenesisWait;
-
-static void BlockNotifyGenesisWait(bool, const CBlockIndex *pBlockIndex, double)
-{
-    if (pBlockIndex != nullptr) {
-        {
-            WaitableLock lock_GenesisWait(cs_GenesisWait);
-            fHaveGenesis = true;
-        }
-        condvar_GenesisWait.notify_all();
-    }
-}
-
-/** Sanity checks
- *  Ensure that Bitcoin is running in a usable environment with all
- *  necessary library support.
- */
-static bool InitSanityCheck(void)
-{
-    if(!ECC_InitSanityCheck()) {
-        InitError("Elliptic curve cryptography sanity check failure. Aborting.");
-        return false;
-    }
-
-    if (!Random_SanityCheck()) {
-        InitError("OS cryptographic RNG sanity check failure. Aborting.");
-        return false;
-    }
-
-    return true;
-}
-
-// Parameter interaction based on rules
-/**
- * Initialize global loggers.
- *
- * Note that this is called very early in the process lifetime, so you should be
- * careful about what global state you rely on here.
- */
-void InitLogging(const NodeArgsManager& args)
-{
-    const BCLog::Logger::Options options = args.BuildLoggingOptions();
-    if (options.print_to_file) {
-        g_debug_log_file = new DebugLogFile(FederationParams().Paths().DebugLogFile());
-        SetLogInstance(g_debug_log_file);
-    }
-
-    // Add newlines to the logfile to distinguish this execution from the last
-    // one; called before console logging is set up, so this is only sent to
-    // debug.log.
-    LogPrintf("\n\n\n\n\n");
-
-    for (const auto& [option, value] : LogInstance().ApplyOptions(options)) {
-        if (option != "-loglevel") {
-            InitWarning(strprintf(_("Unsupported logging category %s=%s."), option, value));
-        } else if (value.find(':') == std::string::npos) {
-            InitWarning(strprintf(_("Unsupported global logging level %s=%s. Valid values: %s."), option, value, BCLog::Logger::LogLevelsString()));
-        } else {
-            InitWarning(strprintf(_("Unsupported category-specific logging level %s=%s. Expected %s=<category>:<loglevel>. Valid categories: %s. Valid loglevels: %s."), option, value, option, ListLogCategories(), BCLog::Logger::LogLevelsString()));
-        }
-    }
-
-    std::string version_string = FormatFullVersion();
-#ifdef DEBUG
-    version_string += " (debug build)";
-#else
-    version_string += " (release build)";
-#endif
-    LogPrintf(PACKAGE_NAME " version %s\n", version_string);
-}
-
-[[noreturn]] static void new_handler_terminate()
-{
-    // Rather than throwing std::bad-alloc if allocation fails, terminate
-    // immediately to (try to) avoid chain corruption.
-    // Since LogPrintf may itself allocate memory, set the handler directly
-    // to terminate first.
-    std::set_new_handler(std::terminate);
-    LogPrintf("Error: Out of memory. Terminating.\n");
-
-    // The log was successful, terminate now.
-    std::terminate();
-};
-
-bool AppInitBasicSetup(NodeContext& node, const NodeArgsManager& args)
-{
-    node.node_shutdown.ReceiveSignals();
-    // ********************************************************* Step 1: setup
-#ifdef _MSC_VER
-    // Turn off Microsoft heap dump noise
-    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
-    _CrtSetReportFile(_CRT_WARN, CreateFileA("NUL", GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, 0));
-    // Disable confusing "helpful" text message on abort, Ctrl-C
-    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-#endif
-#ifdef WIN32
-    // Enable Data Execution Prevention (DEP)
-    // Minimum supported OS versions: WinXP SP3, WinVista >= SP1, Win Server 2008
-    // A failure is non-critical and needs no further attention!
-#ifndef PROCESS_DEP_ENABLE
-    // We define this here, because GCCs winbase.h limits this to _WIN32_WINNT >= 0x0601 (Windows 7),
-    // which is not correct. Can be removed, when GCCs winbase.h is fixed!
-#define PROCESS_DEP_ENABLE 0x00000001
-#endif
-    typedef BOOL (WINAPI *PSETPROCDEPPOL)(DWORD);
-    PSETPROCDEPPOL setProcDEPPol = (PSETPROCDEPPOL)GetProcAddress(GetModuleHandleA("Kernel32.dll"), "SetProcessDEPPolicy");
-    if (setProcDEPPol != nullptr) setProcDEPPol(PROCESS_DEP_ENABLE);
-#endif
-
-    if (!SetupNetworking())
-        return InitError("Initializing networking failed");
-
-#ifndef WIN32
-    if (!args.BuildStartupOptions().sysperms) {
-        umask(077);
-    }
-
-    // Clean shutdown on SIGTERM
-    registerSignalHandler(SIGTERM, HandleSIGTERM);
-    registerSignalHandler(SIGINT, HandleSIGTERM);
-
-    // Reopen debug.log on SIGHUP
-    registerSignalHandler(SIGHUP, HandleSIGHUP);
-
-    // Ignore SIGPIPE, otherwise it will bring the daemon down if the client closes unexpectedly
-    signal(SIGPIPE, SIG_IGN);
-#else
-    SetConsoleCtrlHandler(consoleCtrlHandler, true);
-#endif
-
-    std::set_new_handler(new_handler_terminate);
-
-    return true;
-}
-
-bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
-{
-    // ********************************************************* Step 2: parameter interactions
-
-    // also see: NodeArgsManager::InterpretParameters()
-
-    std::string error;
-    if (!args.CheckParameters(error)) {
-        return InitError(error);
-    }
-    node.notifications.InitOptions(args.BuildNotificationOptions());
-
-    const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
-    if (limits.max_connections < limits.user_max_connections)
-        InitWarning(strprintf(_("Reducing -maxconnections from %d to %d, because of system limitations."), limits.user_max_connections, limits.max_connections));
-
-    // ********************************************************* Step 3: parameter-to-internal-flags
-
-    node.wallet = WalletManagerInterface::Make(interfaces::MakeChain(node), args);
-    if (node.wallet) node.node_shutdown.Subscribe(*node.wallet);
-
-    node.policy = std::make_unique<const PolicySettings>(args);
-    g_policy_settings = node.policy.get();
-    // Also the raw-transaction RPCs' limit, so warned about with or without a wallet.
-    if (node.policy->maxTxFee > HIGH_MAX_TX_FEE) {
-        InitWarning(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
-    }
-
-    node.cache = std::make_unique<const CacheSettings>(args);
-    node.signals = std::make_unique<SignalsManager>();
-    node.chainman = std::make_unique<ChainstateManager>(args, node.shutdown_status, node.signals->ValidationSignals());
-    ChainstateManager& chainman = *node.chainman;
-    node.notifications.Subscribe(FatalErrorDialog::Instance());
-    chainman.SetNotifications(&node.notifications);
-    const uint256& hashAssumeValid = chainman.AssumeValidBlock();
-    if (!hashAssumeValid.IsNull())
-        LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
-    else
-        LogPrintf("Validating signatures for all blocks.\n");
-    chainman.InitBlockFileManager(args);
-    node.fee_estimator = std::make_unique<CBlockPolicyEstimator>(FederationParams().Paths().FeeEstimatesFile());
-    node.mempool = std::make_unique<CTxMemPool>(args);
-    chainman.InitializeChainstate(*node.mempool);
-
-    // Option to startup with mocktime set (used for regression testing):
-    SetMockTime(args.BuildStartupOptions().mock_time); // SetMockTime(0) is a no-op
-
-    return true;
-}
-
-static bool LockDataDirectory(bool probeOnly)
-{
-    // Make sure only a single Tapyrus process is using the data directory.
-    const fs::path lock_file = FederationParams().Paths().LockFile();
-    const fs::path datadir = lock_file.parent_path();
-    switch(LockDirectory(datadir, lock_file.filename(), probeOnly))
-    {
-        case LockResult::ErrorWrite:
-            return InitError(strprintf(_("Cannot write to data directory '%s'; check permissions."), datadir.string()));
-        case LockResult::ErrorLock:
-            return InitError(strprintf(_("Cannot obtain a lock on data directory %s. %s is probably already running."), datadir.string(), PACKAGE_NAME));
-        case LockResult::Success:
-            return true;
-    } // no default case, so the compiler can warn about missing cases
-    return true;
-}
-
-bool AppInitSanityChecks()
-{
-    // ********************************************************* Step 4: sanity checks
-
-    // Initialize elliptic curve code
-    std::string sha256_algo = SHA256AutoDetect();
-    LogPrintf("Using the '%s' SHA256 implementation\n", sha256_algo);
-    RandomInit();
-    ECC_Start();
-    globalVerifyHandle.reset(new ECCVerifyHandle());
-
-    // Sanity check
-    if (!InitSanityCheck())
-        return InitError(strprintf(_("Initialization sanity check failed. %s is shutting down."), _(PACKAGE_NAME)));
-
-    // Probe the data directory lock to give an early error message, if possible
-    // We cannot hold the data directory lock here, as the forking for daemon() hasn't yet happened,
-    // and a fork will cause weird behavior to it.
-    return LockDataDirectory(true);
-}
-
-bool AppInitLockDataDirectory()
-{
-    // After daemonization get the data directory lock again and hold on to it until exit
-    // This creates a slight window for a race condition to happen, however this condition is harmless: it
-    // will at most make us exit without printing a message to console.
-    if (!LockDataDirectory(false)) {
-        // Detailed error printed inside LockDataDirectory
-        return false;
-    }
-    return true;
-}
-
-bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
-{
-    // Requests posted from here on, while init loads the chain, are handled at once.
-    node.node_shutdown.SetMainThread();
-    ChainstateManager& chainman = *node.chainman;
-    BlockIndexMap& blockIndex = chainman.BlockIndex();
-    // ********************************************************* Step 4a: application initialization
-#ifndef WIN32
-    CreatePidFile(FederationParams().Paths().PidFile(), getpid());
-    node.pid_file_created = true;
-#endif
-    const BCLog::Logger::Options logging_options = args.BuildLoggingOptions();
-    if (g_debug_log_file) {
-        if (logging_options.shrink_debug_file.value_or(g_debug_log_file->DefaultShrink())) {
-            // Do this first since it both loads a bunch of debug.log into memory,
-            // and because this needs to happen before any other debug.log printing
-            g_debug_log_file->Shrink();
-        }
-        if (!g_debug_log_file->Open()) {
-            return InitError(strprintf("Could not open debug log file %s",
-                                       g_debug_log_file->m_file_path.string()));
-        }
-    }
-
-    if (!LogInstance().m_log_timestamps)
-        LogPrintf("Startup time: %s\n", FormatISO8601DateTime(GetTime()));
-    LogPrintf("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
-    LogPrintf("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
-    LogPrintf("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
-    const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
-    LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", limits.max_connections, limits.available_fds);
-
-    // Warn about relative -datadir path.
-    const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
-    if (!startup.relative_data_dir.empty()) {
-        LogPrintf("Warning: relative datadir option '%s' specified, which will be interpreted relative to the " /* Continued */
-                  "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
-                  "from a different location, it will be unable to locate the current data files. There could "
-                  "also be data loss if tapyrus is started while in a temporary directory.\n",
-            startup.relative_data_dir, fs::current_path().string());
-    }
-    //Read genesis block from file now - we are sure that data dir exists.
-    try {
-        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), FederationParams().Mode(), FederationParams().NetworkId()));
-        chainman.InitXFieldIndex();
-    } catch (const std::exception& e) {
-        return InitError(e.what());
-    }
-    LogPrintf("Genesis Block [%s] of Tapyrus network [%s] Loaded successfully\n", chainman.Settings().GenesisBlock().GetHash().ToString(), FederationParams().NetworkIDString());
-
-    // Seed the verification progress estimate from the genesis block timestamp
-    // so that it produces meaningful values during IBD.
-    // nTime is wall-clock time (so nNow - nTime ≈ 0 and fTxTotal ≈ nTxCount),
-    // and nTxCount is the expected total transactions from genesis to now.
-    if (!chainman.Settings().GenesisBlock().vtx.empty()) {
-        const int64_t genesisTime = chainman.Settings().GenesisBlock().nTime;
-        const double dTxRate = 1.0 / CFederationParams::EXPECTED_BLOCK_TIME;
-        const int64_t nNow = time(nullptr);
-        const int64_t nTxCount = std::max(int64_t(1),
-            static_cast<int64_t>((nNow - genesisTime) * dTxRate));
-        chainman.Progress().Set({nNow, nTxCount, dTxRate});
-    }
-
-    {
-        LOCK(cs_main);
-        chainman.ValidationCaches().Resize(node.cache->nValidationCacheBytes);
-    }
-
-    const int32_t nScriptCheckThreads = chainman.ScriptCheckThreads();
-    LogPrintf("Using %u threads for script verification\n", nScriptCheckThreads);
-    if (nScriptCheckThreads) {
-        chainman.StartScriptCheckWorkerThreads();
-    }
-
-    // Start the lightweight task scheduler thread, which delivers the validation signals.
-    node.signals->Start();
-
-    // tapyrusd's main thread, or tapyrus-qt's timer, starts a new window every RATELIMIT_WINDOW.
-    if (logging_options.rate_limit) {
-        LogInstance().SetRateLimiting(std::make_shared<BCLog::LogRateLimiter>(BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
-    } else {
-        LogPrintf("Log rate limiting disabled\n");
-    }
-
-    node.signals->ValidationSignals().RegisterWithMempoolSignals(*node.mempool);
-    node.mempool_fee_listener = std::make_unique<MempoolFeeListener>(*node.mempool, *node.fee_estimator);
-
-    /* Register RPC commands regardless of -server setting so they will be
-     * available in the GUI RPC console even if external calls are disabled.
-     */
-    RegisterAllCoreRPCCommands(tableRPC);
-    if (node.wallet) node.wallet->RegisterRPC(tableRPC);
-#if ENABLE_ZMQ
-    RegisterZMQRPCCommands(tableRPC);
-#endif
-
-    /* Start the RPC server already.  It will be started in "warmup" mode
-     * and not really process calls already (but it will signify connections
-     * that the server is there and will be ready later).  Warmup mode will
-     * be disabled when initialisation is finished.
-     */
-    const NodeArgsManager::RPCOptions rpc_options = args.BuildRPCOptions();
-    SetRPCServerOptions(rpc_options.rpc);
-    if (rpc_options.server)
-    {
-        uiInterface.InitMessage.connect(SetRPCWarmupStatus);
-        RPCServer::OnStarted(&OnRPCStarted);
-        RPCServer::OnStopped([&node] { OnRPCStopped(node); });
-        node.http_server = std::make_unique<HTTPServerManager>(args, node);
-        if (!node.http_server->Start())
-            return InitError(_("Unable to start HTTP server. See debug log for details."));
-    }
-
-    // ********************************************************* Step 5: verify wallet database integrity
-    if (node.wallet && !node.wallet->Verify()) return false;
-
-    // ********************************************************* Step 6: network initialization
-    // Note that we absolutely cannot open any actual connections
-    // until the very end ("start node") as the UTXO/block state
-    // is not yet setup and may end up being set up twice if we
-    // need to reindex later.
-
-    NodeArgsManager::NetOptions net_options;
-    std::string net_error;
-    if (!args.BuildNetOptions(net_options, net_error)) {
-        return InitError(net_error);
-    }
-
-    strSubVersion = net_options.sub_version;
-
-    assert(!node.connman);
-    node.connman = std::make_unique<CConnman>(args, GetRand(std::numeric_limits<uint64_t>::max()), GetRand(std::numeric_limits<uint64_t>::max()), &uiInterface);
-    node.node_shutdown.Subscribe(*node.connman);
-    CConnman& connman = *node.connman;
-
-    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.notifications));
-    node.peerman->Start();
-
-    if (!net_options.only_nets.empty()) {
-        for (int n = 0; n < NET_MAX; n++) {
-            enum Network net = (enum Network)n;
-            if (!net_options.only_nets.count(net))
-                SetLimited(net);
-        }
-    }
-
-    fNameLookup = net_options.name_lookup;
-    nConnectTimeout = net_options.connect_timeout;
-    SetListenPort(net_options.listen_port);
-    g_addrman_test = net_options.addrman_test;
-
-    SetLimited(NET_ONION);
-    if (net_options.proxy) {
-        SetProxy(NET_IPV4, *net_options.proxy);
-        SetProxy(NET_IPV6, *net_options.proxy);
-        SetProxy(NET_ONION, *net_options.proxy);
-        SetNameProxy(*net_options.proxy);
-        SetLimited(NET_ONION, false); // by default, -proxy sets onion as reachable, unless -noonion later
-    }
-    if (net_options.onion_disabled) {
-        SetLimited(NET_ONION); // set onions as unreachable
-    } else if (net_options.onion_proxy) {
-        SetProxy(NET_ONION, *net_options.onion_proxy);
-        SetLimited(NET_ONION, false);
-    }
-
-    fListen = net_options.listen;
-    fDiscover = net_options.discover;
-    fRelayTxes = net_options.relay_txes;
-
-    for (const CService& addrLocal : net_options.external_ips) {
-        AddLocal(addrLocal, LOCAL_MANUAL);
-    }
-
-#if ENABLE_ZMQ
-    node.zmq = CZMQNotificationInterface::Create(args, node.signals->ValidationSignals(),
-        [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
-    if (node.zmq) node.zmq->Start();
-#endif
-    // ********************************************************* Step 7: load block chain
-
-    BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    chainman.SetReindexing(startup.reindex);
-
-    const CacheSettings& cache = *node.cache;
-    int64_t nMempoolSizeMax = node.mempool->MaxSize();
-    LogPrintf("Cache configuration:\n");
-    LogPrintf("* Using %.1fMiB for block index database\n", cache.nBlockTreeDBCache * (1.0 / 1024 / 1024));
-    if (startup.txindex) {
-        LogPrintf("* Using %.1fMiB for transaction index database\n", cache.nTxIndexCache * (1.0 / 1024 / 1024));
-    }
-    LogPrintf("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
-    LogPrintf("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", cache.nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
-
-    bool fLoaded = false;
-    while (!fLoaded && !node.shutdown_status.IsShutdownRequested()) {
-        // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
-        const bool wipeBlockTree = chainman.IsReindexing();
-        std::string strLoadError;
-
-        uiInterface.InitMessage(_("Loading block index..."));
-
-        LOCK(cs_main);
-
-        do {
-            const int64_t load_block_index_start_time = GetTimeMillis();
-            try {
-                chainman.UnloadBlockIndex();
-                chainman.ActiveChainstate().ResetCoinsViews();
-                // Close the previous loop's block tree database; opening one that
-                // wipes deletes the existing files, which fails while they are open.
-                blockIndex.CloseDB();
-                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.DatabaseOptions());
-
-                if (wipeBlockTree) {
-                    blockIndex.DB().WriteReindexing(true);
-                    //If we're reindexing in prune mode, wipe away unusable block files and all undo data files
-                    if (blockFileManager.IsPruneMode())
-                        blockFileManager.CleanupBlockRevFiles();
-                }
-
-                if (node.shutdown_status.IsShutdownRequested()) break;
-
-                // LoadBlockIndex will load the pruned flag if we've ever removed a
-                // block file from disk.
-                // Note that it also sets the reindexing flag based on the disk flag!
-                // From here on out IsReindexing() and wipeBlockTree mean something different!
-                if (!chainman.LoadBlockIndex()) {
-                    strLoadError = _("Error loading block database");
-                    break;
-                }
-
-                // If the loaded chain has a wrong genesis, bail out immediately
-                // (we're likely using a testnet datadir, or the other way around).
-                if (!blockIndex.Entries().empty() && !blockIndex.LookupBlockIndex(chainman.Settings().GenesisBlock().GetHash())) {
-                    return InitError(_("Incorrect or no genesis block found. Wrong datadir for network?"));
-                }
-
-                // Check for changed -prune state.  What we are concerned about is a user who has pruned blocks
-                // in the past, but is now trying to run unpruned.
-                if (chainman.HavePruned() && !blockFileManager.IsPruneMode()) {
-                    strLoadError = _("You need to rebuild the database using -reindex to go back to unpruned mode.  This will redownload the entire blockchain");
-                    break;
-                }
-
-                // At this point blocktree args are consistent with what's on disk.
-                // If we're not mid-reindex (based on disk + args), add a genesis block on disk
-                // (otherwise we use the one already on disk).
-                // This is called again by the block import after the reindex completes.
-                if (!chainman.IsReindexing() && !chainman.ActiveChainstate().LoadGenesisBlock()) {
-                    strLoadError = _("Error initializing block database");
-                    break;
-                }
-
-                // At this point we're either in reindex or we've loaded a useful
-                // block tree into the block index!
-
-                chainman.ActiveChainstate().InitCoinsDB(cache.nCoinDBCache, false, wipeBlockTree || chainman.IsReindexingChainState());
-
-                // Reset the issued colorIds before ReplayBlocks so that DisconnectBlock
-                // inside the replay can stage erases that CommitToBatch writes atomically
-                // with the replay's UTXO flush.  cs_main is already held by the outer LOCK.
-                chainman.IssuedColorIds() = CIssuedColorIds();
-
-                // If necessary, upgrade from older database format.
-                // This is a no-op if we cleared the coinsviewdb with -reindex or -reindex-chainstate
-                if (!chainman.ActiveChainstate().CoinsDB().Upgrade(node.shutdown_status)) {
-                    strLoadError = _("Error upgrading chainstate database");
-                    break;
-                }
-
-                // ReplayBlocks is a no-op if we cleared the coinsviewdb with -reindex or -reindex-chainstate
-                if (!chainman.ActiveChainstate().ReplayBlocks()) {
-                    strLoadError = _("Unable to replay blocks. You will need to rebuild the database using -reindex-chainstate.");
-                    break;
-                }
-
-                // The on-disk coinsdb is now in a good state, create the cache
-                chainman.ActiveChainstate().InitCoinsCache();
-
-                bool is_coinsview_empty = wipeBlockTree || chainman.IsReindexingChainState() || chainman.ActiveChainstate().CoinsTip().GetBestBlock().IsNull();
-                if (!is_coinsview_empty) {
-                    // LoadChainTip sets the active chain based on the coins tip's best block
-                    if (!chainman.ActiveChainstate().LoadChainTip()) {
-                        strLoadError = _("Error initializing block database");
-                        break;
-                    }
-                    assert(chainman.ActiveChain().Tip() != nullptr);
-                }
-
-                if (!wipeBlockTree) {
-                    // Note that RewindBlockIndex MUST run even if we're about to -reindex-chainstate.
-                    // It reduces validity/have-data flags in the block index and rebuilds
-                    // setBlockIndexCandidates for the current active chain.
-                    uiInterface.InitMessage(_("Rewinding blocks..."));
-                    if (!chainman.RewindBlockIndex()) {
-                        strLoadError = _("Unable to rewind the database to a pre-fork state. You will need to redownload the blockchain");
-                        break;
-                    }
-                }
-                // Step 7a: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
-                // The set lives in the same LevelDB as the UTXO state, so it is automatically
-                // wiped by -reindex or -reindex-chainstate (both construct CCoinsViewDB with
-                // fWipe=true).  ConnectBlock then rebuilds both stores as blocks are reconnected.
-                // cs_main is already held by the outer LOCK.
-                {
-                    std::set<ColorIdentifier> colorIds;
-                    if (!chainman.ActiveChainstate().CoinsDB().LoadIssuedColorIds(colorIds)) {
-                        strLoadError = _("Failed to load issued colorId set from chainstate database");
-                        break;
-                    }
-                    chainman.IssuedColorIds().SetConfirmed(std::move(colorIds));
-                }
-
-                if (!is_coinsview_empty) {
-                    uiInterface.InitMessage(_("Verifying blocks..."));
-                    if (chainman.HavePruned() && int64_t{chainman.CheckBlocks()} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
-                        LogPrintf("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
-                            BlockFileManager::MIN_BLOCKS_TO_KEEP);
-                    }
-
-                    CBlockIndex* tip = chainman.ActiveChain().Tip();
-                    RPCNotifyBlockChange(true, tip);
-                    if (tip && tip->nTime > GetAdjustedTime() + 2 * 60 * 60) {
-                        strLoadError = _("The block database contains a block which appears to be from the future. "
-                                "This may be due to your computer's date and time being set incorrectly. "
-                                "Only rebuild the block database if you are sure that your computer's date and time are correct");
-                        break;
-                    }
-
-                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.CheckLevel(),
-                                  chainman.CheckBlocks())) {
-                        strLoadError = _("Corrupted block database detected");
-                        break;
-                    }
-                }
-            } catch (const std::exception& e) {
-                LogPrintf("%s\n", e.what());
-                strLoadError = _("Error opening block database");
-                break;
-            }
-
-            fLoaded = true;
-            LogPrintf(" block index %15dms\n", GetTimeMillis() - load_block_index_start_time);
-        } while(false);
-
-        if (!fLoaded && !node.shutdown_status.IsShutdownRequested()) {
-            // first suggest a reindex
-            if (!wipeBlockTree) {
-                bool fRet = uiInterface.ThreadSafeQuestion(
-                    strLoadError + ".\n\n" + _("Do you want to rebuild the block database now?"),
-                    strLoadError + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
-                    "", CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT);
-                if (fRet) {
-                    chainman.SetReindexing(true);
-                } else {
-                    LogPrintf("Aborted block database rebuild. Exiting.\n");
-                    return false;
-                }
-            } else {
-                return InitError(strLoadError);
-            }
-        }
-    }
-
-    // As LoadBlockIndex can take several minutes, it's possible the user
-    // requested to kill the GUI during the last operation. If so, exit.
-    // As the program has not fully started yet, Shutdown() is possibly overkill.
-    if (node.shutdown_status.IsShutdownRequested()) {
-        LogInfo("Exiting before start-up finished.\n");
-        return false;
-    }
-
-    // The block size limit that caps -maxstandardtxsize is known only now. With -reindex the
-    // tip is still genesis here, so this checks the genesis limit.
-    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.XFieldIndex().GetCurrentMaxBlockSize());
-    if (!standardSizeError.empty()) {
-        return InitError(standardSizeError);
-    }
-
-    node.fee_estimator->Load();
-
-    // ********************************************************* Step 8: open the indexes, which start with the block import
-    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
-    node.node_shutdown.Subscribe(*node.chain_services);
-
-    // ********************************************************* Step 9: load wallet
-    if (node.wallet) {
-        if (!node.wallet->Open()) return false;
-    } else {
-#if ENABLE_WALLET
-        LogPrintf("Wallet disabled!\n");
-#else
-        LogPrintf("No wallet support compiled in!\n");
-#endif
-    }
-
-    // ********************************************************* Step 10: data directory maintenance
-
-    // if pruning, perform the initial blockstore prune after any wallet rescanning
-    // has taken place; the service bit was unset at step 6.
-    if (blockFileManager.IsPruneMode()) {
-        if (!chainman.IsReindexing()) {
-            uiInterface.InitMessage(_("Pruning blockstore..."));
-            chainman.ActiveChainstate().PruneAndFlush();
-        }
-    }
-
-    // ********************************************************* Step 11: import blocks
-
-    if (!blockFileManager.CheckDiskSpace() && !blockFileManager.CheckDiskSpace(0, true))
-        return false;
-
-    // Either install a handler to notify us when genesis activates, or set fHaveGenesis directly.
-    // No locking, as this happens before any background thread is started.
-    if (chainman.ActiveChain().Tip() == nullptr) {
-        uiInterface.NotifyBlockTip.connect(&BlockNotifyGenesisWait);
-    } else {
-        fHaveGenesis = true;
-    }
-
-    if (!startup.block_notify.empty()) {
-        uiInterface.NotifyBlockTip.connect([command = startup.block_notify](bool initialSync, const CBlockIndex* pBlockIndex, double) {
-            BlockNotifyCallback(command, initialSync, pBlockIndex);
-        });
-    }
-
-    node.chain_services->Start();
-
-    // Wait for genesis block to be processed
-    {
-        WaitableLock lock(cs_GenesisWait);
-        // We previously could hang here if a shutdown is requested prior to
-        // the block import getting started, so instead we just wait on a timer to
-        // check for a shutdown request regularly.
-        while (!fHaveGenesis && !node.shutdown_status.IsShutdownRequested()) {
-            condvar_GenesisWait.wait_for(lock, std::chrono::milliseconds(500));
-        }
-        uiInterface.NotifyBlockTip.disconnect(&BlockNotifyGenesisWait);
-    }
-
-    if (node.shutdown_status.IsShutdownRequested()) {
-        return false;
-    }
-
-    // ********************************************************* Step 12: start node
-
-    int chain_active_height;
-
-    //// debug print
-    {
-        LOCK(cs_main);
-        LogPrintf("mapBlockIndex.size() = %u\n", blockIndex.Entries().size());
-        chain_active_height = chainman.ActiveChain().Height();
-    }
-    LogPrintf("nBestHeight = %d\n", chain_active_height);
-    if (node.peerman) node.peerman->SetBestHeight(chain_active_height);
-
-    Discover();
-
-    if (!connman.Start(node.peerman.get())) {
-        return false;
-    }
-
-    // ********************************************************* Step 13: finished
-
-    SetRPCWarmupFinished();
-    uiInterface.InitMessage(_("Done loading"));
-
-    if (node.wallet) node.wallet->Start();
-
-    // A request made during start-up keeps the status; the main thread then stops at once.
-    node.node_shutdown.SetRunning();
-    return true;
-}

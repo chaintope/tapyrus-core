@@ -8,6 +8,7 @@
 
 #include <clientversion.h>
 #include <nodeshutdownrequestmanager.h>
+#include <shutdownstatus.h>
 #include <sync.h>
 #include <ui_interface.h>
 #include <util.h>
@@ -185,6 +186,53 @@ void NotificationHub::ReportTransactionChanged(const std::string& wallet_name, c
     for (Notifications* subscriber : Subscribers()) subscriber->ReportTransactionChanged(wallet_name, txid);
 }
 
+void NotificationHub::ReportChainLoaded(const CBlockIndex* tip)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_chain_mutex);
+        m_chain_loaded = true;
+        m_loaded_tip = tip;
+        if (tip) m_tip = tip;
+    }
+    m_chain_cv.notify_all();
+    for (Notifications* subscriber : Subscribers()) subscriber->ReportChainLoaded(tip);
+}
+
+void NotificationHub::ReportBlockTip(const CBlockIndex& tip)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_chain_mutex);
+        m_tip = &tip;
+    }
+    m_chain_cv.notify_all();
+    for (Notifications* subscriber : Subscribers()) subscriber->ReportBlockTip(tip);
+}
+
+template <typename Predicate>
+bool NotificationHub::WaitForChain(const ShutdownStatus& status, Predicate ready)
+{
+    std::unique_lock<std::mutex> lock(m_chain_mutex);
+    // A signal handler only sets the status, so it is checked between short waits.
+    while (!ready()) {
+        if (status.IsShutdownRequested()) return false;
+        m_chain_cv.wait_for(lock, std::chrono::milliseconds{100});
+    }
+    return true;
+}
+
+bool NotificationHub::WaitForChainLoaded(const ShutdownStatus& status, const CBlockIndex*& tip)
+{
+    if (!WaitForChain(status, [this] { return m_chain_loaded; })) return false;
+    std::lock_guard<std::mutex> lock(m_chain_mutex);
+    tip = m_loaded_tip;
+    return true;
+}
+
+bool NotificationHub::WaitForTip(const ShutdownStatus& status)
+{
+    return WaitForChain(status, [this] { return m_tip != nullptr; });
+}
+
 void NotificationHub::ReportUpgradeProgress(int percent)
 {
     if (percent < 100) {
@@ -240,6 +288,7 @@ std::string NotificationHub::FatalErrorMessage(FatalErrorReason reason, const st
     case FatalErrorReason::BLOCK_READ_FAILED: return "Failed to read block";
     case FatalErrorReason::SYSTEM_ERROR: return "System error: " + detail;
     case FatalErrorReason::FLUSH_SYSTEM_ERROR: return "System error while flushing: " + detail;
+    case FatalErrorReason::BEST_CHAIN_CONNECT_FAILED: return "Failed to connect the best chain: " + detail;
     case FatalErrorReason::INDEX_BLOCK_READ_FAILED: return "Failed to read block " + detail + " from disk";
     case FatalErrorReason::INDEX_BLOCK_WRITE_FAILED: return "Failed to write block " + detail + " to index database";
     case FatalErrorReason::INDEX_FIRST_BLOCK_NOT_GENESIS: return "First block connected is not the genesis block (height=" + detail + ")";
