@@ -25,7 +25,7 @@ across multiple reindex operations and that block files are not corrupted:
 
 With --longchain option:
 - Mine enough large (~1MB) blocks to push blk00000.dat beyond the 16MB BLOCKFILE_CHUNK_SIZE.
-- Restart with -reindex and -reloadxfield in sequence and verify block file sizes are unchanged.
+- Restart with -reindex and verify block file sizes are unchanged.
 - This directly catches the truncation bug where LoadGenesisBlock() calls
   ftruncate(blk00000.dat, 16MB) during reindex, destroying data beyond 16MB.
 """
@@ -148,7 +148,7 @@ class ReindexTest(BitcoinTestFramework):
 
     def test_longchain_reindex(self):
         """Mine large blocks until blk00000.dat exceeds 16MB, then verify that
-        -reindex and -reloadxfield both preserve block file sizes.
+        -reindex preserves block file sizes.
         (-reindex-chainstate does not rescan block files and is not affected.)"""
         node = self.nodes[0]
 
@@ -178,9 +178,6 @@ class ReindexTest(BitcoinTestFramework):
         # Verify both affected flags preserve block file sizes.
         self.log.info("Testing -reindex does not truncate block files")
         self.restart_and_verify_sizes("-reindex", blockcount, sizes_before)
-
-        self.log.info("Testing -reloadxfield does not truncate block files")
-        self.restart_and_verify_sizes("-reloadxfield", blockcount, sizes_before)
 
     def run_test(self):
         self.log.info("Test basic reindex and reindex-chainstate")

@@ -128,7 +128,7 @@ bool WalletInit::Open() const
         return true;
     }
 
-    m_events.Start();
+    m_events.Start(*m_chain);
 
     for (const std::string& walletFile : m_options.wallet_files) {
         fs::path wallet_path = fs::path(walletFile).is_absolute() ? fs::path(walletFile) : FederationParams().Paths().WalletDir() / fs::path(walletFile);

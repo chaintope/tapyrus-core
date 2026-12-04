@@ -8,45 +8,16 @@
 #include <primitives/xfieldvalues.h>
 #include <chainstatemanager.h>
 #include <consensussettings.h>
-#include <xfieldhistorymap.h>
 #include <txdb.h>
 #include <univalue.h>
 #include <test/test_tapyrus.h>
 #include <test/test_keys_helper.h>
 
 /* 
- * xfield_tests  - serialize and deserialize xfieldchange anf CXField
+ * xfield_tests  - serialize and deserialize CXField
  */
 
 BOOST_FIXTURE_TEST_SUITE(xfield_tests, TestingSetup)
-
-
-BOOST_AUTO_TEST_CASE(XFieldChange_deserialize)
-{
-    XFieldChangeListWrapper xfieldList(XFieldAggPubKey::BLOCKTREE_DB_KEY);
-
-    CDataStream stream(ParseHex("012102473757a955a23f75379820f3071abf5b3343b78eb54e52373d06259ffa6c550b000000000000000000000000000000000000000000000000000000000000000000000000"), SER_NETWORK, PROTOCOL_VERSION);
-    stream >> xfieldList;
-
-    BOOST_CHECK(xfieldList.xfieldChanges.size() == 1);
-
-    CPubKey pubkey(std::get<XFieldAggPubKey>(xfieldList.xfieldChanges[0].xfieldValue).data),
-    pubkeyActual(ParseHex("02473757a955a23f75379820f3071abf5b3343b78eb54e52373d06259ffa6c550b"));
-    BOOST_CHECK(std::equal(pubkey.begin(), pubkey.end(), pubkeyActual.begin()));
-    BOOST_CHECK(xfieldList.xfieldChanges[0].height == 0);
-    BOOST_CHECK(xfieldList.xfieldChanges[0].blockHash == uint256());
-
-    XFieldChangeListWrapper xfieldList2(XFieldMaxBlockSize::BLOCKTREE_DB_KEY);
-    CDataStream stream2(ParseHex(std::string("01ffffffff00000000"+ HexStr(m_node.chainman->Settings().GenesisBlock().GetHash()))), SER_NETWORK, PROTOCOL_VERSION);
-    stream2 >> xfieldList2;
-
-    BOOST_CHECK(xfieldList2.xfieldChanges.size() == 1);
-    uint32_t maxblocksize = std::get<XFieldMaxBlockSize>(xfieldList2.xfieldChanges[0].xfieldValue).data;
-
-    BOOST_CHECK(maxblocksize == 0xffffffff);
-    BOOST_CHECK(xfieldList2.xfieldChanges[0].height == 0);
-    BOOST_CHECK(xfieldList2.xfieldChanges[0].blockHash == m_node.chainman->Settings().GenesisBlock().GetHash());
-}
 
 
 BOOST_AUTO_TEST_CASE(CXField_serialize)
@@ -87,6 +58,25 @@ private:
     const std::string m_reason;
 };
 
+// The message names an unknown type by its number, on one line.
+BOOST_AUTO_TEST_CASE(BadXFieldException_message)
+{
+    for (const auto& [hex, number] : std::vector<std::pair<std::string, std::string>>{{"0300", "3"}, {"ff00", "255"}}) {
+        CXField xfield;
+        CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+        BOOST_CHECK_EXCEPTION(xfield.Unserialize(stream), BadXFieldException, HasReason("Upgrade node. Unknown xfield found in block. Node cannot sync to the blockchain with xfieldType=" + number));
+        CDataStream again(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+        try {
+            xfield.Unserialize(again);
+        } catch (const BadXFieldException& e) {
+            BOOST_CHECK(std::string(e.what()).find('\n') == std::string::npos);
+        }
+    }
+    // A known type whose value does not match it.
+    BOOST_CHECK_EQUAL(std::string(BadXFieldException(TAPYRUS_XFIELDTYPES::AGGPUBKEY, XFieldMaxBlockSize(2000)).what()),
+                      "Type and data mismatch in CXField. xfieldType=1 expected=2");
+}
+
 BOOST_AUTO_TEST_CASE(CXField_unserialize)
 {
     CXField xfieldAggPubKey;
@@ -124,7 +114,7 @@ BOOST_AUTO_TEST_CASE(CXField_unserialize)
 
 // XFieldAggPubKey::IsValid() must accept only 33-byte compressed keys (0x02/0x03 prefix).
 // Uncompressed (0x04, 65 bytes) and hybrid (0x06/0x07, 65 bytes) encodings represent the
-// same secp256k1 points but must be rejected to prevent xfieldHistory serialization aliasing
+// same secp256k1 points but must be rejected to prevent xfield value aliasing
 // and block-production halts caused by CPubKey::operator== being bytewise.
 BOOST_AUTO_TEST_CASE(XFieldAggPubKey_IsValid_compressed_only)
 {

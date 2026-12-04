@@ -14,6 +14,7 @@
 #include <utilstrencodings.h>
 #include <validation.h>
 #include <streams.h>
+#include <bench/benchoptionsbuilder.h>
 #include <utilargs.h>
 
 #include <memory>
@@ -79,7 +80,7 @@ int main(int argc, char** argv)
     SelectFederationParams(TAPYRUS_OP_MODE::PROD, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::PROD), {}, args.BuildFileSystemPaths());
     FederationParams().Paths().CreateDirectories();
     writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
-    const PolicySettings policy{PolicySettings::Options{}};
+    const PolicySettings policy{BenchOptionsBuilder{}};
     g_policy_settings = &policy;
 
     int64_t evaluations = args.GetArg("-evals", DEFAULT_BENCH_EVALUATIONS);

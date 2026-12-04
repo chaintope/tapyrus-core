@@ -49,6 +49,7 @@ CBlockIndex* BlockIndexMap::AddToBlockIndex(const CBlockHeader& block)
         pindexNew->pprev = (*miPrev).second;
         pindexNew->nHeight = pindexNew->pprev->nHeight + 1;
         pindexNew->BuildSkip();
+        m_xfield_index.Add(*pindexNew);
     }
     pindexNew->nTimeMax = (pindexNew->pprev ? std::max(pindexNew->pprev->nTimeMax, pindexNew->nTime) : pindexNew->nTime);
     pindexNew->RaiseValidity(BLOCK_VALID_TREE);
@@ -115,8 +116,11 @@ bool BlockIndexMap::LoadBlockIndex(std::vector<CBlockIndex*>& vSortedByHeight)
             pindex->nStatus |= BLOCK_FAILED_CHILD;
             m_dirty.insert(pindex);
         }
-        if (pindex->pprev)
+        if (pindex->pprev) {
             pindex->BuildSkip();
+            if (!(pindex->nStatus & BLOCK_FAILED_MASK))
+                m_xfield_index.Add(*pindex);
+        }
         vSortedByHeight.push_back(pindex);
     }
 
@@ -171,8 +175,32 @@ void BlockIndexMap::CloseDB()
     m_db.reset();
 }
 
+void BlockIndexMap::InitXFieldIndex(const CBlock& genesis)
+{
+    m_xfield_index.Init(genesis);
+}
+
+void BlockIndexMap::SetXFieldTip(const CBlockIndex* tip)
+{
+    m_xfield_index.SetTip(tip);
+}
+
+void BlockIndexMap::ForgetXFieldChange(const CBlockIndex& index)
+{
+    AssertLockHeld(cs_main);
+    m_xfield_index.Remove(index);
+}
+
+void BlockIndexMap::RestoreXFieldChange(const CBlockIndex& index)
+{
+    AssertLockHeld(cs_main);
+    m_xfield_index.Add(index);
+}
+
 void BlockIndexMap::Unload()
 {
+    // Before the entries it points to are deleted.
+    m_xfield_index.Clear();
     m_unlinked.clear();
     m_dirty.clear();
     for (BlockMap::value_type& entry : m_entries) {

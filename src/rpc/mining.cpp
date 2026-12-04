@@ -31,7 +31,7 @@
 #include <util.h>
 #include <utilstrencodings.h>
 #include <validationinterface.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <memory>
 #include <chrono>
@@ -84,7 +84,7 @@ UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& polic
         privKey.Sign_Schnorr(blockHash, proof);
 
         XFieldAggPubKey aggpubkeyChange;
-        chainman.XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+        chainman.XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
 
         if(!pblock->AbsorbBlockProof(proof, aggpubkeyChange.getPubKey())) {
             throw JSONRPCError(RPC_INTERNAL_ERROR, "AbsorbBlockProof, block proof not accepted");
@@ -143,7 +143,7 @@ static UniValue generatetoaddress(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_WALLET_INVALID_PRIVATE_KEY, "No private key given or invalid private key.");
 
     XFieldAggPubKey aggpubkeyChange;
-    chainman.XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    chainman.XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
 
     if(cPrivKey.GetPubKey() != aggpubkeyChange.getPubKey())
         throw JSONRPCError(RPC_WALLET_INVALID_AGGREGATE_KEY, "Given private key doesn't correspond to the Aggregate Key.");
@@ -609,8 +609,8 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
     result.pushKV("mintime", (int64_t)pindexPrev->GetMedianTimePast()+1);
     result.pushKV("mutable", aMutable);
     result.pushKV("noncerange", "00000000ffffffff");
-    result.pushKV("sigoplimit", (int64_t)chainman.XFieldHistory().GetMaxBlockSigops());
-    result.pushKV("sizelimit", (int64_t)chainman.XFieldHistory().GetCurrentMaxBlockSize());
+    result.pushKV("sigoplimit", (int64_t)chainman.XFieldIndex().GetMaxBlockSigops());
+    result.pushKV("sizelimit", (int64_t)chainman.XFieldIndex().GetCurrentMaxBlockSize());
     result.pushKV("curtime", pblock->GetBlockTime());
     result.pushKV("proof", HexStr(pblock->proof));
     result.pushKV("height", (pindexPrev->nHeight+1));
@@ -683,9 +683,9 @@ static UniValue submitblock(const JSONRPCRequest& request)
 
     bool new_block;
     submitblock_StateCatcher sc(block.GetHash());
-    RegisterValidationInterface(&sc);
+    chainman.ValidationSignals().RegisterValidationInterface(&sc);
     bool accepted = chainman.ProcessNewBlock(blockptr, /* fForceProcessing */ true, /* fNewBlock */ &new_block);
-    UnregisterValidationInterface(&sc);
+    chainman.ValidationSignals().UnregisterValidationInterface(&sc);
     if (!new_block) {
         if (!accepted) {
             // TODO Maybe pass down fNewBlock to AcceptBlockHeader, so it is properly set to true in this case?
@@ -907,7 +907,7 @@ UniValue combineblocksigs(const JSONRPCRequest& request)
 
     XFieldAggPubKey aggpubkeyChange;
     ChainstateManager& chainman = EnsureChainman(request.context);
-    chainman.XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    chainman.XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
     CPubKey aggpubkey(aggpubkeyChange.getPubKey());
 
     bool status = block.AbsorbBlockProof(blockProof, aggpubkey);
@@ -975,7 +975,7 @@ UniValue testproposedblock(const JSONRPCRequest& request)
     for (auto& transaction : block.vtx) {
         if (transaction->IsCoinBase()) continue;
         std::string reason;
-        if (!IsStandardTx(*transaction, reason, chainman.RulesLatest().MaxBlockSize())) {
+        if (!IsStandardTx(*transaction, reason, chainman.XFieldIndex().GetCurrentMaxBlockSize())) {
             throw JSONRPCError(RPC_VERIFY_ERROR, "Block proposal included a non-standard transaction: " + reason);
         }
     }

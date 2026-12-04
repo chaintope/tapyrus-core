@@ -18,7 +18,7 @@
 #include <utiltime.h>
 #include <validation.h>
 #include <validationinterface.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <algorithm>
 #include <string>
@@ -98,7 +98,7 @@ std::shared_ptr<CBlock> RegtestingSetup::FinalizeBlock(std::shared_ptr<CBlock> p
     pblock->hashImMerkleRoot = BlockMerkleRoot(*pblock, nullptr, true);
 
     XFieldAggPubKey aggpubkeyChange;
-    m_node.chainman->XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
     CPubKey aggpubkey(aggpubkeyChange.getPubKey());
     std::vector<unsigned char> blockProof;
     createSignedBlockProof(*pblock, blockProof);
@@ -267,7 +267,7 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
 
     // Connect the genesis block and drain any outstanding events
     m_node.chainman->ProcessNewBlock(std::make_shared<CBlock>(m_node.chainman->Settings().GenesisBlock()), true, &ignored);
-    SyncWithValidationInterfaceQueue();
+    m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue();
 
     // subscribe to events (this subscriber will validate event ordering)
     const CBlockIndex* initial_tip = nullptr;
@@ -276,20 +276,22 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
         initial_tip = m_node.chainman->ActiveChain().Tip();
     }
     TestSubscriber sub(initial_tip->GetBlockHash());
-    RegisterValidationInterface(&sub);
+    m_node.signals->ValidationSignals().RegisterValidationInterface(&sub);
 
     // create a bunch of threads that repeatedly process a block generated above at random
     // this will create parallelism and randomness inside validation - the ValidationInterface
     // will subscribe to events generated during block validation and assert on ordering invariance
+    // The chain changes no xfield, so the genesis values verify every block, processed parent or not.
+    const BlockVerificationRules genesisRules = *m_node.chainman->RulesToVerifyBlock(uint256());
     std::vector<std::thread> threads;
     for (int i = 0; i < 10; i++) {
-        threads.emplace_back([this, &blocks]() {
+        threads.emplace_back([this, &blocks, &genesisRules]() {
             bool ignored;
             for (int i = 0; i < 1000; i++) {
                 auto block = blocks[GetRand(blocks.size() - 1)];
                 BOOST_CHECK_EQUAL(block->proof.size(), 64);
                 CValidationState state;
-                BOOST_CHECK(CheckBlockHeader(*block, state, m_node.chainman->RulesLatest()));
+                BOOST_CHECK(CheckBlockHeader(*block, state, genesisRules));
                 m_node.chainman->ProcessNewBlock(block, true, &ignored);
             }
 
@@ -297,7 +299,7 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
             for (auto block : blocks) {
                 BOOST_CHECK_EQUAL(block->proof.size(), 64);
                 CValidationState state;
-                BOOST_CHECK(CheckBlockHeader(*block, state, m_node.chainman->RulesLatest()));
+                BOOST_CHECK(CheckBlockHeader(*block, state, genesisRules));
                 m_node.chainman->ProcessNewBlock(block, true, &ignored);
                 if (block->vtx.size() == 1) {
                     bool processed = m_node.chainman->ProcessNewBlock(block, true, &ignored);
@@ -310,11 +312,11 @@ BOOST_AUTO_TEST_CASE(processnewblock_signals_ordering)
     for (auto& thread: threads) {
         if (thread.joinable()) thread.join();
     }
-    while (GetMainSignals().CallbacksPending() > 0) {
+    while (m_node.signals->ValidationSignals().CallbacksPending() > 0) {
         MilliSleep(100);
     }
 
-    UnregisterValidationInterface(&sub);
+    m_node.signals->ValidationSignals().UnregisterValidationInterface(&sub);
 
     BOOST_CHECK_EQUAL(sub.m_expected_tip, m_node.chainman->ActiveChain().Tip()->GetBlockHash());
     BOOST_CHECK(m_node.chainman->ActiveChain().Tip()->nHeight != 0);

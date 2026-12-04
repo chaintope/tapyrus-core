@@ -16,10 +16,17 @@
 
 #include <cstdint>
 
+/** The default policy options, as no arguments give. */
+class FuzzPolicyOptionsBuilder : public PolicySettings::OptionsBuilder
+{
+public:
+    PolicySettings::Options BuildPolicyOptions() const override { return {}; }
+};
+
 inline const PolicySettings& GetFuzzPolicySettings()
 {
     static const PolicySettings* const settings = [] {
-        const PolicySettings* const defaults = new PolicySettings(PolicySettings::Options{});
+        const PolicySettings* const defaults = new PolicySettings(FuzzPolicyOptionsBuilder{});
         g_policy_settings = defaults;
         return defaults;
     }();

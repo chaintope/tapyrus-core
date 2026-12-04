@@ -29,7 +29,11 @@ class WalletNotifications;
 struct FeeCalculation;
 enum class RBFTransactionState;
 
+class CValidationInterface;
+
 namespace interfaces {
+
+class Handler;
 
 //! Helper for findBlock to selectively return pieces of block data. If block is
 //! found, data will be returned by setting specified output variables. If block
@@ -146,6 +150,12 @@ public:
     //! Wait for pending notifications to be processed unless block hash points to the current
     //! chain tip.
     virtual void waitForNotificationsIfTipChanged(const uint256& old_tip) = 0;
+
+    //! Subscribe notifications to the node's validation events, delivered on the node's
+    //! scheduler thread, until the returned handler is disconnected or destroyed.
+    //! Core's handleNotifications takes a Chain::Notifications; this one takes the
+    //! CValidationInterface until the wallet's next Core port.
+    virtual std::unique_ptr<Handler> handleNotifications(CValidationInterface& notifications) = 0;
 
     //! The block size limit the latest xfield sets.
     virtual uint32_t getMaxBlockSize() = 0;

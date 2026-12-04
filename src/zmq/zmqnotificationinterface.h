@@ -9,6 +9,7 @@
 #include <functional>
 #include <string>
 #include <map>
+#include <memory>
 #include <list>
 
 class CBlock;
@@ -18,18 +19,37 @@ class CZMQAbstractNotifier;
 class CZMQNotificationInterface final : public CValidationInterface
 {
 public:
-    /** What is published where, which NodeArgsManager reads once at start-up. */
+    /** What is published where. */
     struct Options {
-        //! The -zmq<type> options: notifier type (pubhashblock, pubhashtx, pubrawblock, pubrawtx) to address.
+        //! Notifier type (pubhashblock, pubhashtx, pubrawblock, pubrawtx) to address.
         std::map<std::string, std::string> publish_addresses;
     };
 
-    virtual ~CZMQNotificationInterface();
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        virtual Options BuildZMQOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
+    ~CZMQNotificationInterface();
 
     std::list<const CZMQAbstractNotifier*> GetActiveNotifiers() const;
 
-    /** get_block_by_index reads a block for the raw block notifier; null when nothing is published. */
-    static CZMQNotificationInterface* Create(const Options& options, std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index);
+    /**
+     * Publishes each notifier the built options name at its address; null when they name none.
+     * get_block_by_index reads a block for the raw block notifier.
+     * signals delivers the events it publishes, once Start() subscribes it.
+     */
+    static std::unique_ptr<CZMQNotificationInterface> Create(const OptionsBuilder& builder, CMainSignals& signals, std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index);
+
+    //! Subscribes to the validation signals.
+    void Start();
+    //! Unsubscribes; safe to call again.
+    void Stop();
 
 protected:
     bool Initialize();
@@ -42,12 +62,12 @@ protected:
     void UpdatedBlockTip(const CBlockIndex *pindexNew, const CBlockIndex *pindexFork, bool fInitialDownload) override;
 
 private:
-    CZMQNotificationInterface();
+    explicit CZMQNotificationInterface(CMainSignals& signals);
 
+    CMainSignals& m_signals;
+    bool m_started{false};
     void *pcontext;
     std::list<CZMQAbstractNotifier*> notifiers;
 };
-
-extern CZMQNotificationInterface* g_zmq_notification_interface;
 
 #endif // BITCOIN_ZMQ_ZMQNOTIFICATIONINTERFACE_H

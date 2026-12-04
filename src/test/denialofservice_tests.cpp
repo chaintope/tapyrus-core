@@ -256,7 +256,7 @@ BOOST_AUTO_TEST_CASE(DoS_banscore)
     m_node.connman->ClearBanned();
     PeerManager::Options options;
     options.ban_score = 111; // because 11 is my favorite number
-    m_node.peerman.reset(new PeerManager(options, *m_node.connman, *m_node.chainman, *m_node.mempool, scheduler, m_node.notifications));
+    m_node.peerman.reset(new PeerManager(options, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
     CAddress addr1(ip(0xa0b0c001), NODE_NONE);
     CNode dummyNode1(id++, NODE_NETWORK, INVALID_SOCKET, addr1, 3, 1, CAddress(), "", true);
     dummyNode1.SetSendVersion(PROTOCOL_VERSION);

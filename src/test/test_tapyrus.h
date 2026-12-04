@@ -19,10 +19,11 @@
 #include <pubkey.h>
 #include <random.h>
 #include <scheduler.h>
+#include <signalsmanager.h>
 #include <txdb.h>
 #include <txmempool.h>
 #include <consensusconstants.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <memory>
 #include <string>
@@ -57,6 +58,9 @@ std::string getTestGenesisBlockHex(const CPubKey& aggregatePubkey,
                                    const CKey& aggregatePrivkey);
 void writeTestGenesisBlockToFile(const fs::path& genesisFile);
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof);
+/** Friends of BlockIndexMap: add an empty entry for hash, and delete the entry for hash. */
+CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 /** Selects the federation params and file paths from args, as tapyrusd does once its config file is read. */
 class TestFederationParams
@@ -86,9 +90,6 @@ struct BasicTestingSetup {
     fs::path GetDataDir();
 private:
     const fs::path m_path_root;
-protected:
-    // This test's chain xfield history, which its ChainstateManager owns.
-    static CXFieldHistory* pxFieldHistory;
 };
 
 /**
@@ -112,7 +113,6 @@ class NodeArgsManager;
 class TestOptionsBuilder
 {
 public:
-    static PolicySettings::Options Policy(const NodeArgsManager& args);
     static BlockFileManager::Options BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height);
     static CTxMemPool::Options Mempool(const NodeArgsManager& args, bool default_consistency_checks);
 };
@@ -148,8 +148,6 @@ struct CConnmanTest {
 struct TestingSetup: public BasicTestingSetup {
     /** -par for the fixture's script-check worker threads; tests that replace the options pass it again. */
     static constexpr const char* SCRIPT_CHECK_PAR{"3"};
-
-    CScheduler scheduler;
 
     explicit TestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD);
     ~TestingSetup();

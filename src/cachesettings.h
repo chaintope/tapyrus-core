@@ -31,7 +31,7 @@ static const bool DEFAULT_TXINDEX = false;
 class CacheSettings
 {
 public:
-    /** The options the cache sizes come from, which NodeArgsManager reads. */
+    /** The options the cache sizes come from. */
     struct Options {
         //! -dbcache, in MiB.
         int64_t dbCacheMiB;
@@ -44,7 +44,17 @@ public:
         Options();
     };
 
-    explicit CacheSettings(const Options& options);
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        virtual Options BuildCacheOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
+    explicit CacheSettings(const OptionsBuilder& builder);
 
     int64_t nBlockTreeDBCache;
     int64_t nTxIndexCache;
