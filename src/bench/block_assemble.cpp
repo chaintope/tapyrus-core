@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <bench/bench.h>
+#include <bench/benchoptionsbuilder.h>
 #include <chainparams.h>
 #include <cachesettings.h>
 #include <chainstatemanager.h>
@@ -19,7 +20,7 @@
 #include <policy/fees.h>
 #include <policy/mempoolfeelistener.h>
 #include <policy/policy.h>
-#include <scheduler.h>
+#include <signalsmanager.h>
 #include <txdb.h>
 #include <txmempool.h>
 #include <utiltime.h>
@@ -31,7 +32,7 @@
 #include <script/sign.h>
 #include <script/signaturecreator.h>
 #include <script/signaturedata.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <list>
 #include <vector>
@@ -59,7 +60,7 @@ static std::shared_ptr<CBlock> PrepareBlock(ChainstateManager& chainman, const C
     privKey.Sign_Schnorr(blockHash, proof);
 
     XFieldAggPubKey aggpubkeyChange;
-    chainman.XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    chainman.XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
 
     block->AbsorbBlockProof(proof, aggpubkeyChange.getPubKey());
 
@@ -87,24 +88,18 @@ static void AssembleBlock(benchmark::State& state)
     SelectFederationParams(TAPYRUS_OP_MODE::DEV, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::DEV), {}, paths);
     FederationParams().Paths().CreateDirectories();
     writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
+    const BenchOptionsBuilder builder;
     // Before the manager, which refers to them, so they are destroyed after it.
     NotificationHub notifications;
     CBlockPolicyEstimator fee_estimator;
-    CTxMemPool mempool;
+    CTxMemPool mempool{builder};
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
-    ChainstateManager chainman;
+    SignalsManager signals_manager;
+    ChainstateManager chainman(builder, signals_manager.ValidationSignals());
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
-    chainman.InitXFieldHistory();
-    // The default options start no script-check worker threads, so scripts are checked on the connecting thread.
-    ChainstateManager::Options chainstate_options;
-    chainstate_options.nCoinCacheUsage = size_t{5000} * 300;
-    chainman.InitOptions(chainstate_options);
+    chainman.InitXFieldIndex();
     chainman.SetNotifications(&notifications);
-    BlockFileManager::Options block_file_options;
-    block_file_options.nPruneAfterHeight = Params().PruneAfterHeight();
-    block_file_options.blocksDir = FederationParams().Paths().BlocksDir();
-    block_file_options.dataDir = FederationParams().Paths().NetDataDir();
-    chainman.InitBlockFileManager(block_file_options);
+    chainman.InitBlockFileManager(builder);
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     chainman.InitializeChainstate(mempool);
 
@@ -117,22 +112,20 @@ static void AssembleBlock(benchmark::State& state)
 
     {
         LOCK(cs_main);
-        chainman.ValidationCaches().Resize(CacheSettings(CacheSettings::Options()).nValidationCacheBytes);
+        chainman.ValidationCaches().Resize(CacheSettings(builder).nValidationCacheBytes);
     }
 
-    CScheduler scheduler;
-    std::thread thread(std::bind(&CScheduler::serviceQueue, &scheduler));
+    signals_manager.Start();
     {
         {
             LOCK(cs_main);
-            blockIndex.OpenDB(1 << 20, true, false, chainman.GetOptions().db_options);
+            blockIndex.OpenDB(1 << 20, true, false, chainman.DatabaseOptions());
             Chainstate& chainstate = chainman.ActiveChainstate();
             chainstate.InitCoinsDB(1 << 23, true, false);
             chainstate.InitCoinsCache();
         }
 
-        GetMainSignals().RegisterBackgroundSignalScheduler(scheduler);
-        GetMainSignals().RegisterWithMempoolSignals(mempool);
+        signals_manager.ValidationSignals().RegisterWithMempoolSignals(mempool);
 
         chainman.ActiveChainstate().LoadGenesisBlock();
         CValidationState state;
@@ -171,12 +164,10 @@ static void AssembleBlock(benchmark::State& state)
         PrepareBlock(chainman, SCRIPT_PUB);
     }
 
-    scheduler.stop();
-    if(thread.joinable())
-        thread.join();
-    GetMainSignals().FlushBackgroundCallbacks();
-    GetMainSignals().UnregisterWithMempoolSignals(mempool);
-    GetMainSignals().UnregisterBackgroundSignalScheduler();
+    signals_manager.Stop();
+    signals_manager.ValidationSignals().FlushBackgroundCallbacks();
+    signals_manager.ValidationSignals().UnregisterWithMempoolSignals(mempool);
+    signals_manager.ValidationSignals().UnregisterBackgroundSignalScheduler();
 }
 
 BENCHMARK(AssembleBlock, 700);

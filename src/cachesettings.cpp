@@ -14,8 +14,9 @@ CacheSettings::Options::Options()
 {
 }
 
-CacheSettings::CacheSettings(const Options& options)
+CacheSettings::CacheSettings(const OptionsBuilder& builder)
 {
+    const Options options = builder.BuildCacheOptions();
     int64_t nTotalCache = (options.dbCacheMiB << 20);
     nTotalCache = std::max(nTotalCache, nMinDbCache << 20); // total cache cannot be less than nMinDbCache
     nTotalCache = std::min(nTotalCache, nMaxDbCache << 20); // total cache cannot be greater than nMaxDbcache

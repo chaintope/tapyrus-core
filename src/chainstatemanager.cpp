@@ -12,21 +12,16 @@
 #include <txdb.h>
 
 #include <assert.h>
-#include <limits>
 #include <utility>
 
-ChainstateManager::ChainstateManager() = default;
+ChainstateManager::ChainstateManager(const OptionsBuilder& builder, CMainSignals& signals)
+    : m_options(builder.BuildChainstateOptions()), m_signals(signals) {}
 
 ChainstateManager::~ChainstateManager() = default;
 
-void ChainstateManager::InitOptions(const Options& options)
+void ChainstateManager::InitXFieldIndex()
 {
-    m_options = std::make_unique<const Options>(options);
-}
-
-void ChainstateManager::InitXFieldHistory()
-{
-    m_xfield_history.Init(Settings().GenesisBlock());
+    m_block_index.InitXFieldIndex(Settings().GenesisBlock());
 }
 
 void ChainstateManager::InitConsensusSettings(std::unique_ptr<const ConsensusSettings> settings)
@@ -40,50 +35,30 @@ const ConsensusSettings& ChainstateManager::Settings() const
     return *m_consensus_settings;
 }
 
-HeightDerivedConsensusRules ChainstateManager::RulesAt(const CBlockIndex& block) const
+std::optional<BlockVerificationRules> ChainstateManager::RulesToVerifyBlock(const uint256& prevBlockHash) const
 {
-    return RulesAt(block, m_xfield_history);
+    const CBlockIndex* prev{nullptr};
+    if (!prevBlockHash.IsNull()) {
+        LOCK(cs_main);
+        prev = m_block_index.LookupBlockIndex(prevBlockHash);
+        if (!prev)
+            return std::nullopt;
+    }
+    return RulesToVerifyBlockOn(prev);
 }
 
-HeightDerivedConsensusRules ChainstateManager::RulesAt(const CBlockIndex& block, const CXFieldHistoryMap& history) const
+BlockVerificationRules ChainstateManager::RulesToVerifyBlockOn(const CBlockIndex* prev) const
 {
-    return BuildRules(block.nHeight, history);
+    const CXFieldIndex& xfieldIndex = m_block_index.XFieldIndex();
+    const XFieldAggPubKey aggregatePubKey = std::get<XFieldAggPubKey>(xfieldIndex.ValueAfter(TAPYRUS_XFIELDTYPES::AGGPUBKEY, prev));
+    const XFieldMaxBlockSize maxBlockSize = std::get<XFieldMaxBlockSize>(xfieldIndex.ValueAfter(TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE, prev));
+    const int32_t height = prev ? prev->nHeight + 1 : 0;
+    return BlockVerificationRules(height, maxBlockSize.data, aggregatePubKey.getPubKey(), Settings().ScriptFlagsAt(height));
 }
 
-HeightDerivedConsensusRules ChainstateManager::RulesAfter(const CBlockIndex& prev) const
+void ChainstateManager::InitBlockFileManager(const BlockFileManager::OptionsBuilder& builder)
 {
-    return RulesAfter(prev, m_xfield_history);
-}
-
-HeightDerivedConsensusRules ChainstateManager::RulesAfter(const CBlockIndex& prev, const CXFieldHistoryMap& history) const
-{
-    return BuildRules(prev.nHeight + 1, history);
-}
-
-HeightDerivedConsensusRules ChainstateManager::RulesLatest() const
-{
-    return RulesLatest(m_xfield_history);
-}
-
-HeightDerivedConsensusRules ChainstateManager::RulesLatest(const CXFieldHistoryMap& history) const
-{
-    return BuildRules(std::nullopt, history);
-}
-
-HeightDerivedConsensusRules ChainstateManager::BuildRules(std::optional<int32_t> height, const CXFieldHistoryMap& history) const
-{
-    // An unknown height reads the latest entries.
-    const uint32_t lookup = height ? static_cast<uint32_t>(*height) : std::numeric_limits<uint32_t>::max();
-    const XFieldAggPubKey aggregatePubKey = std::get<XFieldAggPubKey>(history.Get(TAPYRUS_XFIELDTYPES::AGGPUBKEY, lookup).xfieldValue);
-    const XFieldMaxBlockSize maxBlockSize = std::get<XFieldMaxBlockSize>(history.Get(TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE, lookup).xfieldValue);
-    // A soft fork with no registration on this network is active from genesis.
-    const int32_t flagsHeight = height ? *height : std::numeric_limits<int32_t>::max();
-    return HeightDerivedConsensusRules(height, maxBlockSize.data, aggregatePubKey.getPubKey(), Settings().ScriptFlagsAt(flagsHeight));
-}
-
-void ChainstateManager::InitBlockFileManager(const BlockFileManager::Options& options)
-{
-    m_block_file_manager = std::make_unique<BlockFileManager>(options, m_block_index, Notifications());
+    m_block_file_manager = std::make_unique<BlockFileManager>(builder, m_block_index, Notifications());
 }
 
 void ChainstateManager::ConsiderBestHeader(CBlockIndex* pindex)
@@ -137,11 +112,6 @@ CBlockLocator ChainstateManager::BestHeaderLocator() const
     return ActiveChain().GetLocator(m_best_header);
 }
 
-bool ChainstateManager::ShouldWipeBlockTree()
-{
-    return m_reindexing || m_options->fReloadXField;
-}
-
 bool ChainstateManager::LoadingBlocks()
 {
     return m_block_file_manager->IsImporting() || m_reindexing;
@@ -149,7 +119,7 @@ bool ChainstateManager::LoadingBlocks()
 
 bool ChainstateManager::ReadBlock(CBlock& block, const CBlockIndex* pindex)
 {
-    return m_block_file_manager->ReadBlockFromDisk(block, pindex, RulesAt(*pindex));
+    return m_block_file_manager->ReadBlockFromDisk(block, pindex, RulesToVerifyBlockOn(pindex->pprev));
 }
 
 bool ChainstateManager::IsBlockPruned(const CBlockIndex* pblockindex) const

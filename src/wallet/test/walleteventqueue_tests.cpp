@@ -85,7 +85,7 @@ public:
         std::vector<CTransactionRef> txs;
         for (size_t i = 0; i < count; ++i) {
             txs.push_back(Payment(first + static_cast<uint32_t>(i)));
-            GetMainSignals().TransactionAddedToMempool(txs.back());
+            m_node.signals->ValidationSignals().TransactionAddedToMempool(txs.back());
         }
         return txs;
     }
@@ -95,7 +95,7 @@ public:
     void SendBlocks(size_t count)
     {
         for (size_t i = 0; i < count; ++i) {
-            GetMainSignals().BlockConnected(std::make_shared<const CBlock>(), m_tip, std::make_shared<const std::vector<CTransactionRef>>());
+            m_node.signals->ValidationSignals().BlockConnected(std::make_shared<const CBlock>(), m_tip, std::make_shared<const std::vector<CTransactionRef>>());
         }
     }
 
@@ -103,7 +103,7 @@ public:
     bool WaitForCallbacksPending(size_t pending)
     {
         const auto deadline{std::chrono::steady_clock::now() + std::chrono::seconds{10}};
-        while (GetMainSignals().CallbacksPending() != pending) {
+        while (m_node.signals->ValidationSignals().CallbacksPending() != pending) {
             if (std::chrono::steady_clock::now() > deadline) return false;
             std::this_thread::sleep_for(std::chrono::milliseconds{10});
         }
@@ -113,7 +113,7 @@ public:
     //! Waits until the node's queue has handed its events on and the wallet thread has delivered them.
     void SyncBoth()
     {
-        SyncWithValidationInterfaceQueue();
+        m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue();
         m_wallet_events.Sync();
     }
 
@@ -136,7 +136,7 @@ BOOST_FIXTURE_TEST_SUITE(walleteventqueue_tests, WalletEventQueueSetup)
 BOOST_AUTO_TEST_CASE(a_node_event_reaches_the_wallet_through_the_queue)
 {
     const CTransactionRef tx{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(tx);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(tx);
     SyncBoth();
     BOOST_CHECK(InWallet(tx));
     BOOST_CHECK(InMempool(tx));
@@ -145,13 +145,13 @@ BOOST_AUTO_TEST_CASE(a_node_event_reaches_the_wallet_through_the_queue)
 BOOST_AUTO_TEST_CASE(events_are_delivered_in_the_order_the_node_sent_them)
 {
     const CTransactionRef removed_last{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(removed_last);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(removed_last);
     RemoveFromMempool(removed_last, MemPoolRemovalReason::EXPIRY);
 
     const CTransactionRef added_last{Payment(1)};
-    GetMainSignals().TransactionAddedToMempool(added_last);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(added_last);
     RemoveFromMempool(added_last, MemPoolRemovalReason::EXPIRY);
-    GetMainSignals().TransactionAddedToMempool(added_last);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(added_last);
 
     SyncBoth();
     BOOST_CHECK(!InMempool(removed_last));
@@ -178,9 +178,9 @@ BOOST_AUTO_TEST_CASE(a_periodic_task_runs_on_the_wallet_thread_and_may_sync)
 BOOST_AUTO_TEST_CASE(stop_delivers_the_events_already_queued)
 {
     const CTransactionRef tx{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(tx);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(tx);
     // Hands the event to the wallet queue without waiting for its delivery.
-    SyncWithValidationInterfaceQueue();
+    m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue();
     m_wallet_events.Stop();
     BOOST_CHECK(InWallet(tx));
 }
@@ -200,7 +200,7 @@ BOOST_AUTO_TEST_CASE(unregister_waits_for_the_delivery_in_progress)
             released.wait();
             finished = true;
         })};
-    GetMainSignals().TransactionAddedToMempool(Payment(0));
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(Payment(0));
     const bool blocked{entered.get_future().wait_for(std::chrono::seconds{10}) == std::future_status::ready};
     if (!blocked) release.set_value();
     BOOST_REQUIRE(blocked);
@@ -228,11 +228,11 @@ BOOST_AUTO_TEST_CASE(add_waits_while_the_block_events_are_full_and_resumes_as_th
     SendBlocks(FILL_BLOCKS);
     BOOST_CHECK(WaitForCallbacksPending(1));
     std::this_thread::sleep_for(std::chrono::milliseconds{100});
-    BOOST_CHECK_EQUAL(GetMainSignals().CallbacksPending(), 1U);
+    BOOST_CHECK_EQUAL(m_node.signals->ValidationSignals().CallbacksPending(), 1U);
 
     blocker.Release();
     SyncBoth();
-    BOOST_CHECK_EQUAL(GetMainSignals().CallbacksPending(), 0U);
+    BOOST_CHECK_EQUAL(m_node.signals->ValidationSignals().CallbacksPending(), 0U);
     BOOST_CHECK(InWallet(held));
 }
 
@@ -247,7 +247,7 @@ BOOST_AUTO_TEST_CASE(add_waits_once_the_other_events_are_full)
 
     blocker.Release();
     SyncBoth();
-    BOOST_CHECK_EQUAL(GetMainSignals().CallbacksPending(), 0U);
+    BOOST_CHECK_EQUAL(m_node.signals->ValidationSignals().CallbacksPending(), 0U);
     for (const CTransactionRef& tx : txs) BOOST_CHECK(InWallet(tx));
 }
 
@@ -261,7 +261,7 @@ BOOST_AUTO_TEST_CASE(stop_wakes_a_waiting_add)
 
     std::future<void> stopped = std::async(std::launch::async, [&] { m_wallet_events.Stop(); });
     // The scheduler thread is free again although the delivery is still held.
-    std::future<void> node_synced = std::async(std::launch::async, [] { SyncWithValidationInterfaceQueue(); });
+    std::future<void> node_synced = std::async(std::launch::async, [this] { m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue(); });
     const bool synced{node_synced.wait_for(std::chrono::seconds{10}) == std::future_status::ready};
     blocker.Release();
     BOOST_CHECK(synced);
@@ -345,7 +345,7 @@ BOOST_AUTO_TEST_CASE(an_unregistered_wallet_gets_no_events)
 {
     m_wallet_events.Unregister(m_wallet);
     const CTransactionRef tx{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(tx);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(tx);
     SyncBoth();
     BOOST_CHECK(!InWallet(tx));
 }
@@ -354,7 +354,7 @@ BOOST_AUTO_TEST_CASE(a_stopped_queue_delivers_nothing_and_sync_returns)
 {
     m_wallet_events.Stop();
     const CTransactionRef tx{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(tx);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(tx);
     SyncBoth();
     BOOST_CHECK(!InWallet(tx));
 }
@@ -364,7 +364,7 @@ BOOST_AUTO_TEST_CASE(a_wallet_registered_twice_is_gone_after_one_unregister)
     m_wallet_events.Register(m_wallet);
     m_wallet_events.Unregister(m_wallet);
     const CTransactionRef tx{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(tx);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(tx);
     SyncBoth();
     BOOST_CHECK(!InWallet(tx));
 }
@@ -385,7 +385,7 @@ BOOST_AUTO_TEST_CASE(unregister_on_the_wallet_thread_returns_without_waiting)
     m_wallet_events.CancelTasks();
 
     const CTransactionRef tx{Payment(0)};
-    GetMainSignals().TransactionAddedToMempool(tx);
+    m_node.signals->ValidationSignals().TransactionAddedToMempool(tx);
     SyncBoth();
     BOOST_CHECK(!InWallet(tx));
 }

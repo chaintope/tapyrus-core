@@ -398,13 +398,14 @@ bool RESTHandler::rest_tx(HTTPRequest* req, const std::string& strURIPart) const
     if (!ParseHashStr(hashStr, hash))
         return RESTERR(req, HTTP_BAD_REQUEST, "Invalid hash: " + hashStr);
 
-    if (g_txindex) {
-        g_txindex->BlockUntilSyncedToCurrentChain();
+    TxIndex* const txindex = m_node.GetTxIndex();
+    if (txindex) {
+        txindex->BlockUntilSyncedToCurrentChain();
     }
 
     CTransactionRef tx;
     uint256 hashBlock = uint256();
-    if (!GetTransaction(chainman, hash, tx, hashBlock, true))
+    if (!GetTransaction(chainman, txindex, hash, tx, hashBlock, true))
         return RESTERR(req, HTTP_NOT_FOUND, hashStr + " not found");
 
     CDataStream ssTx(SER_NETWORK, PROTOCOL_VERSION | RPCSerializationFlags());
@@ -556,10 +557,11 @@ bool RESTHandler::rest_getutxos(HTTPRequest* req, const std::string& strURIPart)
     int chainHeight = 0;
     uint256 chainTip;
     {
-        auto process_utxos = [&vOutPoints, &outs, &hits](const CCoinsView& view, const CTxMemPool& mempool) {
+        // mempool is null when the mempool is not checked.
+        auto process_utxos = [&vOutPoints, &outs, &hits](const CCoinsView& view, const CTxMemPool* mempool) {
             for (const COutPoint& vOutPoint : vOutPoints) {
                 Coin coin;
-                bool hit = !mempool.isSpent(vOutPoint) && view.GetCoin(vOutPoint, coin);
+                bool hit = (!mempool || !mempool->isSpent(vOutPoint)) && view.GetCoin(vOutPoint, coin);
                 hits.push_back(hit);
                 if (hit) outs.emplace_back(std::move(coin));
             }
@@ -571,12 +573,12 @@ bool RESTHandler::rest_getutxos(HTTPRequest* req, const std::string& strURIPart)
             LOCK2(cs_main, mempool.cs);
             CCoinsViewCache& viewChain = chainman.ActiveChainstate().CoinsTip();
             CCoinsViewMemPool viewMempool(&viewChain, mempool);
-            process_utxos(viewMempool, mempool);
+            process_utxos(viewMempool, &mempool);
             chainHeight = chainman.ActiveChain().Height();
             chainTip = chainman.ActiveChain().Tip()->GetBlockHash();
         } else {
             LOCK(cs_main);  // no need to lock mempool!
-            process_utxos(chainman.ActiveChainstate().CoinsTip(), CTxMemPool());
+            process_utxos(chainman.ActiveChainstate().CoinsTip(), nullptr);
             chainHeight = chainman.ActiveChain().Height();
             chainTip = chainman.ActiveChain().Tip()->GetBlockHash();
         }

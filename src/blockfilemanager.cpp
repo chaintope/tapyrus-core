@@ -13,7 +13,7 @@
 #include <consensus/validation.h>
 #include <federationparams.h>
 #include <hash.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <streams.h>
 #include <txdb.h>
 #include <undo.h>
@@ -26,8 +26,8 @@
 #include <stdexcept>
 #include <string>
 
-BlockFileManager::BlockFileManager(const Options& options, BlockIndexMap& blockIndex, ChainNotifications& notifications)
-    : m_options(options), m_block_index(blockIndex), m_notifications(notifications)
+BlockFileManager::BlockFileManager(const OptionsBuilder& builder, BlockIndexMap& blockIndex, ChainNotifications& notifications)
+    : m_options(builder.BuildBlockFileOptions()), m_block_index(blockIndex), m_notifications(notifications)
 {
 }
 
@@ -329,7 +329,7 @@ bool BlockFileManager::ReadRawBlockFromDisk(std::vector<uint8_t>& block, const C
     return true;
 }
 
-bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const HeightDerivedConsensusRules& consensusAtHeight) const
+bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const BlockVerificationRules& consensusAtHeight) const
 {
     block.SetNull();
 
@@ -356,7 +356,7 @@ bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos
     return true;
 }
 
-bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const HeightDerivedConsensusRules& consensusAtHeight) const
+bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const BlockVerificationRules& consensusAtHeight) const
 {
     CDiskBlockPos blockPos;
     {

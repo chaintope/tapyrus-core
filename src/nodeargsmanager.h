@@ -8,10 +8,10 @@
 #include <amount.h>
 #include <blockfilemanager.h>
 #include <cachesettings.h>
+#include <chainservicesmanager.h>
 #include <chainstatemanager.h>
 #include <connman.h>
-#include <httprpc.h>
-#include <httpserver.h>
+#include <httpservermanager.h>
 #include <logging.h>
 #include <net_processing.h>
 #include <netaddress.h>
@@ -42,7 +42,15 @@ class WalletInitInterface;
  * tapyrus-qt own one for the life of the process; tests make their own to
  * build options the same way.
  */
-class NodeArgsManager : public ArgsManager
+class NodeArgsManager : public ArgsManager,
+                        public PolicySettings::OptionsBuilder,
+                        public CacheSettings::OptionsBuilder,
+                        public CZMQNotificationInterface::OptionsBuilder,
+                        public HTTPServerManager::OptionsBuilder,
+                        public ChainServicesManager::OptionsBuilder,
+                        public ChainstateManager::OptionsBuilder,
+                        public BlockFileManager::OptionsBuilder,
+                        public CTxMemPool::OptionsBuilder
 {
 public:
     /** The network's options: the network globals init sets once, and the network components' options. */
@@ -80,14 +88,10 @@ public:
         PeerManager::Options peerman;
     };
 
-    /** The RPC and REST servers' options. */
+    /** What init reads for the RPC server; the HTTP server reads its own. */
     struct RPCOptions {
-        //! -server: run the RPC server.
+        //! -server: run the HTTP server, with RPC and REST.
         bool server{false};
-        //! -rest: also serve the REST interface.
-        bool rest{DEFAULT_REST_ENABLE};
-        HTTPServerOptions http;
-        HTTPRPCOptions http_rpc;
         RPCServerOptions rpc;
     };
 
@@ -101,9 +105,6 @@ public:
         std::string relative_data_dir;
         bool reindex{false};
         bool txindex{DEFAULT_TXINDEX};
-        //! -loadblock: block files imported at start-up.
-        std::vector<fs::path> load_blocks;
-        bool stop_after_block_import{DEFAULT_STOPAFTERBLOCKIMPORT};
         //! -blocknotify: run with %s replaced by each new tip's hash; empty for none.
         std::string block_notify;
     };
@@ -115,8 +116,6 @@ public:
     };
 
     static constexpr bool DEFAULT_PROXYRANDOMIZE = true;
-    static constexpr bool DEFAULT_REST_ENABLE = false;
-    static constexpr bool DEFAULT_STOPAFTERBLOCKIMPORT = false;
 
     NodeArgsManager() = default;
 
@@ -157,61 +156,51 @@ public:
      * @return false, with error set, for an invalid fee.
      */
     bool BuildWalletOptions(WalletOptions& options, std::string& error) const;
+    RPCOptions BuildRPCOptions() const;
+    PolicySettings::Options BuildPolicyOptions() const override;
+    CacheSettings::Options BuildCacheOptions() const override;
     //! -zmqpubhashblock, -zmqpubhashtx, -zmqpubrawblock and -zmqpubrawtx.
-    CZMQNotificationInterface::Options BuildZMQOptions() const;
-    /**
-     * Reads the RPC options, and with -server checks them.
-     * @return false, with error set, for an invalid -rpcallowip or -rpcport, or the unsupported -rpcssl.
-     */
-    bool BuildRPCOptions(RPCOptions& options, std::string& error) const;
+    CZMQNotificationInterface::Options BuildZMQOptions() const override;
+    HTTPServerManager::Options BuildHTTPServerOptions() const override;
+    //! -loadblock, -stopafterblockimport, -persistmempool, and the federation's bootstrap files.
+    BlockImporter::Options BuildBlockImportOptions() const override;
+    //! -txindex, with the index's share of -dbcache.
+    ChainServicesManager::Options BuildChainServicesOptions() const override;
+    //! Also the chain's default for -checkblockindex, and the coins cache that -dbcache leaves.
+    ChainstateManager::Options BuildChainstateOptions() const override;
+    //! -prune, the height pruning waits for, and the federation's directories.
+    BlockFileManager::Options BuildBlockFileOptions() const override;
+    //! -checkmempool, with the chain's default, -mempoolexpiry and -maxmempool.
+    CTxMemPool::Options BuildMempoolOptions() const override;
     /**
      * Resolves and checks the network options; warns about the questionable ones.
      * @return false, with error set, for an option the node cannot start with.
      */
     bool BuildNetOptions(NetOptions& options, std::string& error) const;
 
-    /**
-     * The relay, mempool and block-creation policy for the selected chain.
-     * @return false, with error set, if a policy option is invalid.
-     */
-    bool BuildPolicyOptions(PolicySettings::Options& options, std::string& error) const;
-    //! -dbcache, -txindex and -maxsigcachesize, which the cache sizes are split from.
-    CacheSettings::Options BuildCacheOptions() const;
-    /**
-     * default_consistency_checks is the chain's default for -checkblockindex;
-     * coin_cache_usage is what -dbcache leaves for the in-memory coins cache.
-     */
-    ChainstateManager::Options BuildChainstateOptions(bool default_consistency_checks, uint64_t coin_cache_usage) const;
-    /**
-     * -prune, and the blocks and data directories of the selected network.
-     * @return false, with error set, if -prune is invalid.
-     */
-    bool BuildBlockFileOptions(uint32_t prune_after_height, BlockFileManager::Options& options, std::string& error) const;
-    /**
-     * -checkmempool, -mempoolexpiry and -maxmempool; default_consistency_checks is the chain's default for -checkmempool.
-     * @return false, with error set, if -maxmempool is too small.
-     */
-    bool BuildMempoolOptions(bool default_consistency_checks, CTxMemPool::Options& options, std::string& error) const;
-
 private:
-    // Each Parse* below returns false, with error set, for an invalid option.
-    /** The fee rate of a -<name>=<amt> option, or its default when it is not set. */
-    bool ParseFeeRate(const std::string& name, CAmount defaultFee, CFeeRate& fee_rate, std::string& error) const;
-    bool ParseMinRelayTxFee(const CFeeRate& incrementalRelayFee, CFeeRate& min_relay_tx_fee, std::string& error) const;
-    bool ParseMaxTxFee(const CFeeRate& minRelayTxFee, CAmount& max_tx_fee, std::string& error) const;
-    bool ParseMaxDatacarrierBytes(uint32_t& max_datacarrier_bytes, std::string& error) const;
-    bool ParseAcceptNonStdTxn(bool& accept_non_std_txn, std::string& error) const;
-    bool ParseEnableReplacement() const;
-    /** A -<name>=<n> option that must lie in [min, max], stored in value. */
+    // Each Parse* below throws OptionsError for an invalid option, unless it says otherwise.
+    /** A -<name>=<n> option that must lie in [min, max]. */
     template <typename T>
-    bool ParseInRange(const std::string& name, int64_t defaultValue, int64_t min, int64_t max, T& value, std::string& error) const;
-    //! -par: script-check worker threads, 0 for autodetect.
-    int32_t ParseScriptCheckThreads() const;
-    //! -prune, in bytes; the maximum for manual pruning.
-    bool ParsePruneTarget(uint64_t& prune_target, std::string& error) const;
+    T ParseInRange(const std::string& name, int64_t default_value, int64_t min, int64_t max) const;
+    /** The fee rate of a -<name>=<amt> option, or default_fee when it is not set. */
+    CFeeRate ParseFeeRate(const std::string& name, CAmount default_fee) const;
+    //! -minrelaytxfee, or the default raised to incremental_relay_fee.
+    CFeeRate ParseMinRelayTxFee(const CFeeRate& incremental_relay_fee) const;
+    //! -maxtxfee, which must be at least min_relay_tx_fee so transactions do not get stuck.
+    CAmount ParseMaxTxFee(const CFeeRate& min_relay_tx_fee) const;
+    uint32_t ParseMaxDatacarrierBytes() const;
+    //! -acceptnonstdtxn, only in DEBUG builds and never in prod mode.
+    bool ParseAcceptNonStdTxn() const;
+    //! -mempoolreplacement, also enabled by a list that names "fee".
+    bool ParseEnableReplacement() const;
     //! The proxy -<name> names, resolved; nullopt, with error set, if it does not resolve.
     std::optional<proxyType> ParseProxy(const std::string& name, const std::string& value, bool name_lookup, std::string& error) const;
     std::string ResolveErrMsg(const char* const optname, const std::string& strBind) const;
+    //! -par: script-check worker threads; -par=0 autodetects, and the result 0 means no worker threads.
+    int32_t ParseScriptCheckThreads() const;
+    //! -prune, in bytes; the maximum for manual pruning.
+    uint64_t ParsePruneTarget() const;
     //! Sets fee to the -<name> fee in tapyrus per kB when it is given; false, with error set, when it is not an amount.
     bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee, std::string& error) const;
 };

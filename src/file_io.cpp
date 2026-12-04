@@ -14,7 +14,7 @@
 #include <shutdown.h>
 #include <trace.h>
 #include <validation.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 #include <file_io.h>
 #include <deque>
 #include <stdexcept>
@@ -148,11 +148,11 @@ bool DumpMempool(const CTxMemPool& pool)
 }
 
 
-bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp, CXFieldHistoryMap* pxfieldHistory)
+bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
 {
     int64_t nStart = GetTimeMillis();
 
-    uint32_t maxBlockSize = m_xfield_history.GetCurrentMaxBlockSize();
+    uint32_t maxBlockSize = XFieldIndex().GetCurrentMaxBlockSize();
     uint32_t bufferSize;
 
     if (dbp != nullptr) {
@@ -234,7 +234,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp, 
                     CBlockIndex* pindex = m_block_index.LookupBlockIndex(hash);
                     if (!pindex || (pindex->nStatus & BLOCK_HAVE_DATA) == 0) {
                         CValidationState state;
-                        if (ActiveChainstate().AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, pxfieldHistory)) {
+                        if (ActiveChainstate().AcceptBlock(pblock, state, nullptr, true, dbp, nullptr)) {
                             nLoaded++;
                         }
                         if (state.IsError()) {
@@ -265,14 +265,15 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp, 
                     while (range.first != range.second) {
                         std::multimap<uint256, CDiskBlockPos>::iterator it = range.first;
                         std::shared_ptr<CBlock> pblockrecursive = std::make_shared<CBlock>();
-                        const CXFieldHistoryMap& history = pxfieldHistory ? *pxfieldHistory : m_xfield_history;
-                        if (m_block_file_manager->ReadBlockFromDisk(*pblockrecursive, it->second, RulesLatest(history)))
+                        // The child's header is checked with the rules of a block on its parent, head.
+                        const std::optional<BlockVerificationRules> rules = RulesToVerifyBlock(head);
+                        if (rules && m_block_file_manager->ReadBlockFromDisk(*pblockrecursive, it->second, *rules))
                         {
                             LogPrint(BCLog::REINDEX, "%s: Processing out of order child %s of %s\n", __func__, pblockrecursive->GetHash().ToString(),
                                     head.ToString());
                             LOCK(cs_main);
                             CValidationState dummy;
-                            if (ActiveChainstate().AcceptBlock(pblockrecursive, dummy, nullptr, true, &it->second, nullptr, pxfieldHistory))
+                            if (ActiveChainstate().AcceptBlock(pblockrecursive, dummy, nullptr, true, &it->second, nullptr))
                             {
                                 nLoaded++;
                                 queue.push_back(pblockrecursive->GetHash());
@@ -324,7 +325,7 @@ bool Chainstate::FlushStateToDisk(CValidationState& state, FlushStateMode mode, 
         }
         int64_t nMempoolSizeMax = m_mempool.MaxSize();
         int64_t cacheSize = CoinsTip().DynamicMemoryUsage();
-        int64_t nTotalSpace = m_chainman.GetOptions().nCoinCacheUsage + std::max<int64_t>(nMempoolSizeMax - nMempoolUsage, 0);
+        int64_t nTotalSpace = m_chainman.CoinCacheUsage() + std::max<int64_t>(nMempoolSizeMax - nMempoolUsage, 0);
         // The cache is large and we're within 10% and 10 MiB of the limit, but we have time now (not in the middle of a block processing).
         bool fCacheLarge = mode == FlushStateMode::PERIODIC && cacheSize > std::max((9 * nTotalSpace) / 10, nTotalSpace - MAX_BLOCK_COINSDB_USAGE * 1024 * 1024);
         // The cache is over the limit, we have to write now.
@@ -383,7 +384,7 @@ bool Chainstate::FlushStateToDisk(CValidationState& state, FlushStateMode mode, 
     }
     if (full_flush_completed) {
         // Update best block in wallet (so we can detect restored wallets).
-        GetMainSignals().ChainStateFlushed(m_chain.GetLocator());
+        m_chainman.ValidationSignals().ChainStateFlushed(m_chain.GetLocator());
     }
     } catch (const std::runtime_error& e) {
         m_chainman.Notifications().ReportFatalError(FatalErrorReason::FLUSH_SYSTEM_ERROR, e.what());

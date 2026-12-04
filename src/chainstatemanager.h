@@ -9,14 +9,15 @@
 #include <blockindexmap.h>
 #include <consensussettings.h>
 #include <cs_main.h>
+#include <blockverificationrules.h>
 #include <dboptions.h>
-#include <heightderivedconsensusrules.h>
 #include <issuedcolorids.h>
+#include <primitives/block.h>
 #include <sync.h>
 #include <uint256.h>
 #include <validationcache.h>
 #include <verificationprogress.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <atomic>
 #include <cassert>
@@ -34,6 +35,7 @@ class CBlockHeader;
 class CBlockIndex;
 class CChain;
 class CCoinsViewCache;
+class CMainSignals;
 class Chainstate;
 class ChainNotifications;
 class CTxMemPool;
@@ -54,8 +56,8 @@ static const unsigned int DEFAULT_CHECKLEVEL = 3;
 
 /**
  * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does.
- * So far it holds the xfield history and the issued colorIds of the active chain,
- * the consensus settings, the block index, the block files, the start-up options,
+ * So far it holds the issued colorIds of the active chain,
+ * the consensus settings, the block index with its xfield changes, the block files, the start-up options,
  * the best block, the best header, the best invalid block, the active chainstate,
  * the verification progress estimate, the validation caches and the
  * notifications it reports to.
@@ -67,8 +69,6 @@ public:
     struct Options {
         /** -reindex-chainstate: the coins database is rebuilt from the block files. */
         bool fReindexChainState{false};
-        /** -reloadxfield: the block tree is wiped and the xfield history rebuilt from the block files. */
-        bool fReloadXField{false};
         /** -checkblockindex: the block index is checked for consistency after every change. */
         bool fCheckBlockIndex{false};
         /** -checkpoints: headers that fork from the chain below the last checkpoint are rejected. */
@@ -93,38 +93,69 @@ public:
         CoinsViewOptions coins_view_options;
     };
 
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        virtual Options BuildChainstateOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
     //! Declared here and defined in the .cpp, so this header needs only a
     //! forward declaration of Chainstate.
-    ChainstateManager();
+    //! signals delivers what the chain does to its subscribers.
+    //! The built options are fixed for the manager's life.
+    ChainstateManager(const OptionsBuilder& builder, CMainSignals& signals);
     ~ChainstateManager();
 
-    /** Sets the options once at start-up; tests set them again for each fixture. */
-    void InitOptions(const Options& options);
+    //! What validation tells its subscribers through: blocks connected, transactions accepted.
+    CMainSignals& ValidationSignals() const { return m_signals; }
 
-    const Options& GetOptions() const { assert(m_options); return *m_options; }
+    /** -reindex-chainstate: the coins database is rebuilt from the block files. */
+    bool IsReindexingChainState() const { return m_options.fReindexChainState; }
+    /** -checkblockindex: the block index is checked for consistency after every change. */
+    bool ChecksBlockIndex() const { return m_options.fCheckBlockIndex; }
+    /** The block whose ancestors' scripts are assumed valid; null for none. */
+    const uint256& AssumeValidBlock() const { return m_options.hashAssumeValid; }
+    /** A tip older than this, in seconds, keeps the node in initial block download. */
+    int64_t MaxTipAge() const { return m_options.nMaxTipAge; }
+    /** Script-check worker threads; 0 checks scripts on the connecting thread. */
+    int32_t ScriptCheckThreads() const { return m_options.nScriptCheckThreads; }
+    /** Bytes the in-memory coins cache may use. */
+    uint64_t CoinCacheUsage() const { return m_options.nCoinCacheUsage; }
+    /** -stopatheight: the node shuts down once the chain reaches it; 0 never. */
+    int32_t StopAtHeight() const { return m_options.nStopAtHeight; }
+    /** -checkblocks: blocks verified at start-up and by default in verifychain; 0 all. */
+    int32_t CheckBlocks() const { return m_options.nCheckBlocks; }
+    /** -checklevel: how thoroughly they are verified (0-4). */
+    int32_t CheckLevel() const { return m_options.nCheckLevel; }
+    /** What the coins, block index and index databases are opened with. */
+    const DBOptions& DatabaseOptions() const { return m_options.db_options; }
+    /** How the coins database writes its changes. */
+    const CoinsViewOptions& CoinsDBWriteOptions() const { return m_options.coins_view_options; }
 
-    /** Adds the network's genesis block's xfield entries; safe to call again (entries already present are kept). */
-    void InitXFieldHistory();
+    /** Sets the xfield values that apply before any change, from the network's genesis block. */
+    void InitXFieldIndex();
 
-    CXFieldHistory& XFieldHistory() { return m_xfield_history; }
+    /** The headers that change an xfield, and the values after the active tip; readable without cs_main. */
+    const CXFieldIndex& XFieldIndex() const { return m_block_index.XFieldIndex(); }
 
     /** Sets the consensus settings once at start-up; tests set them again for each fixture. */
     void InitConsensusSettings(std::unique_ptr<const ConsensusSettings> settings);
 
     const ConsensusSettings& Settings() const;
 
-    /** The rules of this block, from the active chain's history or a working copy that may run ahead of the tip. */
-    HeightDerivedConsensusRules RulesAt(const CBlockIndex& block) const;
-    HeightDerivedConsensusRules RulesAt(const CBlockIndex& block, const CXFieldHistoryMap& history) const;
-    /** The rules of the next block on prev. */
-    HeightDerivedConsensusRules RulesAfter(const CBlockIndex& prev) const;
-    HeightDerivedConsensusRules RulesAfter(const CBlockIndex& prev, const CXFieldHistoryMap& history) const;
     /**
-     * The rules of the history's latest entries, for a block whose position is not
-     * known. Every registered soft fork counts as active.
+     * The rules a block on prevBlockHash is verified with: its height, its
+     * script flags, and the aggregate key and max block size from the xfield
+     * changes among the headers it follows, connected or not. A null hash is
+     * genesis's parent. Empty when prevBlockHash is not in the block index.
      */
-    HeightDerivedConsensusRules RulesLatest() const;
-    HeightDerivedConsensusRules RulesLatest(const CXFieldHistoryMap& history) const;
+    std::optional<BlockVerificationRules> RulesToVerifyBlock(const uint256& prevBlockHash) const;
+    /** The rules a block on prev is verified with, for a caller that holds the parent's entry; null is genesis's parent. */
+    BlockVerificationRules RulesToVerifyBlockOn(const CBlockIndex* prev) const;
 
     /** The NON_REISSUABLE and NFT colorIds issued on the active chain; they change with the tip. */
     CIssuedColorIds& IssuedColorIds() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_issued_colorids; }
@@ -158,9 +189,10 @@ public:
     void SetNotifications(ChainNotifications* notifications) { m_notifications = notifications; }
     ChainNotifications& Notifications() const { assert(m_notifications); return *m_notifications; }
 
-    /** Creates the block file manager once -prune is known; replaces any earlier one, keeping the block index.
-     *  Requires SetNotifications first; the block file manager reports its fatal file errors through them. */
-    void InitBlockFileManager(const BlockFileManager::Options& options);
+    /** Creates the block file manager once the federation's paths are known; replaces any earlier one, keeping
+     *  the block index. Requires SetNotifications first; the block file manager reports its fatal file errors
+     *  through them. @throws OptionsError for an invalid -prune. */
+    void InitBlockFileManager(const BlockFileManager::OptionsBuilder& builder);
 
     BlockFileManager& GetBlockFileManager() { assert(m_block_file_manager); return *m_block_file_manager; }
     /** Destroys the block file manager before the notifications it reports to. */
@@ -180,8 +212,6 @@ public:
 
     /** True while blocks are imported or reindexed; incoming blocks are ignored then. */
     bool LoadingBlocks();
-    /** True for -reindex or -reloadxfield: the block tree and the coins database are wiped and rebuilt from the block files. */
-    bool ShouldWipeBlockTree();
     /** Reads the block of this index entry, checking its header against the rules at its height. */
     bool ReadBlock(CBlock& block, const CBlockIndex* pindex);
     /** Whether the block of this index entry has been pruned. */
@@ -195,7 +225,7 @@ public:
     CChain& ActiveChain() const;
 
     /** Import blocks from an external file */
-    bool LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos* dbp = nullptr, CXFieldHistoryMap* pxfieldHistory = nullptr);
+    bool LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos* dbp = nullptr);
 
     /**
      * Checks a block, stores it and activates the best chain; the block need not
@@ -241,10 +271,7 @@ private:
     /** Tells the GUI when the best header changes. */
     void NotifyHeaderTip() LOCKS_EXCLUDED(cs_main);
 
-    HeightDerivedConsensusRules BuildRules(std::optional<int32_t> height, const CXFieldHistoryMap& history) const;
-
-    std::unique_ptr<const Options> m_options;
-    CXFieldHistory m_xfield_history;
+    const Options m_options;
     CIssuedColorIds m_issued_colorids GUARDED_BY(cs_main);
     CBlockIndex* m_best_header GUARDED_BY(cs_main){nullptr};
     CBlockIndex* m_best_invalid GUARDED_BY(cs_main){nullptr};
@@ -254,6 +281,7 @@ private:
     //! Declared before the block file manager, which keeps a reference to it.
     BlockIndexMap m_block_index;
     ChainNotifications* m_notifications{nullptr};
+    CMainSignals& m_signals;
     //! Built from the start-up options, so it cannot be a plain member.
     std::unique_ptr<BlockFileManager> m_block_file_manager;
     //! Read by the network thread while the import thread clears it.

@@ -4,6 +4,8 @@
 
 #include <interfaces/chain.h>
 
+#include <interfaces/handler.h>
+
 #include <blockindex.h>
 #include <chain.h>
 #include <chainstate.h>
@@ -13,6 +15,7 @@
 #include <mempoolaccept.h>
 #include <net_processing.h>
 #include <nodecontext.h>
+#include <signalsmanager.h>
 #include <policy/fees.h>
 #include <policy/policysettings.h>
 #include <policy/rbf.h>
@@ -24,10 +27,33 @@
 #include <utilmemory.h>
 #include <validation.h>
 #include <validationinterface.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 namespace interfaces {
 namespace {
+
+//! Keeps notifications subscribed to the node's validation events until it is disconnected or destroyed.
+class NotificationsHandlerImpl : public Handler
+{
+public:
+    NotificationsHandlerImpl(CMainSignals& signals, CValidationInterface& notifications)
+        : m_signals(signals), m_notifications(&notifications)
+    {
+        m_signals.RegisterValidationInterface(m_notifications);
+    }
+    ~NotificationsHandlerImpl() override { disconnect(); }
+    void disconnect() override
+    {
+        if (m_notifications) {
+            m_signals.UnregisterValidationInterface(m_notifications);
+            m_notifications = nullptr;
+        }
+    }
+
+private:
+    CMainSignals& m_signals;
+    CValidationInterface* m_notifications;
+};
 
 class ChainImpl : public Chain
 {
@@ -229,7 +255,10 @@ public:
             block2 = Chainman().BlockIndex().LookupBlockIndex(block_hash2);
             ancestor = block1 && block2 ? LastCommonAncestor(block1, block2) : nullptr;
             // Fill all three, even if the ancestor is missing.
-            found = FillIndexData(ancestor, ancestor_out) & FillIndexData(block1, block1_out) & FillIndexData(block2, block2_out);
+            const bool ancestor_found = FillIndexData(ancestor, ancestor_out);
+            const bool block1_found = FillIndexData(block1, block1_out);
+            const bool block2_found = FillIndexData(block2, block2_out);
+            found = ancestor_found && block1_found && block2_found;
         }
         FillBlockData(ancestor, ancestor_out);
         FillBlockData(block1, block1_out);
@@ -271,7 +300,7 @@ public:
 
     bool isPruneMode() override
     {
-        return Chainman().GetBlockFileManager().GetOptions().fPruneMode;
+        return Chainman().GetBlockFileManager().IsPruneMode();
     }
 
     bool isInitialBlockDownload() override
@@ -285,18 +314,23 @@ public:
             LOCK(cs_main);
             if (const CBlockIndex* tip = ActiveChain().Tip(); tip && old_tip == tip->GetBlockHash()) return;
         }
-        SyncWithValidationInterfaceQueue();
+        m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue();
+    }
+
+    std::unique_ptr<Handler> handleNotifications(CValidationInterface& notifications) override
+    {
+        return std::make_unique<NotificationsHandlerImpl>(m_node.signals->ValidationSignals(), notifications);
     }
 
     uint32_t getMaxBlockSize() override
     {
-        return Chainman().XFieldHistory().GetCurrentMaxBlockSize();
+        return Chainman().XFieldIndex().GetCurrentMaxBlockSize();
     }
 
     CPubKey getAggregatePubkey() override
     {
         XFieldAggPubKey aggpubkey;
-        Chainman().XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkey);
+        Chainman().XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkey);
         return aggpubkey.getPubKey();
     }
 
@@ -309,7 +343,7 @@ public:
     {
         CTransactionRef tx;
         uint256 block_hash;
-        if (!GetTransaction(Chainman(), txid, tx, block_hash, /*fAllowSlow=*/true)) return nullptr;
+        if (!GetTransaction(Chainman(), m_node.GetTxIndex(), txid, tx, block_hash, /*fAllowSlow=*/true)) return nullptr;
         return tx;
     }
 

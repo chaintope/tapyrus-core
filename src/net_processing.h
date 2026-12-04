@@ -64,9 +64,18 @@ private:
     ChainstateManager& m_chainman;
     //! Transactions peers send are accepted into it and relayed from it.
     CTxMemPool& m_mempool;
+    //! Set while subscribed to the validation signals.
+    bool m_started{false};
 
 public:
     PeerManager(const Options& options, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications);
+    //! Unsubscribes, if Stop() has not.
+    ~PeerManager();
+
+    //! Subscribes to the chain manager's validation signals.
+    void Start();
+    //! Unsubscribes; safe to call again.
+    void Stop();
 
     /**
      * Overridden from CValidationInterface.

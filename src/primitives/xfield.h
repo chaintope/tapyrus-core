@@ -16,7 +16,7 @@
 /*
  * struct to manipulate Xfield(type and value) together as one entity.
  * This is serialized in the block header.
- * xfieldType and xfieldValue are convertible using GetXFieldTypeFrom and GetXFieldValueFrom
+ * GetXFieldTypeFrom gives the xfieldType of an xfieldValue.
  *
  */
 struct CXField {
@@ -152,6 +152,7 @@ inline bool IsXFieldValid(const CXField& xField) { return xField.IsValid(); }
 
 std::string XFieldDataToString(const XFieldData &xfieldValue);
 
+//! The block tree database key of the change records for this value's type; '\0' for NONE.
 char GetXFieldDBKey(const XFieldData& xFieldValue);
 
 #endif // BITCOIN_PRIMITIVES_XFIELD_H

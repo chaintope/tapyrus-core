@@ -13,6 +13,12 @@
 #include <policy/fees.h>
 #include <policy/mempoolfeelistener.h>
 #include <policy/policysettings.h>
+#include <chainservicesmanager.h>
+#include <httpservermanager.h>
+#include <signalsmanager.h>
+#if ENABLE_ZMQ
+#include <zmq/zmqnotificationinterface.h>
+#endif
 #include <txmempool.h>
 
 NodeContext::NodeContext() = default;
@@ -20,4 +26,9 @@ NodeContext::NodeContext() = default;
 NodeContext::~NodeContext()
 {
     if (g_policy_settings == policy.get()) g_policy_settings = nullptr;
+}
+
+TxIndex* NodeContext::GetTxIndex() const
+{
+    return chain_services ? chain_services->GetTxIndex() : nullptr;
 }

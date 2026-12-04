@@ -30,8 +30,6 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <blockfilemanager.h>
-#include <xfieldhistorymap.h>
-#include <tempxfieldhistory.h>
 #include <verifydb.h>
 #include <transactioncolorchecker.h>
 #include <key.h>
@@ -631,7 +629,7 @@ BOOST_AUTO_TEST_CASE(block_sequence_id_edge_cases)
 
     // Read the block back from disk
     CBlock blockFromDisk1;
-    BOOST_REQUIRE(m_node.chainman->GetBlockFileManager().ReadBlockFromDisk(blockFromDisk1, diskPos1, m_node.chainman->RulesLatest()));
+    BOOST_REQUIRE(m_node.chainman->GetBlockFileManager().ReadBlockFromDisk(blockFromDisk1, diskPos1, *m_node.chainman->RulesToVerifyBlock(block1.hashPrevBlock)));
 
     // Verify the block content is the same
     BOOST_CHECK(blockFromDisk1.GetHash() == hash1);
@@ -662,7 +660,7 @@ BOOST_AUTO_TEST_CASE(block_sequence_id_edge_cases)
 
     // Read block2 back from disk
     CBlock blockFromDisk2;
-    BOOST_REQUIRE(m_node.chainman->GetBlockFileManager().ReadBlockFromDisk(blockFromDisk2, diskPos2, m_node.chainman->RulesLatest()));
+    BOOST_REQUIRE(m_node.chainman->GetBlockFileManager().ReadBlockFromDisk(blockFromDisk2, diskPos2, *m_node.chainman->RulesToVerifyBlock(block2.hashPrevBlock)));
 
     // Verify the block content is the same
     BOOST_CHECK(blockFromDisk2.GetHash() == hash2);
@@ -683,55 +681,42 @@ BOOST_AUTO_TEST_CASE(block_sequence_id_edge_cases)
 }
 
 /**
- * Regression test:
- * a header with no known parent is checked against the RulesLatest() of the
- * history in use, i.e. the *latest* aggpubkey, not the genesis key (height-0).
- * After a key rotation any header signed by the
- * post-rotation key would fail with bad-proof instead of the expected
- * prev-blk-not-found.
+ * A header with no known parent is checked against the tip's aggregate key: one
+ * signed with it is rejected for its missing parent (prev-blk-not-found), one
+ * signed with any other key as bad-proof, which carries no penalty.
  */
-BOOST_AUTO_TEST_CASE(check_block_header_orphan_uses_latest_aggpubkey)
+BOOST_AUTO_TEST_CASE(accept_block_header_orphan_checked_against_the_tip)
 {
-    // Generate a fresh key to represent the post-rotation aggpubkey.
-    CKey rotatedKey;
-    rotatedKey.MakeNewKey(true);
-    CPubKey rotatedPubKey = rotatedKey.GetPubKey();
+    CKey tipKey;
+    tipKey.Set(validAggPrivateKey, validAggPrivateKey + 32, true);
+    CKey otherKey;
+    otherKey.MakeNewKey(true);
 
-    // CTempXFieldHistory copies the chain's history (genesis key only) then
-    // lets us append a rotation entry without touching the real history.
-    CTempXFieldHistory tempHistory(m_node.chainman->XFieldHistory());
-    tempHistory.Add(TAPYRUS_XFIELDTYPES::AGGPUBKEY,
-                    XFieldChange(XFieldAggPubKey(rotatedPubKey), 5, uint256()));
+    for (const CKey& key : {tipKey, otherKey}) {
+        CBlockHeader header;
+        header.nFeatures     = ConsensusConstants::TAPYRUS_BLOCK_FEATURES;
+        header.hashPrevBlock =
+            uint256S("deadbeef00000000000000000000000000000000000000000000000000000001");
+        header.nTime = GetTime();
+        header.xfield.clear();
 
-    // Build a block header with an unknown prev (simulates the orphan path in
-    // AcceptBlockHeader) and sign it with the post-rotation key.
-    CBlockHeader header;
-    header.nFeatures     = ConsensusConstants::TAPYRUS_BLOCK_FEATURES;
-    header.hashPrevBlock =
-        uint256S("deadbeef00000000000000000000000000000000000000000000000000000001");
-    header.nTime = GetTime();
-    header.xfield.clear();  // TAPYRUS_XFIELDTYPES::NONE — no xfield change in this header
+        std::vector<unsigned char> sig;
+        BOOST_REQUIRE(key.Sign_Schnorr(header.GetHashForSign(), sig));
+        BOOST_REQUIRE(header.AbsorbBlockProof(sig, key.GetPubKey()));
 
-    std::vector<unsigned char> sig;
-    BOOST_REQUIRE(rotatedKey.Sign_Schnorr(header.GetHashForSign(), sig));
-    BOOST_REQUIRE(header.AbsorbBlockProof(sig, rotatedPubKey));
-
-    // The latest rules of the working copy carry the rotated key, so the
-    // signature is valid.
-    {
-        CValidationState state;
-        BOOST_CHECK(CheckBlockHeader(header, state, m_node.chainman->RulesLatest(tempHistory)));
-    }
-
-    // AcceptBlockHeader must reject for "prev-blk-not-found", not "bad-proof".
-    // This confirms the fix: the signature is accepted, then rejected for the
-    // unrelated missing-parent reason.
-    {
         LOCK(cs_main);
         CValidationState state;
         CBlockIndex* pindex = nullptr;
-        m_node.chainman->ActiveChainstate().AcceptBlockHeader(header, state, &pindex, &tempHistory);
-        BOOST_CHECK_EQUAL(state.GetRejectReason(), "prev-blk-not-found");
+        BOOST_CHECK(!m_node.chainman->ActiveChainstate().AcceptBlockHeader(header, state, &pindex));
+        int dos{0};
+        state.IsInvalid(dos);
+        if (key.GetPubKey() == tipKey.GetPubKey()) {
+            BOOST_CHECK_EQUAL(state.GetRejectReason(), "prev-blk-not-found");
+            BOOST_CHECK_EQUAL(dos, 10);
+        } else {
+            BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-proof");
+            BOOST_CHECK_EQUAL(dos, 0);
+        }
     }
 }
 

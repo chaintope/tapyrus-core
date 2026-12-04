@@ -242,7 +242,7 @@ BOOST_AUTO_TEST_CASE(the_progress_size_and_key_come_from_the_chain)
     BOOST_CHECK(progress > 0.0 && progress <= 1.0);
     BOOST_CHECK(!m_chain->havePruned());
     BOOST_CHECK(!m_chain->isPruneMode());
-    BOOST_CHECK_EQUAL(m_chain->getMaxBlockSize(), m_node.chainman->XFieldHistory().GetCurrentMaxBlockSize());
+    BOOST_CHECK_EQUAL(m_chain->getMaxBlockSize(), m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize());
     BOOST_CHECK(m_chain->getAggregatePubkey().IsFullyValid());
 }
 

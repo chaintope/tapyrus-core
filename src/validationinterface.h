@@ -25,35 +25,6 @@ class CScheduler;
 class CTxMemPool;
 enum class MemPoolRemovalReason;
 
-// These functions dispatch to one or all registered wallets
-
-/** Register a wallet to receive updates from core */
-void RegisterValidationInterface(CValidationInterface* pwalletIn);
-/** Unregister a wallet from core */
-void UnregisterValidationInterface(CValidationInterface* pwalletIn);
-/** Unregister all wallets from core */
-void UnregisterAllValidationInterfaces();
-/**
- * Pushes a function to callback onto the notification queue, guaranteeing any
- * callbacks generated prior to now are finished when the function is called.
- *
- * Be very careful blocking on func to be called if any locks are held -
- * validation interface clients may not be able to make progress as they often
- * wait for things like cs_main, so blocking until func is called with cs_main
- * will result in a deadlock (that DEBUG_LOCKORDER will miss).
- */
-void CallFunctionInValidationInterfaceQueue(std::function<void ()> func);
-/**
- * This is a synonym for the following, which asserts certain locks are not
- * held:
- *     std::promise<void> promise;
- *     CallFunctionInValidationInterfaceQueue([&promise] {
- *         promise.set_value();
- *     });
- *     promise.get_future().wait();
- */
-void SyncWithValidationInterfaceQueue();
-
 /**
  * Implement this to subscribe to events generated in validation
  *
@@ -163,26 +134,48 @@ protected:
      * happens before the RPC call that submitted the package returns.
      */
     virtual void PackageTransactionsRelay(const std::vector<CTransactionRef>& txns) {}
-    friend void ::RegisterValidationInterface(CValidationInterface*);
-    friend void ::UnregisterValidationInterface(CValidationInterface*);
-    friend void ::UnregisterAllValidationInterfaces();
+    friend class CMainSignals;
 };
 
 struct MainSignalsInstance;
+struct MempoolConnections;
 class CMainSignals {
 private:
     std::unique_ptr<MainSignalsInstance> m_internals;
-
-    friend void ::RegisterValidationInterface(CValidationInterface*);
-    friend void ::UnregisterValidationInterface(CValidationInterface*);
-    friend void ::UnregisterAllValidationInterfaces();
-    friend void ::CallFunctionInValidationInterfaceQueue(std::function<void ()> func);
+    //! Held apart from m_internals, as a mempool may be registered before the scheduler is.
+    std::unique_ptr<MempoolConnections> m_mempool_connections;
 
     void MempoolEntryRemoved(CTransactionRef tx, MemPoolRemovalReason reason);
 
 public:
     //! Callbacks left pending before block connection waits for them; the wallets' queue holds as many blocks.
     static constexpr uint32_t MAX_PENDING_CALLBACKS{10};
+
+    CMainSignals();
+    ~CMainSignals();
+    CMainSignals(const CMainSignals&) = delete;
+    CMainSignals& operator=(const CMainSignals&) = delete;
+
+    /** Register a subscriber to receive updates from validation */
+    void RegisterValidationInterface(CValidationInterface* pwalletIn);
+    /** Unregister a subscriber */
+    void UnregisterValidationInterface(CValidationInterface* pwalletIn);
+    /** Unregister all subscribers */
+    void UnregisterAllValidationInterfaces();
+    /**
+     * Pushes a function to callback onto the notification queue, guaranteeing any
+     * callbacks generated prior to now are finished when the function is called.
+     *
+     * Be very careful blocking on func to be called if any locks are held -
+     * validation interface clients may not be able to make progress as they often
+     * wait for things like cs_main, so blocking until func is called with cs_main
+     * will result in a deadlock (that DEBUG_LOCKORDER will miss).
+     */
+    void CallFunctionInValidationInterfaceQueue(std::function<void ()> func);
+    /**
+     * Blocks until every callback queued before the call has run; cs_main must not be held.
+     */
+    void SyncWithValidationInterfaceQueue();
 
     /** Register a CScheduler to give callbacks which should run in the background (may only be called once) */
     void RegisterBackgroundSignalScheduler(CScheduler& scheduler);
@@ -207,7 +200,5 @@ public:
     void NewValidBlock(const CBlockIndex *, const std::shared_ptr<const CBlock>&);
     void PackageTransactionsRelay(const std::vector<CTransactionRef>& txns);
 };
-
-CMainSignals& GetMainSignals();
 
 #endif // BITCOIN_VALIDATIONINTERFACE_H

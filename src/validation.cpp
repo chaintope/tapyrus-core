@@ -38,9 +38,9 @@
 #include <trace.h>
 #include <ui_interface.h>
 #include <utilmoneystr.h>
-#include <tempxfieldhistory.h>
 
 #include <future>
+#include <optional>
 #include <thread>
 #include <sstream>
 
@@ -76,7 +76,7 @@ CBlockIndex* Chainstate::FindForkInGlobalIndex(const CBlockLocator& locator) con
 const CBlockIndex* ChainstateManager::GetLastCheckpointIfEnabled()
 {
     AssertLockHeld(cs_main);
-    return m_options->fCheckpointsEnabled ? Checkpoints::GetLastCheckpoint(m_block_index, Settings().Checkpoints()) : nullptr;
+    return m_options.fCheckpointsEnabled ? Checkpoints::GetLastCheckpoint(m_block_index, Settings().Checkpoints()) : nullptr;
 }
 
 bool Chainstate::CheckFinalTx(const CTransaction &tx, int flags) const
@@ -340,9 +340,9 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
     AssertLockHeld(cs_main);
 
     CValidationState& state = result.state;
-    LOCK(m_mempool.cs); // mempool "read lock" (held through GetMainSignals().TransactionAddedToMempool())
+    LOCK(m_mempool.cs); // mempool "read lock" (held through TransactionAddedToMempool())
 
-    if (!CheckTransaction(tx, state, m_chainman.XFieldHistory().GetCurrentMaxBlockSize()))
+    if (!CheckTransaction(tx, state, m_chainman.XFieldIndex().GetCurrentMaxBlockSize()))
         return false; // state filled in by CheckTransaction
 
     // Coinbase is only valid in a block, not as a loose transaction
@@ -351,11 +351,11 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
 
     // Rather not work on nonstandard transactions (unless -dev)
     std::string reason;
-    if (!g_policy_settings->acceptNonStdTxn && !IsStandardTx(tx, reason, m_chainman.RulesLatest().MaxBlockSize()))
+    if (!g_policy_settings->acceptNonStdTxn && !IsStandardTx(tx, reason, m_chainman.XFieldIndex().GetCurrentMaxBlockSize()))
         return state.DoS(0, false, REJECT_NONSTANDARD, reason);
     // Do not work on transactions that are too small.
     // Transactions smaller than this are not relayed to reduce unnecessary malloc overhead.
-    if (::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION) < g_policy_settings->MinStandardTxSize(m_chainman.RulesLatest().MaxBlockSize()))
+    if (::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION) < g_policy_settings->MinStandardTxSize(m_chainman.XFieldIndex().GetCurrentMaxBlockSize()))
         return state.DoS(0, false, REJECT_NONSTANDARD, "tx-size-small");
 
     // Only accept nLockTime-using transactions that can be mined in the next
@@ -676,7 +676,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
         }
     }
 
-    GetMainSignals().TransactionAddedToMempool(ptx);
+    m_chainman.ValidationSignals().TransactionAddedToMempool(ptx);
 
     return true;
 }
@@ -822,7 +822,7 @@ bool Chainstate::SubmitPackageToMempool(const Package& package,
     // tapyrus_peer. See the comment on CValidationInterface::
     // PackageTransactionsRelay() and PeerManager's override of it.
     if (!options.test_only && all_admitted && !relay.empty()) {
-        GetMainSignals().PackageTransactionsRelay(relay);
+        m_chainman.ValidationSignals().PackageTransactionsRelay(relay);
     }
 
     return success;
@@ -831,8 +831,9 @@ bool Chainstate::SubmitPackageToMempool(const Package& package,
 /**
  * Return transaction in txOut, and if it was found inside a block, its hash is placed in hashBlock.
  * If blockIndex is provided, the transaction is fetched from the corresponding block.
+ * txindex, when the node runs one, finds a transaction in a block without fAllowSlow.
  */
-bool GetTransaction(ChainstateManager& chainman, const uint256& hash, CTransactionRef& txOut, uint256& hashBlock, bool fAllowSlow, CBlockIndex* blockIndex)
+bool GetTransaction(ChainstateManager& chainman, TxIndex* txindex, const uint256& hash, CTransactionRef& txOut, uint256& hashBlock, bool fAllowSlow, CBlockIndex* blockIndex)
 {
     CBlockIndex* pindexSlow = blockIndex;
 
@@ -844,8 +845,8 @@ bool GetTransaction(ChainstateManager& chainman, const uint256& hash, CTransacti
             return true;
         }
 
-        if (g_txindex) {
-            return g_txindex->FindTx(hash, hashBlock, txOut);
+        if (txindex) {
+            return txindex->FindTx(hash, hashBlock, txOut);
         }
 
         if (fAllowSlow) { // use coin database to locate block that contains transaction, and scan it
@@ -888,7 +889,7 @@ bool Chainstate::IsInitialBlockDownload() const
         return true;
     if (m_chain.Tip() == nullptr)
         return true;
-    if (m_chain.Tip()->GetBlockTime() < (GetTime() - m_chainman.GetOptions().nMaxTipAge))
+    if (m_chain.Tip()->GetBlockTime() < (GetTime() - m_chainman.MaxTipAge()))
         return true;
     LogPrintf("Leaving InitialBlockDownload (latching to false)\n");
     m_cached_finished_ibd.store(true, std::memory_order_relaxed);
@@ -989,7 +990,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
 
 void ChainstateManager::StartScriptCheckWorkerThreads()
 {
-    ActiveChainstate().scriptcheckqueue = std::make_unique< CCheckQueue<CScriptCheck> >(128, m_options->nScriptCheckThreads);
+    ActiveChainstate().scriptcheckqueue = std::make_unique< CCheckQueue<CScriptCheck> >(128, m_options.nScriptCheckThreads);
 }
 
 void Chainstate::ForceFlushStateToDisk() {
@@ -1019,14 +1020,12 @@ void PruneBlockFilesManual(Chainstate& active_chainstate, int nManualPruneHeight
 // Exposed wrapper for AcceptBlockHeader
 bool ChainstateManager::ProcessNewBlockHeaders(const std::vector<CBlockHeader>& headers, CValidationState& state, const CBlockIndex** ppindex, CBlockHeader *first_invalid)
 {
-    // copy of the active chain's xfield history, used until we finish processing this headers message
-    CTempXFieldHistory tempFieldHistory(m_xfield_history);
     if (first_invalid != nullptr) first_invalid->SetNull();
     {
         LOCK(cs_main);
         for (const CBlockHeader& header : headers) {
             CBlockIndex *pindex = nullptr; // Use a temp pindex instead of ppindex to avoid a const_cast
-            if (!ActiveChainstate().AcceptBlockHeader(header, state, &pindex, &tempFieldHistory)) {
+            if (!ActiveChainstate().AcceptBlockHeader(header, state, &pindex)) {
                 if (first_invalid) *first_invalid = header;
                 return false;
             }
@@ -1048,8 +1047,11 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock> pblo
         if (fNewBlock) *fNewBlock = false;
         CValidationState state;
         // Ensure that CheckBlock() passes before calling AcceptBlock, as
-        // belt-and-suspenders.
-        bool ret = CheckBlock(*pblock, state, RulesLatest());
+        // belt-and-suspenders, with the rules after the block's own parent.
+        // Without a known parent there are no rules to check against, and
+        // AcceptBlock rejects the block for its missing parent.
+        const std::optional<BlockVerificationRules> consensusAtHeight = RulesToVerifyBlock(pblock->hashPrevBlock);
+        bool ret = !consensusAtHeight || CheckBlock(*pblock, state, *consensusAtHeight);
 
         LOCK(cs_main);
 
@@ -1058,7 +1060,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock> pblo
             ret = ActiveChainstate().AcceptBlock(pblock, state, &pindex, fForceProcessing, nullptr, fNewBlock);
         }
         if (!ret) {
-            GetMainSignals().BlockChecked(*pblock, state);
+            m_signals.BlockChecked(*pblock, state);
             return error("%s: AcceptBlock FAILED (%s)", __func__, FormatStateMessage(state));
         }
     }
@@ -1087,7 +1089,7 @@ bool Chainstate::TestBlockValidity(CValidationState& state, const CBlock& block,
     // NOTE: CheckBlockHeader is called by CheckBlock
     if (!ContextualConsensusRules::ContextualCheckBlockHeader(block, state, *pindexPrev, GetAdjustedTime(), m_chainman.GetLastCheckpointIfEnabled()))
         return error("%s: Consensus::ContextualCheckBlockHeader: %s", __func__, FormatStateMessage(state));
-    if (!CheckBlock(block, state, m_chainman.RulesAfter(*pindexPrev), fCheckPOW, fCheckMerkleRoot))
+    if (!CheckBlock(block, state, m_chainman.RulesToVerifyBlockOn(pindexPrev), fCheckPOW, fCheckMerkleRoot))
         return error("%s: Consensus::CheckBlock: %s", __func__, FormatStateMessage(state));
     if (!ContextualConsensusRules::ContextualCheckBlock(block, state, *pindexPrev))
         return error("%s: Consensus::ContextualCheckBlock: %s", __func__, FormatStateMessage(state));
@@ -1141,6 +1143,7 @@ bool Chainstate::LoadChainTip()
         return false;
     }
     m_chain.SetTip(pindex);
+    m_chainman.BlockIndex().SetXFieldTip(pindex);
 
     PruneBlockIndexCandidates();
 

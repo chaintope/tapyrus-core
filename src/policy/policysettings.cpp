@@ -12,6 +12,11 @@
 
 const PolicySettings* g_policy_settings = nullptr;
 
+PolicySettings::PolicySettings(const OptionsBuilder& builder)
+    : PolicySettings(builder.BuildPolicyOptions())
+{
+}
+
 PolicySettings::PolicySettings(const Options& options)
     : incrementalRelayFee(options.incrementalRelayFee),
       minRelayTxFee(options.minRelayTxFee),

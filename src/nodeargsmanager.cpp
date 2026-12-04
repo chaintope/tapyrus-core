@@ -9,6 +9,7 @@
 #include <nodeargsmanager.h>
 
 #include <blockfilemanager.h>
+#include <blockimporter.h>
 #include <cachesettings.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
@@ -17,6 +18,7 @@
 #include <federationparams.h>
 #include <filesystempaths.h>
 #include <httpserver.h>
+#include <httpservermanager.h>
 #include <localaddress.h>
 #include <logging.h>
 #include <miner.h>
@@ -89,7 +91,8 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
             "(default: 0 = disable pruning blocks, 1 = allow manual pruning via RPC, >=%u = automatically prune block files to stay under the specified target size in MiB)", BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024), false, OptionsCategory::OPTIONS);
     AddArg("-reindex", "Rebuild chain state and block index from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
     AddArg("-reindex-chainstate", "Rebuild chain state from the currently indexed blocks", false, OptionsCategory::OPTIONS);
-    AddArg("-reloadxfield", "Rebuild xfield change list in blocktree db from xfield in block headers from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
+    // Deprecated: the xfield changes are rebuilt from the block headers at every start-up.
+    hidden_args.emplace_back("-reloadxfield");
 #ifndef WIN32
     AddArg("-sysperms", "Create new files with system default permissions, instead of umask 077 (only effective with disabled wallet functionality)", false, OptionsCategory::OPTIONS);
 #else
@@ -155,7 +158,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-checkpoints", strprintf("Disable expensive verification for known chain history (default: %u)", DEFAULT_CHECKPOINTS_ENABLED), true, OptionsCategory::DEBUG_TEST);
     AddArg("-deprecatedrpc=<method>", "Allows deprecated RPC method(s) to be used", true, OptionsCategory::DEBUG_TEST);
     AddArg("-dropmessagestest=<n>", "Randomly drop 1 of every <n> network messages", true, OptionsCategory::DEBUG_TEST);
-    AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT), true, OptionsCategory::DEBUG_TEST);
+    AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", BlockImporter::DEFAULT_STOP_AFTER_IMPORT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-stopatheight", strprintf("Stop running after reaching the given height in the main chain (default: %u)", DEFAULT_STOPATHEIGHT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-limitancestorcount=<n>", strprintf("Do not accept transactions if number of in-mempool ancestors is <n> or more (default: %u)", DEFAULT_ANCESTOR_LIMIT), true, OptionsCategory::DEBUG_TEST);
     AddArg("-limitancestorsize=<n>", strprintf("Do not accept transactions whose size with all in-mempool ancestors exceeds <n> kilobytes (default: %u)", DEFAULT_ANCESTOR_SIZE_LIMIT), true, OptionsCategory::DEBUG_TEST);
@@ -210,7 +213,7 @@ void NodeArgsManager::RegisterOptions(const WalletInitInterface& wallet_init)
     AddArg("-blockfeatures=<n>", "Override block features to test forking scenarios", true, OptionsCategory::BLOCK_CREATION);
     AddArg("-blockmaxsize=<n>", strprintf("Set maximum block size in bytes (default: %d)", DEFAULT_BLOCK_MAX_SIZE), false, OptionsCategory::BLOCK_CREATION);
 
-    AddArg("-rest", strprintf("Accept public REST requests (default: %u)", DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
+    AddArg("-rest", strprintf("Accept public REST requests (default: %u)", HTTPServerManager::DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
     AddArg("-rpcallowip=<ip>", "Allow JSON-RPC connections from specified source. Valid for <ip> are a single IP (e.g. 1.2.3.4 or 2001:db8::1), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24 or 2001:db8::/32). This option can be specified multiple times", false, OptionsCategory::RPC);
     AddArg("-rpcauth=<userpw>", "Username and hashed password for JSON-RPC connections. The field <userpw> comes in the format: <USERNAME>:<SALT>$<HASH>. A canonical python script is included in share/rpcauth. The client then connects normally using the rpcuser=<USERNAME>/rpcpassword=<PASSWORD> pair of arguments. This option can be specified multiple times", false, OptionsCategory::RPC);
     AddArg("-rpcbind=<addr>[:port]", "Bind to given address to listen for JSON-RPC connections. This option is ignored unless -rpcallowip is also passed. Port is optional and overrides -rpcport. Use [host]:port notation for IPv6. This option can be specified multiple times (default: 127.0.0.1 and ::1 i.e., localhost, or if -rpcallowip has been specified, 0.0.0.0 and :: i.e., all addresses)", false, OptionsCategory::RPC);
@@ -245,82 +248,59 @@ bool NodeArgsManager::SelectNetwork(std::string& error)
     return NetworkSelection::Select(*this, error);
 }
 
-bool NodeArgsManager::ParseFeeRate(const std::string& name, CAmount defaultFee, CFeeRate& fee_rate, std::string& error) const
+CFeeRate NodeArgsManager::ParseFeeRate(const std::string& name, CAmount default_fee) const
 {
-    if (!IsArgSet("-" + name)) {
-        fee_rate = CFeeRate(defaultFee);
-        return true;
-    }
+    if (!IsArgSet("-" + name)) return CFeeRate(default_fee);
     CAmount n = 0;
-    if (!ParseMoney(GetArg("-" + name, ""), n)) {
-        error = AmountErrMsg(name.c_str(), GetArg("-" + name, ""));
-        return false;
-    }
-    fee_rate = CFeeRate(n);
-    return true;
+    if (!ParseMoney(GetArg("-" + name, ""), n)) throw OptionsError(AmountErrMsg(name.c_str(), GetArg("-" + name, "")));
+    return CFeeRate(n);
 }
 
-bool NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incrementalRelayFee, CFeeRate& min_relay_tx_fee, std::string& error) const
+CFeeRate NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incremental_relay_fee) const
 {
-    if (IsArgSet("-minrelaytxfee")) {
-        // High fee check is done when the wallet is created
-        return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE, min_relay_tx_fee, error);
-    }
-    min_relay_tx_fee = CFeeRate(DEFAULT_MIN_RELAY_TX_FEE);
-    if (incrementalRelayFee > min_relay_tx_fee) {
+    // High fee check is done when the wallet is created
+    if (IsArgSet("-minrelaytxfee")) return ParseFeeRate("minrelaytxfee", DEFAULT_MIN_RELAY_TX_FEE);
+    const CFeeRate min_relay_tx_fee(DEFAULT_MIN_RELAY_TX_FEE);
+    if (incremental_relay_fee > min_relay_tx_fee) {
         // Allow only setting incrementalRelayFee to control both
-        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incrementalRelayFee.ToString());
-        min_relay_tx_fee = incrementalRelayFee;
+        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incremental_relay_fee.ToString());
+        return incremental_relay_fee;
     }
-    return true;
+    return min_relay_tx_fee;
 }
 
-bool NodeArgsManager::ParseMaxTxFee(const CFeeRate& minRelayTxFee, CAmount& max_tx_fee, std::string& error) const
+CAmount NodeArgsManager::ParseMaxTxFee(const CFeeRate& min_relay_tx_fee) const
 {
-    if (!IsArgSet("-maxtxfee")) {
-        max_tx_fee = DEFAULT_TRANSACTION_MAXFEE;
-        return true;
-    }
-    if (!ParseMoney(GetArg("-maxtxfee", ""), max_tx_fee)) {
-        error = AmountErrMsg("maxtxfee", GetArg("-maxtxfee", ""));
-        return false;
-    }
+    if (!IsArgSet("-maxtxfee")) return DEFAULT_TRANSACTION_MAXFEE;
+    CAmount max_tx_fee = 0;
+    if (!ParseMoney(GetArg("-maxtxfee", ""), max_tx_fee)) throw OptionsError(AmountErrMsg("maxtxfee", GetArg("-maxtxfee", "")));
     // A lower limit would leave transactions stuck below the relay fee.
-    if (CFeeRate(max_tx_fee, 1000) < minRelayTxFee) {
-        error = strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
-                          GetArg("-maxtxfee", ""), minRelayTxFee.ToString());
-        return false;
+    if (CFeeRate(max_tx_fee, 1000) < min_relay_tx_fee) {
+        throw OptionsError(strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
+                                     GetArg("-maxtxfee", ""), min_relay_tx_fee.ToString()));
     }
-    return true;
+    return max_tx_fee;
 }
 
-bool NodeArgsManager::ParseMaxDatacarrierBytes(uint32_t& max_datacarrier_bytes, std::string& error) const
+uint32_t NodeArgsManager::ParseMaxDatacarrierBytes() const
 {
     const int64_t nArg = GetArg("-datacarriersize", MAX_OP_RETURN_RELAY);
-    if (nArg < 0) {
-        error = _("-datacarriersize cannot be configured with a negative value.");
-        return false;
-    }
-    if (nArg > std::numeric_limits<uint32_t>::max()) {
-        error = _("-datacarriersize must be less than 4294967296.");
-        return false;
-    }
-    max_datacarrier_bytes = static_cast<uint32_t>(nArg);
-    return true;
+    if (nArg < 0) throw OptionsError(_("-datacarriersize cannot be configured with a negative value."));
+    if (nArg > std::numeric_limits<uint32_t>::max()) throw OptionsError(_("-datacarriersize must be less than 4294967296."));
+    return static_cast<uint32_t>(nArg);
 }
 
-bool NodeArgsManager::ParseAcceptNonStdTxn(bool& accept_non_std_txn, std::string& error) const
+bool NodeArgsManager::ParseAcceptNonStdTxn() const
 {
 #ifdef DEBUG
-    accept_non_std_txn = GetBoolArg("-acceptnonstdtxn", false);
+    const bool accept_non_std_txn = GetBoolArg("-acceptnonstdtxn", false);
     if (GetChainMode() == TAPYRUS_OP_MODE::PROD && accept_non_std_txn) {
-        error = strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD));
-        return false;
+        throw OptionsError(strprintf("acceptnonstdtxn is not supported for %s chain", TAPYRUS_MODES::GetChainName(TAPYRUS_OP_MODE::PROD)));
     }
+    return accept_non_std_txn;
 #else
-    accept_non_std_txn = false;
+    return false;
 #endif
-    return true;
 }
 
 bool NodeArgsManager::ParseEnableReplacement() const
@@ -337,41 +317,36 @@ bool NodeArgsManager::ParseEnableReplacement() const
 }
 
 template <typename T>
-bool NodeArgsManager::ParseInRange(const std::string& name, int64_t defaultValue, int64_t min, int64_t max, T& value, std::string& error) const
+T NodeArgsManager::ParseInRange(const std::string& name, int64_t default_value, int64_t min, int64_t max) const
 {
-    const int64_t arg = GetArg("-" + name, defaultValue);
-    if (arg < min || arg > max) {
-        error = strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max);
-        return false;
-    }
-    value = static_cast<T>(arg);
-    return true;
+    const int64_t arg = GetArg("-" + name, default_value);
+    if (arg < min || arg > max) throw OptionsError(strprintf("-%s value %d is out of range [%d, %d]", name, arg, min, max));
+    return static_cast<T>(arg);
 }
 
-bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::string& error) const
+PolicySettings::Options NodeArgsManager::BuildPolicyOptions() const
 {
     constexpr int64_t UINT32_LIMIT{std::numeric_limits<uint32_t>::max()};
-    if (!ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE, options.incrementalRelayFee, error) ||
-        !ParseMinRelayTxFee(options.incrementalRelayFee, options.minRelayTxFee, error) ||
-        // Feerate used to define dust. Shouldn't be changed lightly as old
-        // implementations may inadvertently create non-standard transactions
-        !ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE, options.dustRelayFee, error) ||
-        !ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE, options.blockMinTxFee, error) ||
-        !ParseMaxTxFee(options.minRelayTxFee, options.maxTxFee, error) ||
-        !ParseInRange("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT, options.bytesPerSigOp, error) ||
-        !ParseMaxDatacarrierBytes(options.maxDatacarrierBytes, error) ||
-        !ParseAcceptNonStdTxn(options.acceptNonStdTxn, error) ||
-        !ParseInRange("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT, options.maxOrphanTxSize, error) ||
-        !ParseInRange("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT, options.maxStandardTxSize, error) ||
-        !ParseInRange("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize, options.minStandardTxSize, error) ||
-        !ParseInRange("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT, options.maxScriptSigSize, error) ||
-        !ParseInRange("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG, options.maxBareMultisigKeys, error) ||
-        !ParseInRange("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT, options.maxP2shSigOps, error) ||
-        !ParseInRange("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT, options.maxReplacementCandidates, error) ||
-        !ParseInRange("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT, options.orphanExpiry, error) ||
-        !ParseInRange("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT, options.maxPackageCount, error)) {
-        return false;
-    }
+    PolicySettings::Options options;
+    options.incrementalRelayFee = ParseFeeRate("incrementalrelayfee", DEFAULT_INCREMENTAL_RELAY_FEE);
+    options.minRelayTxFee = ParseMinRelayTxFee(options.incrementalRelayFee);
+    // Feerate used to define dust. Shouldn't be changed lightly as old
+    // implementations may inadvertently create non-standard transactions
+    options.dustRelayFee = ParseFeeRate("dustrelayfee", DUST_RELAY_TX_FEE);
+    options.blockMinTxFee = ParseFeeRate("blockmintxfee", DEFAULT_BLOCK_MIN_TX_FEE);
+    options.maxTxFee = ParseMaxTxFee(options.minRelayTxFee);
+    options.bytesPerSigOp = ParseInRange<uint32_t>("bytespersigop", DEFAULT_BYTES_PER_SIGOP, 1, UINT32_LIMIT);
+    options.maxDatacarrierBytes = ParseMaxDatacarrierBytes();
+    options.acceptNonStdTxn = ParseAcceptNonStdTxn();
+    options.maxOrphanTxSize = ParseInRange<uint32_t>("maxorphantxsize", DEFAULT_MAX_ORPHAN_TX_SIZE, 0, UINT32_LIMIT);
+    options.maxStandardTxSize = ParseInRange<uint32_t>("maxstandardtxsize", DEFAULT_MAX_STANDARD_TX_SIZE, 1, UINT32_LIMIT);
+    options.minStandardTxSize = ParseInRange<uint32_t>("minstandardtxsize", DEFAULT_MIN_STANDARD_TX_SIZE, 0, options.maxStandardTxSize);
+    options.maxScriptSigSize = ParseInRange<uint32_t>("maxscriptsigsize", DEFAULT_MAX_SCRIPTSIG_SIZE, 0, UINT32_LIMIT);
+    options.maxBareMultisigKeys = ParseInRange<uint32_t>("maxbaremultisigkeys", DEFAULT_MAX_BAREMULTISIG_KEYS, 1, ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG);
+    options.maxP2shSigOps = ParseInRange<uint32_t>("maxp2shsigops", DEFAULT_MAX_P2SH_SIGOPS, 0, UINT32_LIMIT);
+    options.maxReplacementCandidates = ParseInRange<uint32_t>("maxreplacementcandidates", DEFAULT_MAX_REPLACEMENT_CANDIDATES, 0, UINT32_LIMIT);
+    options.orphanExpiry = ParseInRange<int64_t>("orphanexpiry", DEFAULT_ORPHAN_TX_EXPIRE_TIME, ORPHAN_TX_EXPIRE_INTERVAL, UINT32_LIMIT);
+    options.maxPackageCount = ParseInRange<uint32_t>("maxpackagecount", DEFAULT_MAX_PACKAGE_COUNT, 1, UINT32_LIMIT);
     options.acceptDatacarrier = GetBoolArg("-datacarrier", options.acceptDatacarrier);
     options.acceptMultipleDatacarrier = GetBoolArg("-datacarriermultiple", options.acceptMultipleDatacarrier);
     options.enableReplacement = ParseEnableReplacement();
@@ -391,7 +366,7 @@ bool NodeArgsManager::BuildPolicyOptions(PolicySettings::Options& options, std::
         options.blockFeatures = static_cast<int32_t>(GetArg("-blockfeatures", ConsensusConstants::TAPYRUS_BLOCK_FEATURES));
     }
     options.printPriority = GetBoolArg("-printpriority", options.printPriority);
-    return true;
+    return options;
 }
 
 CacheSettings::Options NodeArgsManager::BuildCacheOptions() const
@@ -416,17 +391,16 @@ int32_t NodeArgsManager::ParseScriptCheckThreads() const
     return static_cast<int32_t>(threads);
 }
 
-ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_consistency_checks, uint64_t coin_cache_usage) const
+ChainstateManager::Options NodeArgsManager::BuildChainstateOptions() const
 {
     ChainstateManager::Options options;
     options.fReindexChainState = GetBoolArg("-reindex-chainstate", options.fReindexChainState);
-    options.fReloadXField = GetBoolArg("-reloadxfield", options.fReloadXField);
-    options.fCheckBlockIndex = GetBoolArg("-checkblockindex", default_consistency_checks);
+    options.fCheckBlockIndex = GetBoolArg("-checkblockindex", Params().DefaultConsistencyChecks());
     options.fCheckpointsEnabled = GetBoolArg("-checkpoints", options.fCheckpointsEnabled);
     options.hashAssumeValid = uint256S(GetArg("-assumevalid", ""));
     options.nMaxTipAge = GetArg("-maxtipage", options.nMaxTipAge);
     options.nScriptCheckThreads = ParseScriptCheckThreads();
-    options.nCoinCacheUsage = coin_cache_usage;
+    options.nCoinCacheUsage = CacheSettings(*this).nCoinCacheUsage;
     options.nStopAtHeight = GetArg("-stopatheight", options.nStopAtHeight);
     options.nCheckBlocks = GetArg("-checkblocks", options.nCheckBlocks);
     options.nCheckLevel = GetArg("-checklevel", options.nCheckLevel);
@@ -436,52 +410,48 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_
     return options;
 }
 
-bool NodeArgsManager::ParsePruneTarget(uint64_t& prune_target, std::string& error) const
+uint64_t NodeArgsManager::ParsePruneTarget() const
 {
     // block pruning; get the amount of disk space (in MiB) to allot for block & undo files
     const int64_t nPruneArg = GetArg("-prune", 0);
-    if (nPruneArg < 0) {
-        error = _("Prune cannot be configured with a negative value.");
-        return false;
-    }
+    if (nPruneArg < 0) throw OptionsError(_("Prune cannot be configured with a negative value."));
     if (nPruneArg == 1) {  // manual pruning: -prune=1
         LogPrintf("Block pruning enabled.  Use RPC call pruneblockchain(height) to manually prune block and undo files.\n");
-        prune_target = std::numeric_limits<uint64_t>::max();
-        return true;
+        return std::numeric_limits<uint64_t>::max();
     }
-    prune_target = static_cast<uint64_t>(nPruneArg) * 1024 * 1024;
+    const uint64_t prune_target = static_cast<uint64_t>(nPruneArg) * 1024 * 1024;
     if (prune_target) {
         if (prune_target < BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES) {
-            error = strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024);
-            return false;
+            throw OptionsError(strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024));
         }
         LogPrintf("Prune configured to target %uMiB on disk for block and undo files.\n", prune_target / 1024 / 1024);
     }
-    return true;
+    return prune_target;
 }
 
-bool NodeArgsManager::BuildBlockFileOptions(uint32_t prune_after_height, BlockFileManager::Options& options, std::string& error) const
+BlockFileManager::Options NodeArgsManager::BuildBlockFileOptions() const
 {
-    if (!ParsePruneTarget(options.nPruneTarget, error)) return false;
+    BlockFileManager::Options options;
+    options.nPruneTarget = ParsePruneTarget();
     options.fPruneMode = options.nPruneTarget != 0;
-    options.nPruneAfterHeight = prune_after_height;
+    options.nPruneAfterHeight = Params().PruneAfterHeight();
     options.blocksDir = FederationParams().Paths().BlocksDir();
     options.dataDir = FederationParams().Paths().NetDataDir();
-    return true;
+    return options;
 }
 
-bool NodeArgsManager::BuildMempoolOptions(bool default_consistency_checks, CTxMemPool::Options& options, std::string& error) const
+CTxMemPool::Options NodeArgsManager::BuildMempoolOptions() const
 {
-    options.check_ratio = std::min<int32_t>(std::max<int32_t>(GetArg("-checkmempool", default_consistency_checks ? 1 : 0), 0), 1000000);
+    CTxMemPool::Options options;
+    options.check_ratio = std::min<int32_t>(std::max<int32_t>(GetArg("-checkmempool", Params().DefaultConsistencyChecks() ? 1 : 0), 0), 1000000);
     options.expiry = GetArg("-mempoolexpiry", DEFAULT_MEMPOOL_EXPIRY) * 60 * 60;
     const int64_t nMempoolSizeMax = GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000;
     const int64_t nMempoolSizeMin = GetArg("-limitdescendantsize", DEFAULT_DESCENDANT_SIZE_LIMIT) * 1000 * 40;
     if (nMempoolSizeMax < 0 || nMempoolSizeMax < nMempoolSizeMin) {
-        error = strprintf(_("-maxmempool must be at least %d MB"), std::ceil(nMempoolSizeMin / 1000000.0));
-        return false;
+        throw OptionsError(strprintf(_("-maxmempool must be at least %d MB"), std::ceil(nMempoolSizeMin / 1000000.0)));
     }
     options.max_size = nMempoolSizeMax;
-    return true;
+    return options;
 }
 
 void NodeArgsManager::InterpretParameters()
@@ -626,6 +596,9 @@ bool NodeArgsManager::CheckParameters(std::string& error) const
     if (IsArgSet("-blockminsize"))
         InitWarning("Unsupported argument -blockminsize ignored.");
 
+    if (GetBoolArg("-reloadxfield", false))
+        InitWarning(_("Deprecated argument -reloadxfield ignored: the xfield changes are rebuilt from the block headers at every start-up."));
+
     if (!GetBoolArg("-dnsseed", true) && IsArgSet("-addseeder")) {
         error = "DNS seeding is disabled. But DNS seeders are configured in -addseeder.";
         return false;
@@ -768,9 +741,7 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     if (options.connect_timeout <= 0)
         options.connect_timeout = DEFAULT_CONNECT_TIMEOUT;
 
-    if (!ParseInRange("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max(), options.listen_port, error)) {
-        return false;
-    }
+    options.listen_port = ParseInRange<uint16_t>("port", Params().GetDefaultPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAddr : GetArgs("-externalip")) {
         CService addrLocal;
         if (Lookup(strAddr.c_str(), addrLocal, options.listen_port, options.name_lookup) && addrLocal.IsValid()) {
@@ -955,29 +926,28 @@ std::string NodeArgsManager::ResolveErrMsg(const char* const optname, const std:
     return strprintf(_("Cannot resolve -%s address: '%s'"), optname, strBind);
 }
 
-bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) const
+NodeArgsManager::RPCOptions NodeArgsManager::BuildRPCOptions() const
 {
+    RPCOptions options;
     options.server = GetBoolArg("-server", options.server);
-    options.rest = GetBoolArg("-rest", options.rest);
     // The GUI's RPC console runs RPCs without the server.
     options.rpc.deprecated_rpcs = GetArgs("-deprecatedrpc");
-    // The rest only matters, and is only checked, when the server runs.
-    if (!options.server) return true;
+    return options;
+}
 
-    if (GetBoolArg("-rpcssl", false)) {
-        error = "SSL mode for RPC (-rpcssl) is no longer supported.";
-        return false;
-    }
+HTTPServerManager::Options NodeArgsManager::BuildHTTPServerOptions() const
+{
+    if (GetBoolArg("-rpcssl", false)) throw OptionsError("SSL mode for RPC (-rpcssl) is no longer supported.");
+    HTTPServerManager::Options options;
+    options.rest = GetBoolArg("-rest", options.rest);
+
     HTTPServerOptions& http = options.http;
-    if (!ParseInRange("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max(), http.port, error)) {
-        return false;
-    }
+    http.port = ParseInRange<uint16_t>("rpcport", Params().GetRPCPort(), 1, std::numeric_limits<uint16_t>::max());
     for (const std::string& strAllow : GetArgs("-rpcallowip")) {
         CSubNet subnet;
         LookupSubNet(strAllow.c_str(), subnet);
         if (!subnet.IsValid()) {
-            error = strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow);
-            return false;
+            throw OptionsError(strprintf("Invalid -rpcallowip subnet specification: %s. Valid are a single IP (e.g. 1.2.3.4), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24).", strAllow));
         }
         http.allow_subnets.push_back(subnet);
     }
@@ -992,7 +962,7 @@ bool NodeArgsManager::BuildRPCOptions(RPCOptions& options, std::string& error) c
     http_rpc.auth = GetArgs("-rpcauth");
     http_rpc.whitelist = GetArgs("-rpcwhitelist");
     http_rpc.whitelist_default = GetBoolArg("-rpcwhitelistdefault", IsArgSet("-rpcwhitelist"));
-    return true;
+    return options;
 }
 
 CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
@@ -1078,10 +1048,27 @@ NodeArgsManager::StartupOptions NodeArgsManager::BuildStartupOptions() const
     }
     options.reindex = GetBoolArg("-reindex", options.reindex);
     options.txindex = GetBoolArg("-txindex", options.txindex);
+    options.block_notify = GetArg("-blocknotify", options.block_notify);
+    return options;
+}
+
+BlockImporter::Options NodeArgsManager::BuildBlockImportOptions() const
+{
+    BlockImporter::Options options;
     for (const std::string& file : GetArgs("-loadblock")) {
         options.load_blocks.push_back(file);
     }
-    options.stop_after_block_import = GetBoolArg("-stopafterblockimport", options.stop_after_block_import);
-    options.block_notify = GetArg("-blocknotify", options.block_notify);
+    options.stop_after_import = GetBoolArg("-stopafterblockimport", options.stop_after_import);
+    options.persist_mempool = GetBoolArg("-persistmempool", options.persist_mempool);
+    options.bootstrap_file = FederationParams().Paths().BootstrapFile();
+    options.bootstrap_old_file = FederationParams().Paths().BootstrapOldFile();
+    return options;
+}
+
+ChainServicesManager::Options NodeArgsManager::BuildChainServicesOptions() const
+{
+    ChainServicesManager::Options options;
+    options.txindex = GetBoolArg("-txindex", options.txindex);
+    options.txindex_cache_size = static_cast<uint64_t>(CacheSettings(*this).nTxIndexCache);
     return options;
 }

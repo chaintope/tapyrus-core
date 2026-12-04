@@ -14,7 +14,6 @@
 #include <blockfilemanager.h>
 #include <blockindex.h>
 #include <cachesettings.h>
-#include <diskblockpos.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
 #include <debuglogfile.h>
@@ -26,9 +25,6 @@
 #include <genesisfile.h>
 #include <consensus/validation.h>
 #include <fs.h>
-#include <httpserver.h>
-#include <httprpc.h>
-#include <index/txindex.h>
 #include <key.h>
 #include <notificationhub.h>
 #include <validation.h>
@@ -51,6 +47,9 @@
 #include <script/standard.h>
 #include <script/sigcache.h>
 #include <scheduler.h>
+#include <chainservicesmanager.h>
+#include <httpservermanager.h>
+#include <signalsmanager.h>
 #include <shutdown.h>
 #include <txdb.h>
 #include <issuedcolorids.h>
@@ -64,9 +63,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <tapyrusmodes.h>
-#include <xfieldhistory.h>
-#include <xfieldhistorymap.h>
-#include <tempxfieldhistory.h>
+#include <xfieldindex.h>
 #include <verifydb.h>
 #include <file_io.h>
 
@@ -85,8 +82,6 @@
 #include <zmq/zmqnotificationinterface.h>
 #include <zmq/zmqrpc.h>
 #endif
-
-bool fFeeEstimatesInitialized = false;
 
 // Set once by InitLogging(), before the signal handlers are installed; null with -nodebuglogfile.
 static DebugLogFile* g_debug_log_file = nullptr;
@@ -160,21 +155,14 @@ const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
 
 static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
-static CScheduler scheduler;
-
 void Interrupt(NodeContext& node)
 {
-    InterruptHTTPServer();
-    InterruptHTTPRPC();
-    InterruptRPC();
-    InterruptREST();
+    if (node.http_server) node.http_server->Interrupt();
     InterruptTorControl();
     InterruptMapPort();
     if (node.connman)
         node.connman->Interrupt();
-    if (g_txindex) {
-        g_txindex->Interrupt();
-    }
+    if (node.chain_services) node.chain_services->Interrupt();
 }
 
 void Shutdown(NodeContext& node)
@@ -192,46 +180,40 @@ void Shutdown(NodeContext& node)
     RenameThread("tapyrus-shutoff");
     if (node.mempool) node.mempool->AddTransactionsUpdated(1);
 
-    StopHTTPRPC();
-    StopREST();
-    StopRPC();
-    StopHTTPServer();
+    if (node.http_server) {
+        node.http_server->Stop();
+    } else {
+        // The GUI console runs RPCs without a server; its timers, such as walletpassphrase's relock, go here.
+        StopRPC();
+    }
     g_wallet_init_interface.Flush();
     StopMapPort();
 
     // Because these depend on each-other, we make sure that neither can be
     // using the other before destroying them.
-    if (node.peerman) UnregisterValidationInterface(node.peerman.get());
+    if (node.peerman) node.peerman->Stop();
     if (node.connman) node.connman->Stop();
-    if (g_txindex) g_txindex->Stop();
+    // After everything has been shut down, but before things get flushed, stop the
+    // transaction index and the block import thread, then the scheduler they may wait on.
+    if (node.chain_services) node.chain_services->Stop();
+    if (node.signals) node.signals->Stop();
 
     StopTorControl();
-
-    // After everything has been shut down, but before things get flushed,
-    //stop scheduler and load block threads.
-    scheduler.stop();
 
     // After the threads that potentially access these pointers have been stopped,
     // destruct and reset all to nullptr.
     node.peerman.reset();
+    // Read before the import that loaded the mempool goes.
+    const bool mempool_loaded{node.chain_services && node.chain_services->IsMempoolLoaded()};
+    // Closes the transaction index's database.
+    node.chain_services.reset();
     node.connman.reset();
-    g_txindex.reset();
 
-    if (node.mempool && node.mempool_loaded && node.policy && node.policy->persistMempool) {
+    if (node.mempool && mempool_loaded && node.policy && node.policy->persistMempool) {
         DumpMempool(*node.mempool);
     }
 
-    if (fFeeEstimatesInitialized)
-    {
-        node.fee_estimator->FlushUnconfirmed();
-        fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
-        CAutoFile est_fileout(fsbridge::fopen(est_path, "wb"), SER_DISK, CLIENT_VERSION);
-        if (!est_fileout.IsNull())
-            node.fee_estimator->Write(est_fileout);
-        else
-            LogPrintf("%s: Failed to write fee estimates to %s\n", __func__, est_path.string());
-        fFeeEstimatesInitialized = false;
-    }
+    if (node.fee_estimator) node.fee_estimator->Flush();
 
     // FlushStateToDisk generates a ChainStateFlushed callback, which we should avoid missing
     bool fCanFlush = false;
@@ -245,7 +227,7 @@ void Shutdown(NodeContext& node)
 
     // After there are no more peers/RPC left to give us new data which may generate
     // CValidationInterface callbacks, flush them...
-    GetMainSignals().FlushBackgroundCallbacks();
+    if (node.signals) node.signals->ValidationSignals().FlushBackgroundCallbacks();
     // Delivers the events just flushed to the wallet thread while the chainstate still exists.
     g_wallet_init_interface.Stop();
 
@@ -272,11 +254,8 @@ void Shutdown(NodeContext& node)
     }
 
 #if ENABLE_ZMQ
-    if (g_zmq_notification_interface) {
-        UnregisterValidationInterface(g_zmq_notification_interface);
-        delete g_zmq_notification_interface;
-        g_zmq_notification_interface = nullptr;
-    }
+    // Its destructor unsubscribes it.
+    node.zmq.reset();
 #endif
 
 #ifndef WIN32
@@ -286,9 +265,12 @@ void Shutdown(NodeContext& node)
         LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
     }
 #endif
-    UnregisterAllValidationInterfaces();
-    GetMainSignals().UnregisterBackgroundSignalScheduler();
-    if (node.mempool) GetMainSignals().UnregisterWithMempoolSignals(*node.mempool);
+    if (node.signals) {
+        CMainSignals& signals = node.signals->ValidationSignals();
+        signals.UnregisterAllValidationInterfaces();
+        signals.UnregisterBackgroundSignalScheduler();
+        if (node.mempool) signals.UnregisterWithMempoolSignals(*node.mempool);
+    }
     node.mempool_fee_listener.reset();
     g_wallet_init_interface.Close();
     // The chain interface reads the NodeContext, which the caller destroys after this.
@@ -405,119 +387,6 @@ static void BlockNotifyGenesisWait(bool, const CBlockIndex *pBlockIndex, double)
     }
 }
 
-struct CImportingNow
-{
-    explicit CImportingNow(BlockFileManager& block_files) : m_block_files(block_files) {
-        assert(m_block_files.IsImporting() == false);
-        m_block_files.SetImporting(true);
-    }
-
-    ~CImportingNow() {
-        assert(m_block_files.IsImporting() == true);
-        m_block_files.SetImporting(false);
-    }
-
-    BlockFileManager& m_block_files;
-};
-
-
-static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, bool stop_after_block_import)
-{
-    ChainstateManager& chainman = *node.chainman;
-    BlockIndexMap& blockIndex = chainman.BlockIndex();
-    RenameThread("tapyrus-loadblk");
-    ScheduleBatchPriority();
-    CTempXFieldHistory tempXFieldHistory(chainman.XFieldHistory());
-
-    {
-    CImportingNow imp{chainman.GetBlockFileManager()};
-    std::vector<XFieldAggpubkey> xFieldList;
-
-    // -reindex
-    BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    if (chainman.ShouldWipeBlockTree()) {
-        // To avoid ending up in a situation without genesis block, initialize it:
-        chainman.ActiveChainstate().LoadGenesisBlock();
-
-        int nFile = 0;
-        while (true) {
-            CDiskBlockPos pos(nFile, 0);
-            if (!fs::exists(blockFileManager.GetBlockPosFilename(pos, "blk")))
-                break; // No block files left to reindex
-            FILE *file = blockFileManager.OpenBlockFile(pos, true);
-            if (!file)
-                break; // This error is logged in OpenBlockFile
-            LogPrintf("Reindexing block file blk%05u.dat...\n", (unsigned int)nFile);
-            chainman.LoadExternalBlockFile(file, &pos, &tempXFieldHistory);
-            nFile++;
-        }
-        {
-            LOCK(cs_main);
-            blockIndex.DB().WriteReindexing(false);
-        }
-        chainman.SetReindexing(false);
-        LogPrintf("Reindexing finished\n");
-    }
-
-    // hardcoded $DATADIR/bootstrap.dat
-    fs::path pathBootstrap = FederationParams().Paths().BootstrapFile();
-    if (fs::exists(pathBootstrap)) {
-        FILE *file = fsbridge::fopen(pathBootstrap, "rb");
-        if (file) {
-            fs::path pathBootstrapOld = FederationParams().Paths().BootstrapOldFile();
-            LogPrintf("Importing bootstrap.dat...\n");
-            chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
-            RenameOver(pathBootstrap, pathBootstrapOld);
-        } else {
-            LogPrintf("Warning: Could not open bootstrap file %s\n", pathBootstrap.string());
-        }
-    }
-
-    // -loadblock=
-    for (const fs::path& path : vImportFiles) {
-        FILE *file = fsbridge::fopen(path, "rb");
-        if (file) {
-            LogPrintf("Importing blocks file %s...\n", path.string());
-            chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
-        } else {
-            LogPrintf("Warning: Could not open blocks file %s\n", path.string());
-        }
-    }
-
-    // scan for better chains in the block chain database, that are not yet connected in the active best chain
-    CValidationState state;
-    if (!chainman.ActiveChainstate().ActivateBestChain(state, nullptr)) {
-        LogPrintf("Failed to connect best block (%s)\n", FormatStateMessage(state));
-        StartShutdown();
-        return;
-    }
-
-    if (chainman.GetOptions().fReloadXField) {
-        // Rebuild the persisted xfield list from the active chain only.
-        // tempXFieldHistory was populated from all processed blocks including orphans;
-        // after ActivateBestChain the chain's CXFieldHistory only contains active-chain entries.
-        CXFieldHistory& xfieldHistory = chainman.XFieldHistory();
-        for (const auto& type : XFIELDTYPES_INIT_LIST) {
-            XFieldChangeList changes = xfieldHistory.GetListCopy(type);
-            if (!changes.empty()) {
-                LOCK(cs_main);
-                blockIndex.DB().RewriteXField(changes);
-            }
-        }
-    }
-
-    if (stop_after_block_import) {
-        LogPrintf("Stopping after block import\n");
-        StartShutdown();
-        return;
-    }
-    } // End scope of CImportingNow
-    if (g_policy_settings->persistMempool) {
-        chainman.ActiveChainstate().LoadMempool();
-    }
-    node.mempool_loaded = !ShutdownRequested();
-}
-
 /** Sanity checks
  *  Ensure that Bitcoin is running in a usable environment with all
  *  necessary library support.
@@ -534,21 +403,6 @@ static bool InitSanityCheck(void)
         return false;
     }
 
-    return true;
-}
-
-static bool AppInitServers(NodeContext& node, const NodeArgsManager::RPCOptions& options)
-{
-    RPCServer::OnStarted(&OnRPCStarted);
-    RPCServer::OnStopped([&node] { OnRPCStopped(node); });
-    if (!InitHTTPServer(options.http))
-        return false;
-    StartRPC();
-    if (!StartHTTPRPC(node, options.http_rpc))
-        return false;
-    if (options.rest && !StartREST(node))
-        return false;
-    StartHTTPServer(options.http);
     return true;
 }
 
@@ -665,7 +519,6 @@ bool AppInitBasicSetup(const NodeArgsManager& args)
 
 bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 {
-    const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
 
     // also see: NodeArgsManager::InterpretParameters()
@@ -703,41 +556,28 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     }
     g_wallet_init_interface.SetOptions(wallet_options);
 
-    PolicySettings::Options policy_options;
-    if (!args.BuildPolicyOptions(policy_options, error)) {
-        return InitError(error);
-    }
-    node.policy = std::make_unique<const PolicySettings>(policy_options);
+    node.policy = std::make_unique<const PolicySettings>(args);
     g_policy_settings = node.policy.get();
     // Also the raw-transaction RPCs' limit, so warned about with or without a wallet.
     if (node.policy->maxTxFee > HIGH_MAX_TX_FEE) {
         InitWarning(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
     }
 
-    node.cache = std::make_unique<const CacheSettings>(args.BuildCacheOptions());
-    node.chainman = std::make_unique<ChainstateManager>();
+    node.cache = std::make_unique<const CacheSettings>(args);
+    node.signals = std::make_unique<SignalsManager>();
+    node.chainman = std::make_unique<ChainstateManager>(args, node.signals->ValidationSignals());
     ChainstateManager& chainman = *node.chainman;
-    chainman.InitOptions(args.BuildChainstateOptions(chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
     node.notifications.Subscribe(FatalErrorDialog::Instance());
     node.notifications.Subscribe(NodeShutdown::Instance());
     chainman.SetNotifications(&node.notifications);
-    const uint256& hashAssumeValid = chainman.GetOptions().hashAssumeValid;
+    const uint256& hashAssumeValid = chainman.AssumeValidBlock();
     if (!hashAssumeValid.IsNull())
         LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
     else
         LogPrintf("Validating signatures for all blocks.\n");
-    BlockFileManager::Options block_file_options;
-    if (!args.BuildBlockFileOptions(Params().PruneAfterHeight(), block_file_options, error)) {
-        return InitError(error);
-    }
-    chainman.InitBlockFileManager(block_file_options);
-    node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-    // Checkmempool and checkblockindex default to true in dev mode
-    CTxMemPool::Options mempool_options;
-    if (!args.BuildMempoolOptions(chainparams.DefaultConsistencyChecks(), mempool_options, error)) {
-        return InitError(error);
-    }
-    node.mempool = std::make_unique<CTxMemPool>(mempool_options);
+    chainman.InitBlockFileManager(args);
+    node.fee_estimator = std::make_unique<CBlockPolicyEstimator>(FederationParams().Paths().FeeEstimatesFile());
+    node.mempool = std::make_unique<CTxMemPool>(args);
     chainman.InitializeChainstate(*node.mempool);
 
     // Option to startup with mocktime set (used for regression testing):
@@ -836,7 +676,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     //Read genesis block from file now - we are sure that data dir exists.
     try {
         chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), FederationParams().Mode(), FederationParams().NetworkId()));
-        chainman.InitXFieldHistory();
+        chainman.InitXFieldIndex();
     } catch (const std::exception& e) {
         return InitError(e.what());
     }
@@ -860,15 +700,15 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         chainman.ValidationCaches().Resize(node.cache->nValidationCacheBytes);
     }
 
-    const int32_t nScriptCheckThreads = chainman.GetOptions().nScriptCheckThreads;
+    const int32_t nScriptCheckThreads = chainman.ScriptCheckThreads();
     LogPrintf("Using %u threads for script verification\n", nScriptCheckThreads);
     if (nScriptCheckThreads) {
         chainman.StartScriptCheckWorkerThreads();
     }
 
-    // Start the lightweight task scheduler thread
-    CScheduler::Function serviceLoop = std::bind(&CScheduler::serviceQueue, &scheduler);
-    scheduler.m_service_thread = std::thread(&TraceThread, "scheduler", serviceLoop);
+    // Start the lightweight task scheduler thread, which delivers the validation signals.
+    node.signals->Start();
+    CScheduler& scheduler = node.signals->Scheduler();
 
     // Gather some entropy once per minute.
     scheduler.scheduleEvery([]{
@@ -877,14 +717,13 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     if (logging_options.rate_limit) {
         LogInstance().SetRateLimiting(BCLog::LogRateLimiter::Create(
-            [](std::function<void()> func, std::chrono::milliseconds window) { scheduler.scheduleEvery(std::move(func), window.count()); },
+            [&scheduler](std::function<void()> func, std::chrono::milliseconds window) { scheduler.scheduleEvery(std::move(func), window.count()); },
             BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
     } else {
         LogPrintf("Log rate limiting disabled\n");
     }
 
-    GetMainSignals().RegisterBackgroundSignalScheduler(scheduler);
-    GetMainSignals().RegisterWithMempoolSignals(*node.mempool);
+    node.signals->ValidationSignals().RegisterWithMempoolSignals(*node.mempool);
     node.mempool_fee_listener = std::make_unique<MempoolFeeListener>(*node.mempool, *node.fee_estimator);
 
     /* Register RPC commands regardless of -server setting so they will be
@@ -901,16 +740,15 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
      * that the server is there and will be ready later).  Warmup mode will
      * be disabled when initialisation is finished.
      */
-    NodeArgsManager::RPCOptions rpc_options;
-    std::string rpc_error;
-    if (!args.BuildRPCOptions(rpc_options, rpc_error)) {
-        return InitError(rpc_error);
-    }
+    const NodeArgsManager::RPCOptions rpc_options = args.BuildRPCOptions();
     SetRPCServerOptions(rpc_options.rpc);
     if (rpc_options.server)
     {
         uiInterface.InitMessage.connect(SetRPCWarmupStatus);
-        if (!AppInitServers(node, rpc_options))
+        RPCServer::OnStarted(&OnRPCStarted);
+        RPCServer::OnStopped([&node] { OnRPCStopped(node); });
+        node.http_server = std::make_unique<HTTPServerManager>(args, node);
+        if (!node.http_server->Start())
             return InitError(_("Unable to start HTTP server. See debug log for details."));
     }
 
@@ -933,8 +771,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         return InitError(net_error);
     }
 
-    node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, scheduler, node.notifications));
-    RegisterValidationInterface(node.peerman.get());
+    node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
+    node.peerman->Start();
 
     strSubVersion = net_options.sub_version;
     if (net_options.peer_bloom_filters)
@@ -977,12 +815,9 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
 #if ENABLE_ZMQ
-    g_zmq_notification_interface = CZMQNotificationInterface::Create(args.BuildZMQOptions(),
+    node.zmq = CZMQNotificationInterface::Create(args, node.signals->ValidationSignals(),
         [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
-
-    if (g_zmq_notification_interface) {
-        RegisterValidationInterface(g_zmq_notification_interface);
-    }
+    if (node.zmq) node.zmq->Start();
 #endif
     // ********************************************************* Step 7: load block chain
 
@@ -1002,7 +837,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     bool fLoaded = false;
     while (!fLoaded && !ShutdownRequested()) {
         // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
-        const bool wipeBlockTree = chainman.ShouldWipeBlockTree();
+        const bool wipeBlockTree = chainman.IsReindexing();
         std::string strLoadError;
 
         uiInterface.InitMessage(_("Loading block index..."));
@@ -1017,12 +852,12 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // Close the previous loop's block tree database; opening one that
                 // wipes deletes the existing files, which fails while they are open.
                 blockIndex.CloseDB();
-                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.GetOptions().db_options);
+                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.DatabaseOptions());
 
                 if (wipeBlockTree) {
                     blockIndex.DB().WriteReindexing(true);
                     //If we're reindexing in prune mode, wipe away unusable block files and all undo data files
-                    if (blockFileManager.GetOptions().fPruneMode)
+                    if (blockFileManager.IsPruneMode())
                         blockFileManager.CleanupBlockRevFiles();
                 }
 
@@ -1045,7 +880,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
                 // Check for changed -prune state.  What we are concerned about is a user who has pruned blocks
                 // in the past, but is now trying to run unpruned.
-                if (chainman.HavePruned() && !blockFileManager.GetOptions().fPruneMode) {
+                if (chainman.HavePruned() && !blockFileManager.IsPruneMode()) {
                     strLoadError = _("You need to rebuild the database using -reindex to go back to unpruned mode.  This will redownload the entire blockchain");
                     break;
                 }
@@ -1053,20 +888,16 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // At this point blocktree args are consistent with what's on disk.
                 // If we're not mid-reindex (based on disk + args), add a genesis block on disk
                 // (otherwise we use the one already on disk).
-                // This is called again in ThreadImport after the reindex completes.
+                // This is called again by the block import after the reindex completes.
                 if (!chainman.IsReindexing() && !chainman.ActiveChainstate().LoadGenesisBlock()) {
                     strLoadError = _("Error initializing block database");
                     break;
-                } else {
-                    // Initialize xfieldHistory here as it is not initialized
-                    // when genesis block is loaded from the file during reindex
-                    chainman.InitXFieldHistory();
                 }
 
                 // At this point we're either in reindex or we've loaded a useful
                 // block tree into the block index!
 
-                chainman.ActiveChainstate().InitCoinsDB(cache.nCoinDBCache, false, wipeBlockTree || chainman.GetOptions().fReindexChainState);
+                chainman.ActiveChainstate().InitCoinsDB(cache.nCoinDBCache, false, wipeBlockTree || chainman.IsReindexingChainState());
 
                 // Reset the issued colorIds before ReplayBlocks so that DisconnectBlock
                 // inside the replay can stage erases that CommitToBatch writes atomically
@@ -1089,7 +920,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                 // The on-disk coinsdb is now in a good state, create the cache
                 chainman.ActiveChainstate().InitCoinsCache();
 
-                bool is_coinsview_empty = wipeBlockTree || chainman.GetOptions().fReindexChainState || chainman.ActiveChainstate().CoinsTip().GetBestBlock().IsNull();
+                bool is_coinsview_empty = wipeBlockTree || chainman.IsReindexingChainState() || chainman.ActiveChainstate().CoinsTip().GetBestBlock().IsNull();
                 if (!is_coinsview_empty) {
                     // LoadChainTip sets the active chain based on the coins tip's best block
                     if (!chainman.ActiveChainstate().LoadChainTip()) {
@@ -1109,18 +940,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         break;
                     }
                 }
-                // Step 7a: Load Xfield data from db
-                CXFieldHistory& xFieldHistory = chainman.XFieldHistory();
-                for(auto x : XFIELDTYPES_INIT_LIST)
-                {
-                    const char key = xFieldHistory.DBKey(x);
-                    XFieldChangeListWrapper xFieldListDB(key);
-                    blockIndex.DB().ReadXField(key, xFieldListDB);
-                    for(auto &XFieldDB:xFieldListDB)
-                        xFieldHistory.Add(x, XFieldDB);
-                }
-
-                // Step 7b: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
+                // Step 7a: Load issued NON_REISSUABLE/NFT colorId set from the chainstate DB.
                 // The set lives in the same LevelDB as the UTXO state, so it is automatically
                 // wiped by -reindex or -reindex-chainstate (both construct CCoinsViewDB with
                 // fWipe=true).  ConnectBlock then rebuilds both stores as blocks are reconnected.
@@ -1136,7 +956,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
                 if (!is_coinsview_empty) {
                     uiInterface.InitMessage(_("Verifying blocks..."));
-                    if (chainman.HavePruned() && int64_t{chainman.GetOptions().nCheckBlocks} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
+                    if (chainman.HavePruned() && int64_t{chainman.CheckBlocks()} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
                         LogPrintf("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
                             BlockFileManager::MIN_BLOCKS_TO_KEEP);
                     }
@@ -1150,8 +970,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         break;
                     }
 
-                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.GetOptions().nCheckLevel,
-                                  chainman.GetOptions().nCheckBlocks)) {
+                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.CheckLevel(),
+                                  chainman.CheckBlocks())) {
                         strLoadError = _("Corrupted block database detected");
                         break;
                     }
@@ -1195,24 +1015,16 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     }
 
     // The block size limit that caps -maxstandardtxsize is known only now. With -reindex the
-    // xfield history holds only the genesis entries here, so this checks the genesis limit.
-    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.RulesLatest().MaxBlockSize());
+    // tip is still genesis here, so this checks the genesis limit.
+    const std::string standardSizeError = node.policy->CheckMinStandardTxSize(chainman.XFieldIndex().GetCurrentMaxBlockSize());
     if (!standardSizeError.empty()) {
         return InitError(standardSizeError);
     }
 
-    fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
-    CAutoFile est_filein(fsbridge::fopen(est_path, "rb"), SER_DISK, CLIENT_VERSION);
-    // Allowed to fail as this file IS missing on first startup.
-    if (!est_filein.IsNull())
-        node.fee_estimator->Read(est_filein);
-    fFeeEstimatesInitialized = true;
+    node.fee_estimator->Load();
 
-    // ********************************************************* Step 8: start indexers
-    if (startup.txindex) {
-        g_txindex = MakeUnique<TxIndex>(chainman, node.notifications, cache.nTxIndexCache, false, chainman.IsReindexing());
-        g_txindex->Start();
-    }
+    // ********************************************************* Step 8: open the indexes, which start with the block import
+    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
 
     // ********************************************************* Step 9: load wallet
     if (!g_wallet_init_interface.Open()) return false;
@@ -1221,7 +1033,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     // if pruning, unset the service bit and perform the initial blockstore prune
     // after any wallet rescanning has taken place.
-    if (blockFileManager.GetOptions().fPruneMode) {
+    if (blockFileManager.IsPruneMode()) {
         LogPrintf("Unsetting NODE_NETWORK on prune mode\n");
         nLocalServices = ServiceFlags(nLocalServices & ~NODE_NETWORK);
         if (!chainman.IsReindexing()) {
@@ -1249,13 +1061,13 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         });
     }
 
-    scheduler.m_load_block = std::thread(std::bind(&ThreadImport, std::ref(node), startup.load_blocks, startup.stop_after_block_import));
+    node.chain_services->Start();
 
     // Wait for genesis block to be processed
     {
         WaitableLock lock(cs_GenesisWait);
         // We previously could hang here if StartShutdown() is called prior to
-        // ThreadImport getting started, so instead we just wait on a timer to
+        // the block import getting started, so instead we just wait on a timer to
         // check ShutdownRequested() regularly.
         while (!fHaveGenesis && !ShutdownRequested()) {
             condvar_GenesisWait.wait_for(lock, std::chrono::milliseconds(500));
@@ -1300,7 +1112,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
         StartTorControl(*net_options.tor_control);
     }
 
-    if (!connman.Start(scheduler, connOptions)) {
+    if (!connman.Start(node.signals->Scheduler(), connOptions)) {
         return false;
     }
 

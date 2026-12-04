@@ -3,7 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 // Each reject path of the consensus rules, driven directly: the stateless rules
-// in tapyrus_consensus with HeightDerivedConsensusRules built from plain values, and the
+// in tapyrus_consensus with BlockVerificationRules built from plain values, and the
 // Contextual consensus rules with a hand-built chain and coins view.
 
 #include <blockindex.h>
@@ -15,7 +15,7 @@
 #include <consensus/tx_check.h>
 #include <consensus/validation.h>
 #include <consensusconstants.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <key.h>
 #include <primitives/block.h>
 #include <pubkey.h>
@@ -23,8 +23,6 @@
 #include <test/test_keys_helper.h>
 #include <test/test_tapyrus.h>
 #include <script/standard.h>
-#include <tempxfieldhistory.h>
-#include <xfieldhistory.h>
 
 #include <array>
 #include <optional>
@@ -40,9 +38,9 @@ static CKey AggregateKey()
     return key;
 }
 
-static HeightDerivedConsensusRules ConsensusAtHeight(uint32_t maxBlockSize = ConsensusConstants::MAX_BLOCK_SIZE)
+static BlockVerificationRules ConsensusAtHeight(uint32_t maxBlockSize = ConsensusConstants::MAX_BLOCK_SIZE)
 {
-    return HeightDerivedConsensusRules(1, maxBlockSize, AggregateKey().GetPubKey(), SCRIPT_VERIFY_NONE);
+    return BlockVerificationRules(1, maxBlockSize, AggregateKey().GetPubKey(), SCRIPT_VERIFY_NONE);
 }
 
 static std::string Reason(const CValidationState& state) { return state.GetRejectReason(); }
@@ -182,13 +180,10 @@ BOOST_AUTO_TEST_CASE(check_block_header_rejects)
 
     CKey otherKey;
     otherKey.MakeNewKey(true);
-    const HeightDerivedConsensusRules otherConsensus(7, ConsensusConstants::MAX_BLOCK_SIZE, otherKey.GetPubKey(), SCRIPT_VERIFY_NONE);
+    const BlockVerificationRules otherConsensus(7, ConsensusConstants::MAX_BLOCK_SIZE, otherKey.GetPubKey(), SCRIPT_VERIFY_NONE);
     BOOST_CHECK(!CheckBlockHeader(block, (state = CValidationState()), otherConsensus));
     BOOST_CHECK_EQUAL(Reason(state), "bad-proof");
     BOOST_CHECK_EQUAL(state.GetDebugMessage(), "Proof verification failed at height [7]");
-    const HeightDerivedConsensusRules unknownHeight(std::nullopt, ConsensusConstants::MAX_BLOCK_SIZE, otherKey.GetPubKey(), SCRIPT_VERIFY_NONE);
-    BOOST_CHECK(!CheckBlockHeader(block, (state = CValidationState()), unknownHeight));
-    BOOST_CHECK_EQUAL(state.GetDebugMessage(), "Proof verification failed at height [unknown]");
 }
 
 BOOST_AUTO_TEST_CASE(check_block_rejects)
@@ -399,32 +394,9 @@ BOOST_AUTO_TEST_CASE(sigop_counts)
     BOOST_CHECK_EQUAL(ContextualConsensusRules::GetTransactionSigOps(CTransaction(coinbase), coins, SCRIPT_VERIFY_NONE), 1U);
 }
 
-BOOST_AUTO_TEST_CASE(height_derived_rules)
+// The script flags a block is verified with follow the soft forks registered on the network.
+BOOST_AUTO_TEST_CASE(script_flags_by_height)
 {
-    CKey rotatedKey;
-    rotatedKey.MakeNewKey(true);
-    CTempXFieldHistory history(m_node.chainman->XFieldHistory());
-    history.Add(TAPYRUS_XFIELDTYPES::MAXBLOCKSIZE, XFieldChange(XFieldMaxBlockSize(2000), 10, uint256()));
-    history.Add(TAPYRUS_XFIELDTYPES::AGGPUBKEY, XFieldChange(XFieldAggPubKey(rotatedKey.GetPubKey()), 20, uint256()));
-
-    const TestChain chain(30);
-    const HeightDerivedConsensusRules before = m_node.chainman->RulesAt(chain.At(9), history);
-    BOOST_CHECK_EQUAL(*before.Height(), 9);
-    BOOST_CHECK_EQUAL(before.MaxBlockSize(), ConsensusConstants::MAX_BLOCK_SIZE);
-    BOOST_CHECK(before.AggregatePubKey() == AggregateKey().GetPubKey());
-
-    // RulesAfter(prev) is RulesAt the next height.
-    const HeightDerivedConsensusRules after = m_node.chainman->RulesAfter(chain.At(9), history);
-    BOOST_CHECK_EQUAL(*after.Height(), 10);
-    BOOST_CHECK_EQUAL(after.MaxBlockSize(), 2000U);
-    BOOST_CHECK_EQUAL(after.MaxBlockSigops(), 2000U / ConsensusConstants::BLOCK_SIZE_PER_SIGOP);
-
-    // RulesLatest reads the history's last entries even ahead of any tip.
-    const HeightDerivedConsensusRules latest = m_node.chainman->RulesLatest(history);
-    BOOST_CHECK(!latest.Height());
-    BOOST_CHECK(latest.AggregatePubKey() == rotatedKey.GetPubKey());
-    BOOST_CHECK_EQUAL(latest.MaxBlockSize(), 2000U);
-
 #ifdef CP2SH_ACTIVATION_TEST_HEIGHT
     // Test builds register CP2SH at CP2SH_ACTIVATION_TEST_HEIGHT on every network.
     const TestChain activation(CP2SH_ACTIVATION_TEST_HEIGHT + 1);
@@ -434,6 +406,7 @@ BOOST_AUTO_TEST_CASE(height_derived_rules)
     BOOST_CHECK_EQUAL(m_node.chainman->Settings().ActivationFlagsChange(CP2SH_ACTIVATION_TEST_HEIGHT - 1, CP2SH_ACTIVATION_TEST_HEIGHT), uint32_t{SCRIPT_VERIFY_CP2SH_COLORED});
 #else
     // The test network registers no CP2SH soft fork, so it is active from genesis.
+    const TestChain chain(1);
     BOOST_CHECK(m_node.chainman->Settings().ScriptFlagsAt(chain.At(0).nHeight) & SCRIPT_VERIFY_CP2SH_COLORED);
     BOOST_CHECK_EQUAL(m_node.chainman->Settings().ActivationFlagsChange(0, 1), 0U);
 #endif

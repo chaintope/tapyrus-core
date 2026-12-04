@@ -60,7 +60,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
         uiInterface.ShowProgress(_("Verifying blocks..."), percentageDone, false);
         if (pindex->nHeight <= chainstate.m_chain.Height()-nCheckDepth)
             break;
-        if (chainman.GetBlockFileManager().GetOptions().fPruneMode && !(pindex->nStatus & BLOCK_HAVE_DATA)) {
+        if (chainman.GetBlockFileManager().IsPruneMode() && !(pindex->nStatus & BLOCK_HAVE_DATA)) {
             // If pruning, only go back as far as we have data.
             LogPrintf("VerifyDB(): block verification stopping at height %d (pruning, no data)\n", pindex->nHeight);
             break;
@@ -70,7 +70,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
         if (!chainman.ReadBlock(block, pindex))
             return error("VerifyDB(): *** ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
         // check level 1: verify block validity
-        if (nCheckLevel >= 1 && !CheckBlock(block, state, chainman.RulesAt(*pindex), true, true))
+        if (nCheckLevel >= 1 && !CheckBlock(block, state, chainman.RulesToVerifyBlockOn(pindex->pprev), true, true))
             return error("%s: *** found bad block at %d, hash=%s (%s)\n", __func__,
                          pindex->nHeight, pindex->GetBlockHash().ToString(), FormatStateMessage(state));
         // check level 2: verify undo validity
@@ -83,7 +83,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
             }
         }
         // check level 3: check for inconsistencies during memory-only disconnect of tip blocks
-        if (nCheckLevel >= 3 && (coins.DynamicMemoryUsage() + chainstate.CoinsTip().DynamicMemoryUsage()) <= chainman.GetOptions().nCoinCacheUsage) {
+        if (nCheckLevel >= 3 && (coins.DynamicMemoryUsage() + chainstate.CoinsTip().DynamicMemoryUsage()) <= chainman.CoinCacheUsage()) {
             assert(coins.GetBestBlock() == pindex->GetBlockHash());
             // Erases from the copy, so level 4 can add the colorIds again when it reconnects.
             DisconnectResult res = chainstate.DisconnectBlock(block, pindex, coins, *issuedColorIds);

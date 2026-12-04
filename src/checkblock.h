@@ -10,12 +10,12 @@
 class CBlock;
 class CBlockHeader;
 class CValidationState;
-class HeightDerivedConsensusRules;
+class BlockVerificationRules;
 
 /** Header validity checks that need only the block's rules, not the chain */
-bool CheckBlockHeader(const CBlockHeader& block, CValidationState& state, const HeightDerivedConsensusRules& consensusAtHeight, bool fCheckPOW = true);
+bool CheckBlockHeader(const CBlockHeader& block, CValidationState& state, const BlockVerificationRules& consensusAtHeight, bool fCheckPOW = true);
 
 /** Block validity checks that need only the block's rules, not the chain */
-bool CheckBlock(const CBlock& block, CValidationState& state, const HeightDerivedConsensusRules& consensusAtHeight, bool fCheckPOW = true, bool fCheckMerkleRoot = true);
+bool CheckBlock(const CBlock& block, CValidationState& state, const BlockVerificationRules& consensusAtHeight, bool fCheckPOW = true, bool fCheckMerkleRoot = true);
 
 #endif // TAPYRUS_CHECKBLOCK_H

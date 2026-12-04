@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <bench/bench.h>
+#include <bench/benchoptionsbuilder.h>
 #include <policy/policy.h>
 #include <txmempool.h>
 
@@ -97,7 +98,7 @@ static void MempoolEviction(benchmark::State& state)
     tx7.vout[1].scriptPubKey = CScript() << OP_7 << OP_EQUAL;
     tx7.vout[1].nValue = 10 * ConsensusConstants::COIN;
 
-    CTxMemPool pool;
+    CTxMemPool pool{BenchOptionsBuilder{}};
     LOCK(pool.cs);
     // Create transaction references outside the "hot loop"
     const CTransactionRef tx1_r{MakeTransactionRef(tx1)};

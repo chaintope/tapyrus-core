@@ -21,7 +21,7 @@ WalletTestingSetup::WalletTestingSetup(const std::string& chainName):
         LOCK(m_wallet.cs_wallet);
         m_wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
     }
-    m_wallet_events.Start();
+    m_wallet_events.Start(*m_chain);
     m_wallet_events.Register(m_wallet);
 
     RegisterWalletRPCCommands(tableRPC);
@@ -31,6 +31,6 @@ WalletTestingSetup::~WalletTestingSetup()
 {
     m_wallet_events.Unregister(m_wallet);
     // Stop does not wait for a node callback already inside the queue, so let those finish first.
-    SyncWithValidationInterfaceQueue();
+    m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue();
     m_wallet_events.Stop();
 }

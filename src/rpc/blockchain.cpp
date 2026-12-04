@@ -41,7 +41,7 @@
 #if ENABLE_WALLET
 #include <walletinitinterface.h>
 #endif
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 #include <verifydb.h>
 #include <blockfilemanager.h>
 
@@ -341,7 +341,7 @@ static UniValue syncwithvalidationinterfacequeue(const JSONRPCRequest& request)
             + HelpExampleRpc("syncwithvalidationinterfacequeue","")
         );
     }
-    SyncWithValidationInterfaceQueue();
+    EnsureChainman(request.context).ValidationSignals().SyncWithValidationInterfaceQueue();
 #if ENABLE_WALLET
     // The node's queue has handed the wallets' events on to the wallet thread; wait for those too.
     g_wallet_init_interface.SyncWalletEvents();
@@ -553,7 +553,7 @@ static UniValue pruneblockchain(const JSONRPCRequest& request)
             + HelpExampleRpc("pruneblockchain", "1000"));
 
     ChainstateManager& chainman = EnsureChainman(request.context);
-    if (!chainman.GetBlockFileManager().GetOptions().fPruneMode)
+    if (!chainman.GetBlockFileManager().IsPruneMode())
         throw JSONRPCError(RPC_MISC_ERROR, "Cannot prune blocks because node is not in prune mode.");
 
     LOCK(cs_main);
@@ -575,7 +575,7 @@ static UniValue pruneblockchain(const JSONRPCRequest& request)
 
     unsigned int height = (unsigned int) heightParam;
     unsigned int chainHeight = (unsigned int) chainman.ActiveChain().Height();
-    if (chainHeight < chainman.GetBlockFileManager().GetOptions().nPruneAfterHeight)
+    if (chainHeight < chainman.GetBlockFileManager().PruneAfterHeight())
         throw JSONRPCError(RPC_MISC_ERROR, "Blockchain is too short for pruning.");
     else if (height > chainHeight)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Blockchain is shorter than the attempted prune height.");
@@ -678,8 +678,8 @@ UniValue gettxout(const JSONRPCRequest& request)
 static UniValue verifychain(const JSONRPCRequest& request)
 {
     ChainstateManager& chainman = EnsureChainman(request.context);
-    int nCheckLevel = chainman.GetOptions().nCheckLevel;
-    int nCheckDepth = chainman.GetOptions().nCheckBlocks;
+    int nCheckLevel = chainman.CheckLevel();
+    int nCheckDepth = chainman.CheckBlocks();
     if (request.fHelp || request.params.size() > 2)
         throw std::runtime_error(
             "verifychain ( checklevel nblocks )\n"
@@ -760,8 +760,8 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     obj.pushKV("verificationprogress",  chainman.GuessTipProgress());
     obj.pushKV("initialblockdownload",  chainman.ActiveChainstate().IsInitialBlockDownload());
     obj.pushKV("size_on_disk",          chainman.GetBlockFileManager().CalculateCurrentUsage());
-    obj.pushKV("pruned",                chainman.GetBlockFileManager().GetOptions().fPruneMode);
-    if (chainman.GetBlockFileManager().GetOptions().fPruneMode) {
+    obj.pushKV("pruned",                chainman.GetBlockFileManager().IsPruneMode());
+    if (chainman.GetBlockFileManager().IsPruneMode()) {
         CBlockIndex* block = chainman.ActiveChain().Tip();
         assert(block);
         while (block->pprev && (block->pprev->nStatus & BLOCK_HAVE_DATA)) {
@@ -772,18 +772,18 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
 
         // if 0, execution bypasses the whole if block.
         // -prune=1 asks for manual pruning, which targets the most it can.
-        bool automatic_pruning = (chainman.GetBlockFileManager().GetOptions().nPruneTarget != std::numeric_limits<uint64_t>::max());
+        bool automatic_pruning = (chainman.GetBlockFileManager().PruneTarget() != std::numeric_limits<uint64_t>::max());
         obj.pushKV("automatic_pruning",  automatic_pruning);
         if (automatic_pruning) {
-            obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().GetOptions().nPruneTarget);
+            obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().PruneTarget());
         }
     }
     //aggregate pubkey list with block height and block hash
     UniValue xfieldChanges(UniValue::VARR);
-    CXFieldHistory& xFieldHistory = chainman.XFieldHistory();
+    const CXFieldIndex& xfieldIndex = chainman.XFieldIndex();
     for(auto x : XFIELDTYPES_INIT_LIST)
     {
-        xFieldHistory.ToUniValue(x, &xfieldChanges);
+        xfieldIndex.ToUniValue(x, &xfieldChanges);
         obj.pushKV(GetXFieldNameForRpc(x), xfieldChanges);
     }
 
@@ -979,7 +979,7 @@ static UniValue invalidateblock(const JSONRPCRequest& request)
         }
 
         //do not allow invalidate if there is an xfield change
-        if(pblockindex->nHeight <= chainman.XFieldHistory().GetReorgHeight())
+        if(pblockindex->nHeight <= chainman.XFieldIndex().GetReorgHeight())
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot invalidate block as Xfield change found in chain after this block.");
 
         chainman.ActiveChainstate().InvalidateBlock(state, pblockindex);
@@ -1024,7 +1024,7 @@ static UniValue reconsiderblock(const JSONRPCRequest& request)
         }
 
         //do not allow reorg if there is any xfield change
-        if(pblockindex->nHeight <= chainman.XFieldHistory().GetReorgHeight())
+        if(pblockindex->nHeight <= chainman.XFieldIndex().GetReorgHeight())
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot invalidate block as Xfield change found in chain after this block.");
 
         chainman.ActiveChainstate().ResetBlockFailureFlags(pblockindex);
@@ -1287,7 +1287,7 @@ static UniValue getblockstats(const JSONRPCRequest& request)
     CAmount totalfee = 0;
     int64_t inputs = 0;
     int64_t maxtxsize = 0;
-    int64_t mintxsize = chainman.XFieldHistory().GetCurrentMaxBlockSize();
+    int64_t mintxsize = chainman.XFieldIndex().GetCurrentMaxBlockSize();
     int64_t outputs = 0;
     int64_t total_size = 0;
     int64_t utxo_size_inc = 0;
@@ -1327,14 +1327,14 @@ static UniValue getblockstats(const JSONRPCRequest& request)
 
         if (loop_inputs) {
 
-            if (!g_txindex) {
+            if (!request.context.GetTxIndex()) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "One or more of the selected stats requires -txindex enabled");
             }
             CAmount tx_total_in = 0;
             for (const CTxIn& in : tx->vin) {
                 CTransactionRef tx_in;
                 uint256 hashBlock;
-                if (!GetTransaction(chainman, in.prevout.hashMalFix, tx_in, hashBlock, false)) {
+                if (!GetTransaction(chainman, request.context.GetTxIndex(), in.prevout.hashMalFix, tx_in, hashBlock, false)) {
                     throw JSONRPCError(RPC_INTERNAL_ERROR, std::string("Unexpected internal error (tx index seems corrupt)"));
                 }
 
@@ -1387,7 +1387,7 @@ static UniValue getblockstats(const JSONRPCRequest& request)
     ret_all.pushKV("mediantxsize", CalculateTruncatedMedian(txsize_array));
     ret_all.pushKV("minfee", (minfee == ConsensusConstants::MAX_MONEY) ? 0 : minfee);
     ret_all.pushKV("minfeerate", (minfeerate == ConsensusConstants::MAX_MONEY) ? 0 : minfeerate);
-    ret_all.pushKV("mintxsize", mintxsize == chainman.XFieldHistory().GetCurrentMaxBlockSize() ? 0 : mintxsize);
+    ret_all.pushKV("mintxsize", mintxsize == chainman.XFieldIndex().GetCurrentMaxBlockSize() ? 0 : mintxsize);
     ret_all.pushKV("outs", outputs);
     ret_all.pushKV("subsidy", chainman.Settings().BlockSubsidy(pindex->nHeight));
     ret_all.pushKV("time", pindex->GetBlockTime());
@@ -1485,7 +1485,7 @@ static UniValue getcolor(const JSONRPCRequest& request)
         // Check that the transaction id is valid
         CTransactionRef tx;
         uint256 hashBlock;
-        if (!GetTransaction(chainman, txid, tx, hashBlock, true)) {
+        if (!GetTransaction(chainman, request.context.GetTxIndex(), txid, tx, hashBlock, true)) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid transaction id :") + request.params[1].get_str());
         }
 
