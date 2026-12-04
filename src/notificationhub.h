@@ -24,6 +24,17 @@
 class NotificationHub : public Notifications
 {
 public:
+    /** The commands the hub runs, which NodeArgsManager reads once at start-up. */
+    struct Options {
+        //! -alertnotify: run with %s replaced by the alert message.
+        std::string alert_notify;
+        //! -walletnotify: run with %s replaced by the changed transaction's id.
+        std::string wallet_notify;
+    };
+
+    //! Sets the options once at start-up, before any component publishes; tests set them on their own hub.
+    void InitOptions(const Options& options) { m_options = options; }
+
     void Subscribe(Notifications& subscriber);
     void Unsubscribe(Notifications& subscriber);
 
@@ -76,6 +87,7 @@ private:
     //! Taken out of the lock before calling them, so a subscriber may publish in turn.
     std::vector<Notifications*> Subscribers() const;
 
+    Options m_options;
     mutable Mutex cs_warnings;
     //! The current message of each warning, in increasing statusbar priority.
     std::map<WarningId, std::string> m_messages GUARDED_BY(cs_warnings);

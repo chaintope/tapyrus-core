@@ -5,6 +5,7 @@
 
 #include <tapyrus-config.h>
 
+#include <filesystempaths.h>
 #include <fs.h>
 #include <qt/intro.h>
 #include <qt/forms/ui_intro.h>
@@ -113,7 +114,7 @@ void FreespaceChecker::check()
 }
 
 
-Intro::Intro(QWidget *parent) :
+Intro::Intro(int64_t prune_target, QWidget *parent) :
     QDialog(parent),
     ui(new Ui::Intro),
     thread(0),
@@ -131,7 +132,7 @@ Intro::Intro(QWidget *parent) :
     );
     ui->lblExplanation2->setText(ui->lblExplanation2->text().arg(tr(PACKAGE_NAME)));
 
-    uint64_t pruneTarget = std::max<int64_t>(0, gArgs.GetArg("-prune", 0));
+    uint64_t pruneTarget = std::max<int64_t>(0, prune_target);
     requiredSpace = BLOCK_CHAIN_SIZE;
     QString storageRequiresMsg = tr("At least %1 GB of data will be stored in this directory, and it will grow over time.");
     if (pruneTarget) {
@@ -183,7 +184,7 @@ void Intro::setDataDirectory(const QString &dataDir)
 
 QString Intro::getDefaultDataDirectory()
 {
-    return GUIUtil::pathToQString(GetDefaultDataDir());
+    return GUIUtil::pathToQString(FileSystemPaths::DefaultDataDir());
 }
 
 bool Intro::pickDataDirectory(interfaces::Node& node)
@@ -191,17 +192,17 @@ bool Intro::pickDataDirectory(interfaces::Node& node)
     QSettings settings;
     /* If data directory provided on command line, no need to look at settings
        or show a picking dialog */
-    if(!gArgs.GetArg("-datadir", "").empty())
+    if(!node.getArg("-datadir", "").empty())
         return true;
     /* 1) Default data directory for operating system */
     QString dataDir = getDefaultDataDirectory();
     /* 2) Allow QSettings to override default dir */
     dataDir = settings.value("strDataDir", dataDir).toString();
 
-    if(!fs::exists(GUIUtil::qstringToPath(dataDir)) || gArgs.GetBoolArg("-choosedatadir", DEFAULT_CHOOSE_DATADIR) || settings.value("fReset", false).toBool() || gArgs.GetBoolArg("-resetguisettings", false))
+    if(!fs::exists(GUIUtil::qstringToPath(dataDir)) || node.getBoolArg("-choosedatadir", DEFAULT_CHOOSE_DATADIR) || settings.value("fReset", false).toBool() || node.getBoolArg("-resetguisettings", false))
     {
         /* If current default data directory does not exist, let the user choose one */
-        Intro intro;
+        Intro intro(node.getIntArg("-prune", 0));
         intro.setDataDirectory(dataDir);
         intro.setWindowIcon(QIcon(":icons/tapyrus"));
 
@@ -214,10 +215,7 @@ bool Intro::pickDataDirectory(interfaces::Node& node)
             }
             dataDir = intro.getDataDirectory();
             try {
-                if (TryCreateDirectories(GUIUtil::qstringToPath(dataDir))) {
-                    // If a new data directory has been created, make wallets subdirectory too
-                    TryCreateDirectories(GUIUtil::qstringToPath(dataDir) / "wallets");
-                }
+                FileSystemPaths::CreateDataDir(GUIUtil::qstringToPath(dataDir));
                 break;
             } catch (const fs::filesystem_error&) {
                 QMessageBox::critical(0, tr(PACKAGE_NAME),

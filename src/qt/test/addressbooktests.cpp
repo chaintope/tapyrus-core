@@ -6,6 +6,7 @@
 #include <test/test_tapyrus.h>
 
 #include <interfaces/node.h>
+#include <nodeargsmanager.h>
 #include <qt/addressbookpage.h>
 #include <qt/addresstablemodel.h>
 #include <qt/editaddressdialog.h>
@@ -104,7 +105,8 @@ void TestAddAddressesToSendBook()
 
     // Initialize relevant QT models.
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
-    auto node = interfaces::MakeNode(test.m_node);
+    NodeArgsManager node_args;
+    auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
     AddWallet(wallet);
     WalletModel walletModel(std::move(node->getWallets()[0]), *node, platformStyle.get(), &optionsModel);

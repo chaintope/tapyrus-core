@@ -4,15 +4,18 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include <util.h>
+#include <utilargs.h>
+
+#include <filesystempaths.h>
+#include <logging.h>
+#include <tinyformat.h>
 
 #include <utilstrencodings.h>
 
 #include <charconv>
+#include <climits>
 #include <fstream>
 #include <stdexcept>
-
-ArgsManager gArgs;
 
 /**
  * Interpret a string argument as a boolean.
@@ -450,7 +453,7 @@ void ArgsManager::AddHiddenArgs(const std::vector<std::string>& names)
 
 std::string ArgsManager::GetHelpMessage() const
 {
-    const bool show_debug = gArgs.GetBoolArg("-help-debug", false);
+    const bool show_debug = GetBoolArg("-help-debug", false);
 
     std::string usage = "";
     for (const auto& arg_map : m_available_args) {
@@ -620,8 +623,9 @@ bool ArgsManager::ReadConfigFiles(std::string& error, bool ignore_invalid_keys)
         m_config_args.clear();
     }
 
-    const std::string confPath = GetArg("-conf", BITCOIN_CONF_FILENAME);
-    std::ifstream stream(GetConfigFile(confPath).string());
+    // Config files are found in the data directory the command line names, even if a config file names another.
+    const FileSystemPaths paths = BuildFileSystemPaths();
+    std::ifstream stream(paths.ConfigFile().string());
 
     // ok to not have a config file
     if (stream.good()) {
@@ -650,7 +654,7 @@ bool ArgsManager::ReadConfigFiles(std::string& error, bool ignore_invalid_keys)
 
 
             for (const std::string& to_include : includeconf) {
-                std::ifstream include_config(GetConfigFile(to_include).string());
+                std::ifstream include_config(paths.AbsPathForConfigVal(to_include, /*net_specific=*/false).string());
                 if (include_config.good()) {
                     if (!ReadConfigStream(include_config, error, ignore_invalid_keys)) {
                         return false;
@@ -681,9 +685,8 @@ bool ArgsManager::ReadConfigFiles(std::string& error, bool ignore_invalid_keys)
     }
 
     // If datadir is changed in .conf file:
-    ClearDatadirCache();
-    if (!fs::is_directory(GetDataDir(false))) {
-        error = strprintf("specified data directory \"%s\" does not exist.", gArgs.GetArg("-datadir", "").c_str());
+    if (GetDataDirBase().empty()) {
+        error = strprintf("specified data directory \"%s\" does not exist.", GetArg("-datadir", "").c_str());
         return false;
     }
     return true;
@@ -696,4 +699,47 @@ TAPYRUS_OP_MODE ArgsManager::GetChainMode() const
     if (fRegTest)
         return TAPYRUS_OP_MODE::DEV;
     return TAPYRUS_OP_MODE::PROD;
+}
+
+bool ArgsManager::GetNetworkId(TAPYRUS_OP_MODE mode, uint32_t& network_id, std::string& error) const
+{
+    int64_t nid;
+    if (!IsGetArgInRange("-networkid", 1, UINT_MAX, TAPYRUS_MODES::GetDefaultNetworkId(mode), nid)) {
+        error = strprintf("Network Id [%ld] was out of range. Expected range is 1 to 4294967295.", nid);
+        return false;
+    }
+    network_id = static_cast<uint32_t>(nid);
+    return true;
+}
+
+fs::path ArgsManager::GetDataDirBase() const
+{
+    if (!IsArgSet("-datadir")) {
+        return FileSystemPaths::DefaultDataDir();
+    }
+    const fs::path path = fs::absolute(GetArg("-datadir", ""));
+    if (!fs::is_directory(path)) {
+        return fs::path();
+    }
+    return path;
+}
+
+FileSystemPaths ArgsManager::BuildFileSystemPaths() const
+{
+    FileSystemPaths::Options options;
+    options.data_dir = GetDataDirBase();
+    if (IsArgSet("-blocksdir")) {
+        options.blocks_dir = fs::absolute(GetArg("-blocksdir", ""));
+    }
+    options.config_file = GetArg("-conf", FileSystemPaths::DEFAULT_CONF_FILE);
+    options.pid_file = GetArg("-pid", FileSystemPaths::DEFAULT_PID_FILE);
+    options.rpc_cookie_file = GetArg("-rpccookiefile", FileSystemPaths::DEFAULT_RPC_COOKIE_FILE);
+    options.debug_log_file = GetArg("-debuglogfile", FileSystemPaths::DEFAULT_DEBUG_LOG_FILE);
+    if (IsArgSet("-networkid")) {
+        options.genesis_network_id = GetArg("-networkid", 0);
+    }
+    if (IsArgSet("-walletdir")) {
+        options.wallet_dir = fs::path(GetArg("-walletdir", ""));
+    }
+    return FileSystemPaths(options);
 }

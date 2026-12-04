@@ -30,7 +30,8 @@ class Intro : public QDialog
     Q_OBJECT
 
 public:
-    explicit Intro(QWidget *parent = 0);
+    //! prune_target is -prune, which lowers the space the dialog says the chain needs.
+    explicit Intro(int64_t prune_target, QWidget *parent = 0);
     ~Intro();
 
     QString getDataDirectory();
@@ -42,8 +43,8 @@ public:
      * @returns true if a data directory was selected, false if the user cancelled the selection
      * dialog.
      *
-     * @note do NOT call global GetDataDir() before calling this function, this
-     * will cause the wrong path to be cached.
+     * @note call it before the network is selected, which reads the data
+     * directory it picks.
      */
     static bool pickDataDirectory(interfaces::Node& node);
 

@@ -18,12 +18,18 @@ class CZMQAbstractNotifier;
 class CZMQNotificationInterface final : public CValidationInterface
 {
 public:
+    /** What is published where, which NodeArgsManager reads once at start-up. */
+    struct Options {
+        //! The -zmq<type> options: notifier type (pubhashblock, pubhashtx, pubrawblock, pubrawtx) to address.
+        std::map<std::string, std::string> publish_addresses;
+    };
+
     virtual ~CZMQNotificationInterface();
 
     std::list<const CZMQAbstractNotifier*> GetActiveNotifiers() const;
 
-    /** get_block_by_index reads a block for the raw block notifier. */
-    static CZMQNotificationInterface* Create(std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index);
+    /** get_block_by_index reads a block for the raw block notifier; null when nothing is published. */
+    static CZMQNotificationInterface* Create(const Options& options, std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index);
 
 protected:
     bool Initialize();

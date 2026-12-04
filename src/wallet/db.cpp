@@ -7,7 +7,7 @@
 
 #include <hash.h>
 #include <utilstrencodings.h>
-#include <wallet/walletutil.h>
+#include <federationparams.h>
 
 #include <stdexcept>
 #include <stdint.h>
@@ -142,7 +142,7 @@ bool BerkeleyEnvironment::Open(bool retry)
     LogPrintf("BerkeleyEnvironment::Open: LogDir=%s ErrorFile=%s\n", pathLogDir.string(), pathErrorFile.string());
 
     unsigned int nEnvFlags = 0;
-    if (gArgs.GetBoolArg("-privdb", DEFAULT_WALLET_PRIVDB))
+    if (s_priv_db)
         nEnvFlags |= DB_PRIVATE;
 
     dbenv->set_lg_dir(pathLogDir.string().c_str());
@@ -524,7 +524,7 @@ void BerkeleyBatch::Flush()
     if (fReadOnly)
         nMinutes = 1;
 
-    env->dbenv->txn_checkpoint(nMinutes ? gArgs.GetArg("-dblogsize", DEFAULT_WALLET_DBLOGSIZE) * 1024 : 0, nMinutes, 0);
+    env->dbenv->txn_checkpoint(nMinutes ? BerkeleyEnvironment::s_log_size_mb * 1024 : 0, nMinutes, 0);
 }
 
 void BerkeleyDatabase::IncrementUpdateCounter()

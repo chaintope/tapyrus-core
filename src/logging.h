@@ -16,9 +16,11 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 static const bool DEFAULT_LOGTIMEMICROS = false;
@@ -27,7 +29,6 @@ static const bool DEFAULT_LOGTIMESTAMPS = true;
 static const bool DEFAULT_LOGTHREADNAMES = false;
 static const bool DEFAULT_LOGSOURCELOCATIONS = false;
 static const bool DEFAULT_LOGLEVELALWAYS = false;
-extern const char * const DEFAULT_DEBUGLOGFILE;
 
 extern bool fLogIPs;
 
@@ -208,6 +209,34 @@ namespace BCLog {
         virtual void WriteLine(const std::string& line) {}
 
     public:
+        /** What the node logs and how, which NodeArgsManager reads once at start-up. */
+        struct Options {
+            //! Write the debug log file; -nodebuglogfile turns it off.
+            bool print_to_file{true};
+            //! -shrinkdebugfile; unset leaves it to the debug log file's default.
+            std::optional<bool> shrink_debug_file;
+            bool print_to_console{false};
+            bool log_timestamps{DEFAULT_LOGTIMESTAMPS};
+            bool log_time_micros{DEFAULT_LOGTIMEMICROS};
+            bool log_threadnames{DEFAULT_LOGTHREADNAMES};
+            bool log_sourcelocations{DEFAULT_LOGSOURCELOCATIONS};
+            bool always_print_category_level{DEFAULT_LOGLEVELALWAYS};
+            bool log_ips{DEFAULT_LOGIPS};
+            bool rate_limit{DEFAULT_LOGRATELIMIT};
+            //! -debug: categories to log; "0" or "none" among them logs none.
+            std::vector<std::string> debug_categories;
+            //! -debugexclude: categories not logged even if -debug names them.
+            std::vector<std::string> excluded_categories;
+            //! -loglevel: a global level, or <category>:<level>.
+            std::vector<std::string> log_levels;
+        };
+
+        /**
+         * Sets the output format, the categories and the levels, and -logips.
+         * @return the (option, value) pairs naming a category or level that does not exist.
+         */
+        std::vector<std::pair<std::string, std::string>> ApplyOptions(const Options& options);
+
         bool m_print_to_console = false;
 
         bool m_log_timestamps = DEFAULT_LOGTIMESTAMPS;

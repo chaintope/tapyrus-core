@@ -6,6 +6,7 @@
 
 #include <interfaces/chain.h>
 #include <interfaces/node.h>
+#include <nodeargsmanager.h>
 #include <qt/tapyrusamountfield.h>
 #include <base58.h>
 #include <qt/callback.h>
@@ -175,7 +176,8 @@ void TestGUI()
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
     SendCoinsDialog sendCoinsDialog(platformStyle.get());
     TransactionView transactionView(platformStyle.get());
-    auto node = interfaces::MakeNode(test.m_node);
+    NodeArgsManager node_args;
+    auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
     AddWallet(wallet);
     WalletModel walletModel(std::move(node->getWallets().back()), *node, platformStyle.get(), &optionsModel);
@@ -299,7 +301,8 @@ void TestGUI_coloredCoin()
 
     // ── Create WalletModel and all GUI widgets ──────────────────────────
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
-    auto node = interfaces::MakeNode(test.m_node);
+    NodeArgsManager node_args;
+    auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
     AddWallet(wallet);
     WalletModel walletModel(std::move(node->getWallets().back()), *node,
@@ -719,7 +722,8 @@ void paymentServerTest()
 {
     SelectParams(TAPYRUS_OP_MODE::PROD);
     NodeContext context;
-    auto node = interfaces::MakeNode(context);
+    NodeArgsManager node_args;
+    auto node = interfaces::MakeNode(context, node_args);
     OptionsModel optionsModel(*node);
     PaymentServer* server = new PaymentServer(nullptr, false);
     server->setOptionsModel(&optionsModel);

@@ -199,6 +199,7 @@ endif()
 # tapyrus-tx/tapyrus-cli/tapyrus-genesis don't pull tapyrus_wallet/
 # tapyrus_chainstate/leveldb onto their link line just by needing tapyrus_util.
 add_library(tapyrus_util STATIC EXCLUDE_FROM_ALL
+        filesystempaths.cpp
         fs.cpp
         hasher.cpp
         interfaces/handler.cpp
@@ -216,7 +217,6 @@ add_library(tapyrus_util STATIC EXCLUDE_FROM_ALL
         ui_interface.cpp
         util.cpp
         utilargs.cpp
-        utildatadir.cpp
         utilfs.cpp
         utilmoneystr.cpp
         utilstrencodings.cpp
@@ -256,6 +256,7 @@ target_include_directories(tapyrus_util
 add_library(tapyrus_global STATIC EXCLUDE_FROM_ALL
   chainparams.cpp
   federationparams.cpp
+  networkselection.cpp
 )
 target_link_libraries(tapyrus_global
   PUBLIC
@@ -514,11 +515,13 @@ target_link_libraries(tapyrus_wallet_interface
 )
 
 # tapyrus Core tapyrusd. init.cpp and noui.cpp wire the libraries together
-# at start-up and shutdown, and debuglogfile.cpp is the debug.log writer
-# init.cpp installs; none of them has a use outside this executable.
+# at start-up and shutdown, nodeargsmanager.cpp holds the node's options, and
+# debuglogfile.cpp is the debug.log writer init.cpp installs; none of them
+# has a use outside this executable.
 if(BUILD_DAEMON)
   add_executable(tapyrusd
     tapyrusd.cpp
+    nodeargsmanager.cpp
     debuglogfile.cpp
     init.cpp
     noui.cpp

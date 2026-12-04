@@ -71,8 +71,6 @@ struct XFieldAggpubkey {
 
 //! No need to periodic flush if at least this much space still available.
 static constexpr int MAX_BLOCK_COINSDB_USAGE = 10;
-//! -dbbatchsize default (bytes)
-static const int64_t nDefaultDbBatchSize = 32 << 20;
 
 /** Tracks NON_REISSUABLE and NFT colorIds issued on-chain; see issuedcolorids.h. */
 class CIssuedColorIds;
@@ -84,8 +82,9 @@ protected:
     CDBWrapper db;
     /** Its staged changes are written in the same batch as the coins and the best block. */
     CIssuedColorIds& m_issued_colorids;
+    const CoinsViewOptions m_options;
 public:
-    CCoinsViewDB(CIssuedColorIds& issuedColorIds, size_t nCacheSize, bool fMemory = false, bool fWipe = false);
+    CCoinsViewDB(CIssuedColorIds& issuedColorIds, size_t nCacheSize, bool fMemory, bool fWipe, const DBOptions& db_options, const CoinsViewOptions& options);
 
     bool GetCoin(const COutPoint &outpoint, Coin &coin) const override;
     bool HaveCoin(const COutPoint &outpoint) const override;
@@ -135,7 +134,7 @@ private:
 class CBlockTreeDB : public CDBWrapper
 {
 public:
-    explicit CBlockTreeDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
+    CBlockTreeDB(size_t nCacheSize, bool fMemory, bool fWipe, const DBOptions& db_options);
 
     bool WriteBatchSync(const std::vector<std::pair<int, const CBlockFileInfo*> >& fileInfo, int nLastFile, const std::vector<const CBlockIndex*>& blockinfo);
     bool ReadBlockFileInfo(int nFile, CBlockFileInfo &info);

@@ -34,7 +34,7 @@ public:
     ChainParamsSelection()
     {
         SelectParams(TAPYRUS_OP_MODE::PROD);
-        SelectFederationParams(TAPYRUS_OP_MODE::PROD);
+        SelectFederationParams(TAPYRUS_OP_MODE::PROD, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::PROD), {}, FileSystemPaths());
     }
 };
 

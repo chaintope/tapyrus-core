@@ -25,8 +25,8 @@ bool CCoinsViewErrorCatcher::GetCoin(const COutPoint &outpoint, Coin &coin) cons
     }
 }
 
-CoinsViews::CoinsViews(CIssuedColorIds& issuedColorIds, size_t cache_size_bytes, bool in_memory, bool should_wipe, ChainNotifications& notifications)
-    : m_dbview(std::make_unique<CCoinsViewDB>(issuedColorIds, cache_size_bytes, in_memory, should_wipe)),
+CoinsViews::CoinsViews(CIssuedColorIds& issuedColorIds, size_t cache_size_bytes, bool in_memory, bool should_wipe, const DBOptions& db_options, const CoinsViewOptions& options, ChainNotifications& notifications)
+    : m_dbview(std::make_unique<CCoinsViewDB>(issuedColorIds, cache_size_bytes, in_memory, should_wipe, db_options, options)),
       m_catcherview(m_dbview.get(), notifications)
 {
 }

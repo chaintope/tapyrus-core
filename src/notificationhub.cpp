@@ -65,7 +65,7 @@ bool NotificationHub::Erase(WarningId id)
 
 void NotificationHub::AlertNotify(const std::string& message) const
 {
-    std::string strCmd = gArgs.GetArg("-alertnotify", "");
+    std::string strCmd = m_options.alert_notify;
     if (strCmd.empty()) return;
 
     // Alert text should be plain ascii coming from a trusted source, but to
@@ -163,7 +163,7 @@ void NotificationHub::ReportPrivateKeysInDisabledWallet(const std::string& walle
 
 void NotificationHub::ReportTransactionChanged(const std::string& wallet_name, const uint256& txid)
 {
-    std::string strCmd = gArgs.GetArg("-walletnotify", "");
+    std::string strCmd = m_options.wallet_notify;
     if (!strCmd.empty()) {
         boost::replace_all(strCmd, "%s", txid.GetHex());
         std::thread t(runCommand, strCmd);

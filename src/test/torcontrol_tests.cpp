@@ -219,13 +219,14 @@ BOOST_AUTO_TEST_CASE(add_onion_command_targets_onion_bind)
 BOOST_AUTO_TEST_CASE(interrupt_right_after_start_stops_the_thread)
 {
     // Interrupting at once often lands before the thread enters its event loop; StopTorControl must still return.
-    gArgs.ForceSetArg("-torcontrol", "127.0.0.1:1");
+    TorControlOptions options;
+    options.control = "127.0.0.1:1";
+    options.service_target = LookupNumeric("127.0.0.1", 2358);
     for (int32_t i{0}; i < 50; ++i) {
-        StartTorControl(LookupNumeric("127.0.0.1", 2358));
+        StartTorControl(options);
         InterruptTorControl();
         StopTorControl();
     }
-    gArgs.ForceSetArg("-torcontrol", DEFAULT_TOR_CONTROL);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

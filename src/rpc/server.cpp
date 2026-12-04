@@ -318,6 +318,14 @@ bool CRPCTable::appendCommand(const std::string& name, const CRPCCommand* pcmd)
     return true;
 }
 
+//! -deprecatedrpc; set at start-up, before any RPC runs.
+static std::vector<std::string> g_deprecated_rpcs;
+
+void SetRPCServerOptions(const RPCServerOptions& options)
+{
+    g_deprecated_rpcs = options.deprecated_rpcs;
+}
+
 void StartRPC()
 {
     LogPrint(BCLog::RPC, "Starting RPC\n");
@@ -336,7 +344,6 @@ void StopRPC()
 {
     LogPrint(BCLog::RPC, "Stopping RPC\n");
     deadlineTimers.clear();
-    DeleteAuthCookie();
     g_rpcSignals.Stopped();
 }
 
@@ -401,9 +408,7 @@ void JSONRPCRequest::parse(const UniValue& valRequest)
 
 bool IsDeprecatedRPCEnabled(const std::string& method)
 {
-    const std::vector<std::string> enabled_methods = gArgs.GetArgs("-deprecatedrpc");
-
-    return find(enabled_methods.begin(), enabled_methods.end(), method) != enabled_methods.end();
+    return find(g_deprecated_rpcs.begin(), g_deprecated_rpcs.end(), method) != g_deprecated_rpcs.end();
 }
 
 static UniValue JSONRPCExecOne(JSONRPCRequest jreq, const UniValue& req)

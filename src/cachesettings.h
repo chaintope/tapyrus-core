@@ -9,8 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 
-class ArgsManager;
-
 //! -dbcache default (MiB)
 static const int64_t nDefaultDbCache = 450;
 //! max. -dbcache (MiB)
@@ -33,7 +31,20 @@ static const bool DEFAULT_TXINDEX = false;
 class CacheSettings
 {
 public:
-    explicit CacheSettings(const ArgsManager& args);
+    /** The options the cache sizes come from, which NodeArgsManager reads. */
+    struct Options {
+        //! -dbcache, in MiB.
+        int64_t dbCacheMiB;
+        //! -txindex: part of the cache goes to the transaction index.
+        bool txIndex;
+        //! -maxsigcachesize, in MiB.
+        int64_t maxSigCacheMiB;
+
+        //! The defaults of -dbcache, -txindex and -maxsigcachesize.
+        Options();
+    };
+
+    explicit CacheSettings(const Options& options);
 
     int64_t nBlockTreeDBCache;
     int64_t nTxIndexCache;

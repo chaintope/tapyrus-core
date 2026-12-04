@@ -12,7 +12,9 @@
 #include <eccverifyhandle.h>
 #include <fs.h>
 #include <key.h>
+#include <nodeargsmanager.h>
 #include <nodecontext.h>
+#include <blockfilemanager.h>
 #include <policy/policysettings.h>
 #include <pubkey.h>
 #include <random.h>
@@ -53,8 +55,16 @@ CBlock getBlock();
 std::string getSignedTestBlock();
 std::string getTestGenesisBlockHex(const CPubKey& aggregatePubkey,
                                    const CKey& aggregatePrivkey);
-void writeTestGenesisBlockToFile(fs::path genesisPath, std::string genesisFileName="");
+void writeTestGenesisBlockToFile(const fs::path& genesisFile);
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof);
+
+/** Selects the federation params and file paths from args, as tapyrusd does once its config file is read. */
+class TestFederationParams
+{
+public:
+    //! @throws std::runtime_error for a -networkid out of range.
+    static void Select(ArgsManager& args, TAPYRUS_OP_MODE mode);
+};
 // define an implicit conversion here so that uint256 may be used directly in BOOST_CHECK_*
 std::ostream& operator<<(std::ostream& os, const uint256& num);
 
@@ -63,6 +73,8 @@ std::ostream& operator<<(std::ostream& os, const uint256& num);
  */
 struct BasicTestingSetup {
     ECCVerifyHandle globalVerifyHandle;
+    //! This test's arguments, which it builds the components' options from.
+    NodeArgsManager m_args;
     NodeContext m_node;
 
     explicit BasicTestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD);
@@ -94,15 +106,26 @@ private:
     std::unique_ptr<const PolicySettings> m_settings;
 };
 
+class NodeArgsManager;
+
+/** Builds a component's options the way init does; throws the start-up error for an invalid option, which tests do not expect. */
+class TestOptionsBuilder
+{
+public:
+    static PolicySettings::Options Policy(const NodeArgsManager& args);
+    static BlockFileManager::Options BlockFiles(const NodeArgsManager& args, uint32_t prune_after_height);
+    static CTxMemPool::Options Mempool(const NodeArgsManager& args, bool default_consistency_checks);
+};
+
 /** Replaces a ChainstateManager's options for the life of this object, then restores the previous ones. */
 class ChainstateOptionsOverride
 {
 public:
     /** The unit tests' coins cache size. */
-    static constexpr size_t TEST_COIN_CACHE_USAGE{size_t{5000} * 300};
+    static constexpr uint64_t TEST_COIN_CACHE_USAGE{uint64_t{5000} * 300};
 
     /** Options built from these arguments alone, with -checkblockindex on and -par=1 (no worker threads) unless they say otherwise. */
-    static ChainstateManager::Options TestOptions(const std::vector<std::pair<std::string, std::string>>& args, size_t coinCacheUsage = TEST_COIN_CACHE_USAGE);
+    static ChainstateManager::Options TestOptions(const std::vector<std::pair<std::string, std::string>>& args, uint64_t coinCacheUsage = TEST_COIN_CACHE_USAGE);
 
     ChainstateOptionsOverride(ChainstateManager& chainman, const ChainstateManager::Options& options);
     ~ChainstateOptionsOverride();

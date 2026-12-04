@@ -10,6 +10,7 @@
 
 #include <addrman.h>
 #include <amount.h>
+#include <nodeargsmanager.h>
 #include <blockfilemanager.h>
 #include <blockindex.h>
 #include <cachesettings.h>
@@ -57,7 +58,6 @@
 #include <torcontrol.h>
 #include <ui_interface.h>
 #include <util.h>
-#include <utilmoneystr.h>
 #include <validationinterface.h>
 #include <walletinitinterface.h>
 #include <stdexcept>
@@ -87,9 +87,6 @@
 #endif
 
 bool fFeeEstimatesInitialized = false;
-static const bool DEFAULT_PROXYRANDOMIZE = true;
-static const bool DEFAULT_REST_ENABLE = false;
-static const bool DEFAULT_STOPAFTERBLOCKIMPORT = false;
 
 // Set once by InitLogging(), before the signal handlers are installed; null with -nodebuglogfile.
 static DebugLogFile* g_debug_log_file = nullptr;
@@ -98,8 +95,9 @@ static DebugLogFile* g_debug_log_file = nullptr;
 class DummyWalletInit : public WalletInitInterface {
 public:
 
-    void AddWalletOptions() const override;
-    bool ParameterInteraction() const override {return true;}
+    void AddWalletOptions(ArgsManager& args) const override;
+    void SetOptions(const WalletOptions& options) const override {}
+    const WalletOptions& GetOptions() const override { static const WalletOptions options; return options; }
     void RegisterRPC(CRPCTable &) const override {}
     bool Verify() const override {return true;}
     void SetChainInterface(interfaces::Chain* chain) const override {}
@@ -113,13 +111,13 @@ public:
     void Close() const override {}
 };
 
-void DummyWalletInit::AddWalletOptions() const
+void DummyWalletInit::AddWalletOptions(ArgsManager& args) const
 {
     std::vector<std::string> opts = {"-addresstype", "-changetype", "-disablewallet", "-discardfee=<amt>", "-fallbackfee=<amt>",
         "-keypool=<n>", "-mintxfee=<amt>", "-paytxfee=<amt>", "-rescan", "-salvagewallet", "-spendzeroconfchange",  "-txconfirmtarget=<n>",
         "-upgradewallet", "-wallet=<path>", "-walletbroadcast", "-walletdir=<dir>", "-walletnotify=<cmd>", "-walletrbf", "-zapwallettxes=<mode>",
         "-dblogsize=<n>", "-flushwallet", "-privdb", "-walletrejectlongchains"};
-    gArgs.AddHiddenArgs(opts);
+    args.AddHiddenArgs(opts);
 }
 
 const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
@@ -134,7 +132,6 @@ const WalletInitInterface& g_wallet_init_interface = DummyWalletInit();
 #define MIN_CORE_FILEDESCRIPTORS 150
 #endif
 
-static const char* FEE_ESTIMATES_FILENAME="fee_estimates.dat";
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -227,7 +224,7 @@ void Shutdown(NodeContext& node)
     if (fFeeEstimatesInitialized)
     {
         node.fee_estimator->FlushUnconfirmed();
-        fs::path est_path = GetDataDir() / FEE_ESTIMATES_FILENAME;
+        fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
         CAutoFile est_fileout(fsbridge::fopen(est_path, "wb"), SER_DISK, CLIENT_VERSION);
         if (!est_fileout.IsNull())
             node.fee_estimator->Write(est_fileout);
@@ -284,7 +281,7 @@ void Shutdown(NodeContext& node)
 
 #ifndef WIN32
     try {
-        fs::remove(GetPidFile());
+        fs::remove(FederationParams().Paths().PidFile());
     } catch (const fs::filesystem_error& e) {
         LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
     }
@@ -352,205 +349,6 @@ static void OnRPCStopped(NodeContext& node)
     LogPrint(BCLog::RPC, "RPC stopped.\n");
 }
 
-void SetupServerArgs()
-{
-    //make sure ParseSignedBlockParameters was called before this call
-    const auto defaultChainParams = CreateChainParams(TAPYRUS_OP_MODE::PROD);
-    const auto devChainParams = CreateChainParams(TAPYRUS_OP_MODE::DEV);
-
-    // Hidden Options
-    std::vector<std::string> hidden_args = {"-rpcssl", "-benchmark", "-h", "-help", "-socks", "-tor", "-debugnet", "-whitelistalwaysrelay", "-promiscuousmempoolflags", "-blockminsize", "-dbcrashratio", "-forcecompactdb", "-usehd",
-        // GUI args. These will be overwritten by SetupUIArgs for the GUI
-         "-choosedatadir", "-lang=<lang>", "-min", "-resetguisettings", "-rootcertificates=<file>", "-splash", "-uiplatform"};
-
-    // Set all of the args and their help
-    // When adding new options to the categories, please keep and ensure alphabetical ordering.
-    gArgs.AddArg("-?", "Print this help message and exit", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-version", "Print version and exit", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-networkid=<id>", "Network Identifier, an unsigned number representing this tapyrus network. The range is from 1 to 4294967295.", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-alertnotify=<cmd>", "Execute command when a relevant alert is received or we see a really long fork (%s in cmd is replaced by message)", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-assumevalid=<hex>", "If this block is in the chain assume that it and its ancestors are valid and potentially skip their script verification (0 to verify all, default: 0)", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-blocksdir=<dir>", "Specify blocks directory (default: <datadir>/blocks)", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-blocknotify=<cmd>", "Execute command when the best block changes (%s in cmd is replaced by block hash)", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-blockreconstructionextratxn=<n>", strprintf("Extra transactions to keep in memory for compact block reconstructions (default: %u)", DEFAULT_BLOCK_RECONSTRUCTION_EXTRA_TXN), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-blocksonly", strprintf("Whether to operate in a blocks only mode (default: %u)", DEFAULT_BLOCKSONLY), true, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-conf=<file>", strprintf("Specify configuration file. Relative paths will be prefixed by datadir location. (default: %s)", BITCOIN_CONF_FILENAME), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-datadir=<dir>", "Specify data directory", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-dbbatchsize", strprintf("Maximum database write batch size in bytes (default: %u)", nDefaultDbBatchSize), true, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-dbcache=<n>", strprintf("Set database cache size in megabytes (%d to %d, default: %d)", nMinDbCache, nMaxDbCache, nDefaultDbCache), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-debuglogfile=<file>", strprintf("Specify location of debug log file. Relative paths will be prefixed by a net-specific datadir location. (-nodebuglogfile to disable; default: %s)", DEFAULT_DEBUGLOGFILE), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-feefilter", strprintf("Tell other nodes to filter invs to us by our mempool min fee (default: %u)", DEFAULT_FEEFILTER), true, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-includeconf=<file>", "Specify additional configuration file, relative to the -datadir path (only useable from configuration file, not command line)", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-loadblock=<file>", "Imports blocks from external blk000??.dat file on startup", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-maxmempool=<n>", strprintf("Keep the transaction memory pool below <n> megabytes (default: %u)", DEFAULT_MAX_MEMPOOL_SIZE), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-maxorphantx=<n>", strprintf("Keep at most <n> unconnectable transactions in memory (default: %u)", DEFAULT_MAX_ORPHAN_TRANSACTIONS), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-maxorphantxsize=<n>", strprintf("Maximum size in bytes of an unconnectable transaction kept in memory, capped at -maxstandardtxsize; 0 keeps none (default: %u)", DEFAULT_MAX_ORPHAN_TX_SIZE), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-mempoolexpiry=<n>", strprintf("Do not keep transactions in the mempool longer than <n> hours (default: %u)", DEFAULT_MEMPOOL_EXPIRY), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-orphanexpiry=<n>", strprintf("Do not keep unconnectable transactions in memory longer than <n> seconds; expired ones are removed in sweeps up to %u seconds apart (at least %u, default: %u)", ORPHAN_TX_EXPIRE_INTERVAL, ORPHAN_TX_EXPIRE_INTERVAL, DEFAULT_ORPHAN_TX_EXPIRE_TIME), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-par=<n>", strprintf("Set the number of script verification threads (%u to %d, 0 = auto, <0 = leave that many cores free, default: %d)",
-        -GetNumCores(), MAX_SCRIPTCHECK_THREADS, DEFAULT_SCRIPTCHECK_THREADS), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-persistmempool", strprintf("Whether to save the mempool on shutdown and load on restart (default: %u)", DEFAULT_PERSIST_MEMPOOL), false, OptionsCategory::OPTIONS);
-#ifndef WIN32
-    gArgs.AddArg("-pid=<file>", strprintf("Specify pid file. Relative paths will be prefixed by a net-specific datadir location. (default: %s)", BITCOIN_PID_FILENAME), false, OptionsCategory::OPTIONS);
-#else
-    hidden_args.emplace_back("-pid");
-#endif
-    gArgs.AddArg("-prune=<n>", strprintf("Reduce storage requirements by enabling pruning (deleting) of old blocks. This allows the pruneblockchain RPC to be called to delete specific blocks, and enables automatic pruning of old blocks if a target size in MiB is provided. This mode is incompatible with -txindex and -rescan. "
-            "Warning: Reverting this setting requires re-downloading the entire blockchain. "
-            "(default: 0 = disable pruning blocks, 1 = allow manual pruning via RPC, >=%u = automatically prune block files to stay under the specified target size in MiB)", BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024), false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-reindex", "Rebuild chain state and block index from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-reindex-chainstate", "Rebuild chain state from the currently indexed blocks", false, OptionsCategory::OPTIONS);
-    gArgs.AddArg("-reloadxfield", "Rebuild xfield change list in blocktree db from xfield in block headers from the blk*.dat files on disk", false, OptionsCategory::OPTIONS);
-#ifndef WIN32
-    gArgs.AddArg("-sysperms", "Create new files with system default permissions, instead of umask 077 (only effective with disabled wallet functionality)", false, OptionsCategory::OPTIONS);
-#else
-    hidden_args.emplace_back("-sysperms");
-#endif
-    gArgs.AddArg("-txindex", strprintf("Maintain a full transaction index, used by the getrawtransaction rpc call (default: %u)", DEFAULT_TXINDEX), false, OptionsCategory::OPTIONS);
-
-    gArgs.AddArg("-addnode=<ip[:port]>", "Add a node to connect to and attempt to keep the connection open (see the `addnode` RPC command help for more info). Use [host]:port notation for IPv6 (e.g. [2001:db8::1]:8383). This option can be specified multiple times to add multiple nodes.", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-banscore=<n>", strprintf("Threshold for disconnecting and discouraging misbehaving peers (default: %u)", DEFAULT_BANSCORE_THRESHOLD), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-bantime=<n>", strprintf("Default duration (in seconds) of manually configured bans (default: %u)", DEFAULT_BANTIME), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-bind=<addr>[:<port>][=onion]", strprintf("Bind to given address and always listen on it (default: 0.0.0.0). Use [host]:port notation for IPv6. Append =onion to tag any incoming connections to that address and port as incoming Tor connections, which are never whitelisted by -whitelist (default: 127.0.0.1:%u=onion, dev: 127.0.0.1:%u=onion)", defaultChainParams->GetDefaultPort() + 1, devChainParams->GetDefaultPort() + 1), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-connect=<ip[:port]>", "Connect only to the specified node; -noconnect disables automatic connections (the rules for this peer are the same as for -addnode). Use [host]:port notation for IPv6 (e.g. [2001:db8::1]:8383). This option can be specified multiple times to connect to multiple nodes.", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-discover", "Discover own IP addresses (default: 1 when listening and no -externalip or -proxy)", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-dns", strprintf("Allow DNS lookups for -addnode, -seednode and -connect (default: %u)", DEFAULT_NAME_LOOKUP), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-dnsseed", "Query for peer addresses via DNS lookup, if low on addresses (default: 1 unless -connect used)", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-addseeder=<ip>", "IP address of the dns seeder server to use", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-externalip=<ip>", "Specify your own public address. Use bracket notation for IPv6 (e.g. [2001:db8::1])", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-forcednsseed", strprintf("Always query for peer addresses via DNS lookup (default: %u)", DEFAULT_FORCEDNSSEED), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-listen", "Accept connections from outside (default: 1 if no -proxy or -connect)", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-listenonion", strprintf("Automatically create Tor hidden service (default: %d)", DEFAULT_LISTEN_ONION), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-maxconnections=<n>", strprintf("Maintain at most <n> connections to peers (default: %u)", DEFAULT_MAX_PEER_CONNECTIONS), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-maxreceivebuffer=<n>", strprintf("Maximum per-connection receive buffer, <n>*1000 bytes (default: %u)", DEFAULT_MAXRECEIVEBUFFER), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-maxsendbuffer=<n>", strprintf("Maximum per-connection send buffer, <n>*1000 bytes (default: %u)", DEFAULT_MAXSENDBUFFER), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-maxuploadtarget=<n>", strprintf("Tries to keep outbound traffic under the given target (in MiB per 24h), 0 = no limit (default: %d)", DEFAULT_MAX_UPLOAD_TARGET), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-onion=<ip:port>", "Use separate SOCKS5 proxy to reach peers via Tor hidden services, set -noonion to disable (default: -proxy)", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-onlynet=<net>", "Make outgoing connections only through network <net> (ipv4, ipv6 or onion). Incoming connections are not affected by this option. This option can be specified multiple times to allow multiple networks.", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-peerbloomfilters", strprintf("Support filtering of blocks and transaction with bloom filters (default: %u)", DEFAULT_PEERBLOOMFILTERS), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-port=<port>", strprintf("Listen for connections on <port> (default: %u)", defaultChainParams->GetDefaultPort()), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-proxy=<ip:port>", "Connect through SOCKS5 proxy, set -noproxy to disable (default: disabled)", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-proxyrandomize", strprintf("Randomize credentials for every proxy connection. This enables Tor stream isolation (default: %u)", DEFAULT_PROXYRANDOMIZE), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-seednode=<ip>", "Connect to a node to retrieve peer addresses, and disconnect. This option can be specified multiple times to connect to multiple nodes.", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-timeout=<n>", strprintf("Specify connection timeout in milliseconds (minimum: 1, default: %d)", DEFAULT_CONNECT_TIMEOUT), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-torcontrol=<ip>:<port>", strprintf("Tor control port to use if onion listening enabled (default: %s)", DEFAULT_TOR_CONTROL), false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-torpassword=<pass>", "Tor control port password (default: empty)", false, OptionsCategory::CONNECTION);
-#if USE_UPNP
-    gArgs.AddArg("-upnp", strprintf("Use UPnP to map the listening port (default: %u)", DEFAULT_UPNP), false, OptionsCategory::CONNECTION);
-#else
-    hidden_args.emplace_back("-upnp");
-#endif
-    gArgs.AddArg("-whitebind=<addr>", "Bind to given address and whitelist peers connecting to it. Use [host]:port notation for IPv6", false, OptionsCategory::CONNECTION);
-    gArgs.AddArg("-whitelist=<IP address or network>", "Whitelist peers connecting from the given IP address (e.g. 1.2.3.4 or 2001:db8::1) or CIDR notated network (e.g. 1.2.3.0/24 or 2001:db8::/32). Can be specified multiple times."
-        " Whitelisted peers cannot be DoS banned and their transactions are always relayed, even if they are already in the mempool, useful e.g. for a gateway."
-        " Peers connecting to an onion bind (-bind=...=onion) are never whitelisted by this option, as their address is the Tor daemon's.", false, OptionsCategory::CONNECTION);
-
-    g_wallet_init_interface.AddWalletOptions();
-
-#if ENABLE_ZMQ
-    gArgs.AddArg("-zmqpubhashblock=<address>", "Enable publish hash block in <address> (e.g. tcp://127.0.0.1:28332 or tcp://[::1]:28332)", false, OptionsCategory::ZMQ);
-    gArgs.AddArg("-zmqpubhashtx=<address>", "Enable publish hash transaction in <address> (e.g. tcp://127.0.0.1:28333 or tcp://[::1]:28333)", false, OptionsCategory::ZMQ);
-    gArgs.AddArg("-zmqpubrawblock=<address>", "Enable publish raw block in <address> (e.g. tcp://127.0.0.1:28334 or tcp://[::1]:28334)", false, OptionsCategory::ZMQ);
-    gArgs.AddArg("-zmqpubrawtx=<address>", "Enable publish raw transaction in <address> (e.g. tcp://127.0.0.1:28335 or tcp://[::1]:28335)", false, OptionsCategory::ZMQ);
-#else
-    hidden_args.emplace_back("-zmqpubhashblock=<address>");
-    hidden_args.emplace_back("-zmqpubhashtx=<address>");
-    hidden_args.emplace_back("-zmqpubrawblock=<address>");
-    hidden_args.emplace_back("-zmqpubrawtx=<address>");
-#endif
-
-    gArgs.AddArg("-checkblocks=<n>", strprintf("How many blocks to check at startup (default: %u, 0 = all)", DEFAULT_CHECKBLOCKS), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-checklevel=<n>", strprintf("How thorough the block verification of -checkblocks is (0-4, default: %u)", DEFAULT_CHECKLEVEL), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-checkblockindex", strprintf("Do a full consistency check for mapBlockIndex, setBlockIndexCandidates, the active chain and mapBlocksUnlinked occasionally. (default: %u)", defaultChainParams->DefaultConsistencyChecks()), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-checkmempool=<n>", strprintf("Run checks every <n> transactions (default: %u)", defaultChainParams->DefaultConsistencyChecks()), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-checkpoints", strprintf("Disable expensive verification for known chain history (default: %u)", DEFAULT_CHECKPOINTS_ENABLED), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-deprecatedrpc=<method>", "Allows deprecated RPC method(s) to be used", true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-dropmessagestest=<n>", "Randomly drop 1 of every <n> network messages", true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-stopafterblockimport", strprintf("Stop running after importing blocks from disk (default: %u)", DEFAULT_STOPAFTERBLOCKIMPORT), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-stopatheight", strprintf("Stop running after reaching the given height in the main chain (default: %u)", DEFAULT_STOPATHEIGHT), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-limitancestorcount=<n>", strprintf("Do not accept transactions if number of in-mempool ancestors is <n> or more (default: %u)", DEFAULT_ANCESTOR_LIMIT), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-limitancestorsize=<n>", strprintf("Do not accept transactions whose size with all in-mempool ancestors exceeds <n> kilobytes (default: %u)", DEFAULT_ANCESTOR_SIZE_LIMIT), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-limitdescendantcount=<n>", strprintf("Do not accept transactions if any ancestor would have <n> or more in-mempool descendants (default: %u)", DEFAULT_DESCENDANT_LIMIT), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-limitdescendantsize=<n>", strprintf("Do not accept transactions if any ancestor would have more than <n> kilobytes of in-mempool descendants (default: %u).", DEFAULT_DESCENDANT_SIZE_LIMIT), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-addrmantest", "Allows to test address relay on localhost", true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-debug=<category>", "Output debugging information (default: -nodebug, supplying <category> is optional). "
-        "If <category> is not supplied or if <category> = 1, output all debugging information. <category> can be: " + ListLogCategories() + ".", false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-debugexclude=<category>", strprintf("Exclude debugging information for a category. Can be used in conjunction with -debug=1 to output debug logs for all categories except one or more specified categories."), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-help-debug", "Show all debugging options (usage: --help -help-debug)", false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-logips", strprintf("Include IP addresses in debug output (default: %u)", DEFAULT_LOGIPS), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-loglevel=<level>|<category>:<level>", strprintf("Set the global or per-category severity level for logging categories enabled with the -debug configuration option or the logging RPC. Possible values are %s (default=%s). The following levels are always logged: error, warning, info. If <category>:<level> is supplied, the setting will override the global one and may be specified multiple times to set multiple category-specific levels. <category> can be: %s.", BCLog::Logger::LogLevelsString(), BCLog::Logger::LogLevelToStr(BCLog::DEFAULT_LOG_LEVEL), ListLogCategories()), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-loglevelalways", strprintf("Always prepend a category and level (default: %u)", DEFAULT_LOGLEVELALWAYS), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-logratelimit", strprintf("Apply rate limiting to unconditional logging to mitigate disk-filling attacks (default: %u)", BCLog::DEFAULT_LOGRATELIMIT), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-logsourcelocations", strprintf("Prepend debug output with name of the originating source location (source file, line number and function name) (default: %u)", DEFAULT_LOGSOURCELOCATIONS), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-logthreadnames", strprintf("Prepend debug output with name of the originating thread (default: %u)", DEFAULT_LOGTHREADNAMES), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-logtimestamps", strprintf("Prepend debug output with timestamp (default: %u)", DEFAULT_LOGTIMESTAMPS), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-logtimemicros", strprintf("Add microsecond precision to debug timestamps (default: %u)", DEFAULT_LOGTIMEMICROS), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-mocktime=<n>", "Replace actual time with <n> seconds since epoch (default: 0)", true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-maxsigcachesize=<n>", strprintf("Limit sum of signature cache and script execution cache sizes to <n> MiB (default: %u)", DEFAULT_MAX_SIG_CACHE_SIZE), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-maxtipage=<n>", strprintf("Maximum tip age in seconds to consider node in initial block download (default: %u)", DEFAULT_MAX_TIP_AGE), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-printpriority", strprintf("Log transaction fee per kB when mining blocks (default: %u)", DEFAULT_PRINTPRIORITY), true, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-printtoconsole", "Send trace/debug info to console (default: 1 when no -daemon. To disable logging to file, set -nodebuglogfile)", false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-shrinkdebugfile", "Shrink debug.log file on client startup (default: 1 when no -debug)", false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-uacomment=<cmt>", "Append comment to the user agent string", false, OptionsCategory::DEBUG_TEST);
-
-    SetupFederationParamsOptions();
-
-    gArgs.AddArg("-incrementalrelayfee=<amt>", strprintf("Fee rate (in %s/kB) used to define cost of relay, used for mempool limiting and BIP 125 replacement. (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_INCREMENTAL_RELAY_FEE)), true, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-dustrelayfee=<amt>", strprintf("Fee rate (in %s/kB) used to defined dust, the value of an output such that it will cost more than its value in fees at this fee rate to spend it. (default: %s)", CURRENCY_UNIT, FormatMoney(DUST_RELAY_TX_FEE)), true, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-bytespersigop", strprintf("Equivalent bytes per sigop in transactions for relay and mining (default: %u)", DEFAULT_BYTES_PER_SIGOP), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-datacarrier", strprintf("Relay and mine data carrier transactions (default: %u)", DEFAULT_ACCEPT_DATACARRIER), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-datacarriersize", strprintf("Maximum size of data in data carrier transactions we relay and mine (default: %u)", MAX_OP_RETURN_RELAY), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-datacarriermultiple", strprintf("Allow more than one OP_RETURN and data in a data carrier transactions. (default: false)"), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-mempoolreplacement", strprintf("Enable transaction replacement in the memory pool (default: %u)", DEFAULT_ENABLE_REPLACEMENT), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxreplacementcandidates=<n>", strprintf("Do not accept a replacement that would evict more than <n> mempool transactions (default: %u)", DEFAULT_MAX_REPLACEMENT_CANDIDATES), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxstandardtxsize=<n>", strprintf("Maximum size in bytes of transactions we relay and mine, capped at the block size limit (default: %u)", DEFAULT_MAX_STANDARD_TX_SIZE), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-minstandardtxsize=<n>", strprintf("Minimum size in bytes of transactions we relay and mine; must not exceed -maxstandardtxsize capped at the block size limit (default: %u)", DEFAULT_MIN_STANDARD_TX_SIZE), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxscriptsigsize=<n>", strprintf("Maximum size in bytes of a scriptSig in transactions we relay and mine (default: %u)", DEFAULT_MAX_SCRIPTSIG_SIZE), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxbaremultisigkeys=<n>", strprintf("Maximum number of keys in a bare multisig output we relay and mine (1 to %d, default: %u)", ConsensusConstants::MAX_PUBKEYS_PER_MULTISIG, DEFAULT_MAX_BAREMULTISIG_KEYS), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxp2shsigops=<n>", strprintf("Maximum number of signature operations in a P2SH redeem script we relay and mine (default: %u)", DEFAULT_MAX_P2SH_SIGOPS), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxpackagecount=<n>", strprintf("Maximum number of transactions in a package (default: %u)", DEFAULT_MAX_PACKAGE_COUNT), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-maxtxfee=<amt>", strprintf("Maximum total fees (in %s) of a single transaction: those the wallet creates, and those sendrawtransaction, testmempoolaccept and submitpackage accept unless allowhighfees is set (default: %s)",
-        CURRENCY_UNIT, FormatMoney(DEFAULT_TRANSACTION_MAXFEE)), false, OptionsCategory::DEBUG_TEST);
-    gArgs.AddArg("-minrelaytxfee=<amt>", strprintf("Fees (in %s/kB) smaller than this are considered zero fee for relaying, mining and transaction creation (default: %s)",
-        CURRENCY_UNIT, FormatMoney(DEFAULT_MIN_RELAY_TX_FEE)), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-whitelistforcerelay", strprintf("Force relay of transactions from whitelisted peers even if they violate local relay policy (default: %d)", DEFAULT_WHITELISTFORCERELAY), false, OptionsCategory::NODE_RELAY);
-    gArgs.AddArg("-whitelistrelay", strprintf("Accept relayed transactions received from whitelisted peers even when not relaying transactions (default: %d)", DEFAULT_WHITELISTRELAY), false, OptionsCategory::NODE_RELAY);
-
-
-    gArgs.AddArg("-blockmintxfee=<amt>", strprintf("Set lowest fee rate (in %s/kB) for transactions to be included in block creation. (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_BLOCK_MIN_TX_FEE)), false, OptionsCategory::BLOCK_CREATION);
-    gArgs.AddArg("-blockfeatures=<n>", "Override block features to test forking scenarios", true, OptionsCategory::BLOCK_CREATION);
-    gArgs.AddArg("-blockmaxsize=<n>", strprintf("Set maximum block size in bytes (default: %d)", DEFAULT_BLOCK_MAX_SIZE), false, OptionsCategory::BLOCK_CREATION);
-
-    gArgs.AddArg("-rest", strprintf("Accept public REST requests (default: %u)", DEFAULT_REST_ENABLE), false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcallowip=<ip>", "Allow JSON-RPC connections from specified source. Valid for <ip> are a single IP (e.g. 1.2.3.4 or 2001:db8::1), a network/netmask (e.g. 1.2.3.4/255.255.255.0) or a network/CIDR (e.g. 1.2.3.4/24 or 2001:db8::/32). This option can be specified multiple times", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcauth=<userpw>", "Username and hashed password for JSON-RPC connections. The field <userpw> comes in the format: <USERNAME>:<SALT>$<HASH>. A canonical python script is included in share/rpcauth. The client then connects normally using the rpcuser=<USERNAME>/rpcpassword=<PASSWORD> pair of arguments. This option can be specified multiple times", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcbind=<addr>[:port]", "Bind to given address to listen for JSON-RPC connections. This option is ignored unless -rpcallowip is also passed. Port is optional and overrides -rpcport. Use [host]:port notation for IPv6. This option can be specified multiple times (default: 127.0.0.1 and ::1 i.e., localhost, or if -rpcallowip has been specified, 0.0.0.0 and :: i.e., all addresses)", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpccookiefile=<loc>", "Location of the auth cookie. Relative paths will be prefixed by a net-specific datadir location. (default: data dir)", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcpassword=<pw>", "Password for JSON-RPC connections", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcport=<port>", strprintf("Listen for JSON-RPC connections on <port> (default: %u)", defaultChainParams->GetRPCPort()), false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcservertimeout=<n>", strprintf("Timeout during HTTP requests (default: %d)", DEFAULT_HTTP_SERVER_TIMEOUT), true, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcthreads=<n>", strprintf("Set the number of threads to service RPC calls (default: %d)", DEFAULT_HTTP_THREADS), false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcuser=<user>", "Username for JSON-RPC connections", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcwhitelist=<whitelist>", "Set a whitelist to filter incoming RPC calls for a specific user. The field <whitelist> comes in the format: <USERNAME>:<rpc 1>,<rpc 2>,...,<rpc n>. If multiple whitelists are set for a given user, they are set-intersected. See -rpcwhitelistdefault documentation for information on default whitelist behavior.", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcwhitelistdefault", "Sets default behavior for rpc whitelisting. Unless rpcwhitelistdefault is set to 0, if any -rpcwhitelist is set, the rpc server acts as if all rpc users are subject to empty-unless-otherwise-specified whitelists. If rpcwhitelistdefault is set to 1 and no -rpcwhitelist is set, rpc server acts as if all rpc users are subject to empty whitelists.", false, OptionsCategory::RPC);
-    gArgs.AddArg("-rpcworkqueue=<n>", strprintf("Set the depth of the work queue to service RPC calls (default: %d)", DEFAULT_HTTP_WORKQUEUE), true, OptionsCategory::RPC);
-    gArgs.AddArg("-server", "Accept command line and JSON-RPC commands", false, OptionsCategory::RPC);
-
-
-#ifdef DEBUG
-    gArgs.AddArg("-acceptnonstdtxn", "Relay and mine \"non-standard\" transactions (dev only; default: false)", true, OptionsCategory::NODE_RELAY);
-#endif
-
-#if HAVE_DECL_DAEMON
-    gArgs.AddArg("-daemon", "Run in the background as a daemon and accept commands", false, OptionsCategory::OPTIONS);
-#else
-    hidden_args.emplace_back("-daemon");
-#endif
-
-    // Add the hidden options
-    gArgs.AddHiddenArgs(hidden_args);
-}
-
 std::string CopyrightInfo()
 {
     std::string strCopyrightHolderBitcoin = strprintf("Copyright (C) %i-%i %s", 2009, COPYRIGHT_YEAR, COPYRIGHT_HOLDERS_FINAL);
@@ -579,12 +377,12 @@ std::string LicenseInfo()
            "\n";
 }
 
-static void BlockNotifyCallback(bool initialSync, const CBlockIndex *pBlockIndex, double)
+static void BlockNotifyCallback(const std::string& command, bool initialSync, const CBlockIndex *pBlockIndex)
 {
     if (initialSync || !pBlockIndex)
         return;
 
-    std::string strCmd = gArgs.GetArg("-blocknotify", "");
+    std::string strCmd = command;
     if (!strCmd.empty()) {
         boost::replace_all(strCmd, "%s", pBlockIndex->GetBlockHash().GetHex());
         std::thread t(runCommand, strCmd);
@@ -623,7 +421,7 @@ struct CImportingNow
 };
 
 
-static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
+static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles, bool stop_after_block_import)
 {
     ChainstateManager& chainman = *node.chainman;
     BlockIndexMap& blockIndex = chainman.BlockIndex();
@@ -662,11 +460,11 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
     }
 
     // hardcoded $DATADIR/bootstrap.dat
-    fs::path pathBootstrap = GetDataDir() / "bootstrap.dat";
+    fs::path pathBootstrap = FederationParams().Paths().BootstrapFile();
     if (fs::exists(pathBootstrap)) {
         FILE *file = fsbridge::fopen(pathBootstrap, "rb");
         if (file) {
-            fs::path pathBootstrapOld = GetDataDir() / "bootstrap.dat.old";
+            fs::path pathBootstrapOld = FederationParams().Paths().BootstrapOldFile();
             LogPrintf("Importing bootstrap.dat...\n");
             chainman.LoadExternalBlockFile(file, nullptr, &tempXFieldHistory);
             RenameOver(pathBootstrap, pathBootstrapOld);
@@ -708,7 +506,7 @@ static void ThreadImport(NodeContext& node, std::vector<fs::path> vImportFiles)
         }
     }
 
-    if (gArgs.GetBoolArg("-stopafterblockimport", DEFAULT_STOPAFTERBLOCKIMPORT)) {
+    if (stop_after_block_import) {
         LogPrintf("Stopping after block import\n");
         StartShutdown();
         return;
@@ -739,105 +537,33 @@ static bool InitSanityCheck(void)
     return true;
 }
 
-static bool AppInitServers(NodeContext& node)
+static bool AppInitServers(NodeContext& node, const NodeArgsManager::RPCOptions& options)
 {
     RPCServer::OnStarted(&OnRPCStarted);
     RPCServer::OnStopped([&node] { OnRPCStopped(node); });
-    if (!InitHTTPServer())
+    if (!InitHTTPServer(options.http))
         return false;
     StartRPC();
-    if (!StartHTTPRPC(node))
+    if (!StartHTTPRPC(node, options.http_rpc))
         return false;
-    if (gArgs.GetBoolArg("-rest", DEFAULT_REST_ENABLE) && !StartREST(node))
+    if (options.rest && !StartREST(node))
         return false;
-    StartHTTPServer();
+    StartHTTPServer(options.http);
     return true;
 }
 
 // Parameter interaction based on rules
-void InitParameterInteraction()
-{
-    // when specifying an explicit binding address, you want to listen on it
-    // even when -connect or -proxy is specified
-    if (gArgs.IsArgSet("-bind")) {
-        if (gArgs.SoftSetBoolArg("-listen", true))
-            LogPrintf("%s: parameter interaction: -bind set -> setting -listen=1\n", __func__);
-    }
-    if (gArgs.IsArgSet("-whitebind")) {
-        if (gArgs.SoftSetBoolArg("-listen", true))
-            LogPrintf("%s: parameter interaction: -whitebind set -> setting -listen=1\n", __func__);
-    }
-
-    if (gArgs.IsArgSet("-connect")) {
-        // when only connecting to trusted nodes, do not seed via DNS, or listen by default
-        if (gArgs.SoftSetBoolArg("-dnsseed", false))
-            LogPrintf("%s: parameter interaction: -connect set -> setting -dnsseed=0\n", __func__);
-        if (gArgs.SoftSetBoolArg("-listen", false))
-            LogPrintf("%s: parameter interaction: -connect set -> setting -listen=0\n", __func__);
-    }
-
-    if (gArgs.IsArgSet("-proxy")) {
-        // to protect privacy, do not listen by default if a default proxy server is specified
-        if (gArgs.SoftSetBoolArg("-listen", false))
-            LogPrintf("%s: parameter interaction: -proxy set -> setting -listen=0\n", __func__);
-        // to protect privacy, do not use UPNP when a proxy is set. The user may still specify -listen=1
-        // to listen locally, so don't rely on this happening through -listen below.
-        if (gArgs.SoftSetBoolArg("-upnp", false))
-            LogPrintf("%s: parameter interaction: -proxy set -> setting -upnp=0\n", __func__);
-        // to protect privacy, do not discover addresses by default
-        if (gArgs.SoftSetBoolArg("-discover", false))
-            LogPrintf("%s: parameter interaction: -proxy set -> setting -discover=0\n", __func__);
-    }
-
-    if (!gArgs.GetBoolArg("-listen", DEFAULT_LISTEN)) {
-        // do not map ports or try to retrieve public IP when not listening (pointless)
-        if (gArgs.SoftSetBoolArg("-upnp", false))
-            LogPrintf("%s: parameter interaction: -listen=0 -> setting -upnp=0\n", __func__);
-        if (gArgs.SoftSetBoolArg("-discover", false))
-            LogPrintf("%s: parameter interaction: -listen=0 -> setting -discover=0\n", __func__);
-        if (gArgs.SoftSetBoolArg("-listenonion", false))
-            LogPrintf("%s: parameter interaction: -listen=0 -> setting -listenonion=0\n", __func__);
-    }
-
-    if (gArgs.IsArgSet("-externalip")) {
-        // if an explicit public IP is specified, do not try to find others
-        if (gArgs.SoftSetBoolArg("-discover", false))
-            LogPrintf("%s: parameter interaction: -externalip set -> setting -discover=0\n", __func__);
-    }
-
-    // disable whitelistrelay in blocksonly mode
-    if (gArgs.GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY)) {
-        if (gArgs.SoftSetBoolArg("-whitelistrelay", false))
-            LogPrintf("%s: parameter interaction: -blocksonly=1 -> setting -whitelistrelay=0\n", __func__);
-    }
-
-    // Forcing relay from whitelisted hosts implies we will accept relays from them in the first place.
-    if (gArgs.GetBoolArg("-whitelistforcerelay", DEFAULT_WHITELISTFORCERELAY)) {
-        if (gArgs.SoftSetBoolArg("-whitelistrelay", true))
-            LogPrintf("%s: parameter interaction: -whitelistforcerelay=1 -> setting -whitelistrelay=1\n", __func__);
-    }
-
-    // Warn if network-specific options (-addnode, -connect, etc) are
-    // specified in default section of config file, but not overridden
-    // on the command line or in this network's section of the config file.
-    gArgs.WarnForSectionOnlyArgs();
-}
-
-static std::string ResolveErrMsg(const char * const optname, const std::string& strBind)
-{
-    return strprintf(_("Cannot resolve -%s address: '%s'"), optname, strBind);
-}
-
 /**
  * Initialize global loggers.
  *
  * Note that this is called very early in the process lifetime, so you should be
  * careful about what global state you rely on here.
  */
-void InitLogging()
+void InitLogging(const NodeArgsManager& args)
 {
-    if (!gArgs.IsArgNegated("-debuglogfile")) {
-        g_debug_log_file = new DebugLogFile(AbsPathForConfigVal(gArgs.GetArg("-debuglogfile", DEFAULT_DEBUGLOGFILE)));
+    const BCLog::Logger::Options options = args.BuildLoggingOptions();
+    if (options.print_to_file) {
+        g_debug_log_file = new DebugLogFile(FederationParams().Paths().DebugLogFile());
         SetLogInstance(g_debug_log_file);
     }
 
@@ -846,14 +572,15 @@ void InitLogging()
     // debug.log.
     LogPrintf("\n\n\n\n\n");
 
-    LogInstance().m_print_to_console = gArgs.GetBoolArg("-printtoconsole", !gArgs.GetBoolArg("-daemon", false));
-    LogInstance().m_log_timestamps = gArgs.GetBoolArg("-logtimestamps", DEFAULT_LOGTIMESTAMPS);
-    LogInstance().m_log_time_micros = gArgs.GetBoolArg("-logtimemicros", DEFAULT_LOGTIMEMICROS);
-    LogInstance().m_log_threadnames = gArgs.GetBoolArg("-logthreadnames", DEFAULT_LOGTHREADNAMES);
-    LogInstance().m_log_sourcelocations = gArgs.GetBoolArg("-logsourcelocations", DEFAULT_LOGSOURCELOCATIONS);
-    LogInstance().m_always_print_category_level = gArgs.GetBoolArg("-loglevelalways", DEFAULT_LOGLEVELALWAYS);
-
-    fLogIPs = gArgs.GetBoolArg("-logips", DEFAULT_LOGIPS);
+    for (const auto& [option, value] : LogInstance().ApplyOptions(options)) {
+        if (option != "-loglevel") {
+            InitWarning(strprintf(_("Unsupported logging category %s=%s."), option, value));
+        } else if (value.find(':') == std::string::npos) {
+            InitWarning(strprintf(_("Unsupported global logging level %s=%s. Valid values: %s."), option, value, BCLog::Logger::LogLevelsString()));
+        } else {
+            InitWarning(strprintf(_("Unsupported category-specific logging level %s=%s. Expected %s=<category>:<loglevel>. Valid categories: %s. Valid loglevels: %s."), option, value, option, ListLogCategories(), BCLog::Logger::LogLevelsString()));
+        }
+    }
 
     std::string version_string = FormatFullVersion();
 #ifdef DEBUG
@@ -886,7 +613,7 @@ ServiceFlags nLocalServices = ServiceFlags(NODE_NETWORK | NODE_NETWORK_LIMITED);
     std::terminate();
 };
 
-bool AppInitBasicSetup()
+bool AppInitBasicSetup(const NodeArgsManager& args)
 {
     // ********************************************************* Step 1: setup
 #ifdef _MSC_VER
@@ -914,7 +641,7 @@ bool AppInitBasicSetup()
         return InitError("Initializing networking failed");
 
 #ifndef WIN32
-    if (!gArgs.GetBoolArg("-sysperms", false)) {
+    if (!args.BuildStartupOptions().sysperms) {
         umask(077);
     }
 
@@ -936,32 +663,24 @@ bool AppInitBasicSetup()
     return true;
 }
 
-bool AppInitParameterInteraction(NodeContext& node)
+bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 {
     const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
 
-    // also see: InitParameterInteraction()
+    // also see: NodeArgsManager::InterpretParameters()
 
-    if (!fs::is_directory(GetBlocksDir())) {
-        return InitError(strprintf(_("Specified blocks directory \"%s\" does not exist."), gArgs.GetArg("-blocksdir", "").c_str()));
+    std::string error;
+    if (!args.CheckParameters(error)) {
+        return InitError(error);
     }
+    node.notifications.InitOptions(args.BuildNotificationOptions());
 
-    // if using block pruning, then disallow txindex
-    if (gArgs.GetArg("-prune", 0)) {
-        if (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX))
-            return InitError(_("Prune mode is incompatible with -txindex."));
-    }
-
-    // -bind and -whitebind can't be set when not listening
-    size_t nUserBind = gArgs.GetArgs("-bind").size() + gArgs.GetArgs("-whitebind").size();
-    if (nUserBind != 0 && !gArgs.GetBoolArg("-listen", DEFAULT_LISTEN)) {
-        return InitError("Cannot set -bind or -whitebind together with -listen=0");
-    }
+    const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
 
     // Make sure enough file descriptors are available
-    int nBind = std::max(nUserBind, size_t(1));
-    nUserMaxConnections = gArgs.GetArg("-maxconnections", DEFAULT_MAX_PEER_CONNECTIONS);
+    const int32_t nBind = static_cast<int32_t>(std::max<uint64_t>(limits.binds, 1));
+    nUserMaxConnections = limits.max_connections;
     nMaxConnections = std::max(nUserMaxConnections, 0);
 
     // Trim requested connection counts, to fit into system limitations
@@ -976,81 +695,29 @@ bool AppInitParameterInteraction(NodeContext& node)
         InitWarning(strprintf(_("Reducing -maxconnections from %d to %d, because of system limitations."), nUserMaxConnections, nMaxConnections));
 
     // ********************************************************* Step 3: parameter-to-internal-flags
-    if (gArgs.IsArgSet("-debug")) {
-        // Special-case: if -debug=0/-nodebug is set, turn off debugging messages
-        const std::vector<std::string> categories = gArgs.GetArgs("-debug");
 
-        if (std::none_of(categories.begin(), categories.end(),
-            [](std::string cat){return cat == "0" || cat == "none";})) {
-            for (const auto& cat : categories) {
-                if (!LogInstance().EnableCategory(cat)) {
-                    InitWarning(strprintf(_("Unsupported logging category %s=%s."), "-debug", cat));
-                }
-            }
-        }
+    // Set before the wallet RPCs are registered; wallets loaded later by RPC use them too.
+    WalletOptions wallet_options;
+    if (!args.BuildWalletOptions(wallet_options, error)) {
+        return InitError(error);
     }
+    g_wallet_init_interface.SetOptions(wallet_options);
 
-    // Now remove the logging categories which were explicitly excluded
-    for (const std::string& cat : gArgs.GetArgs("-debugexclude")) {
-        if (!LogInstance().DisableCategory(cat)) {
-            InitWarning(strprintf(_("Unsupported logging category %s=%s."), "-debugexclude", cat));
-        }
+    PolicySettings::Options policy_options;
+    if (!args.BuildPolicyOptions(policy_options, error)) {
+        return InitError(error);
     }
-
-    // A level alone sets the global level; <category>:<level> sets that category's.
-    for (const std::string& level_str : gArgs.GetArgs("-loglevel")) {
-        const auto colon{level_str.find(':')};
-        if (colon == std::string::npos) {
-            if (!LogInstance().SetLogLevel(level_str)) {
-                InitWarning(strprintf(_("Unsupported global logging level %s=%s. Valid values: %s."), "-loglevel", level_str, BCLog::Logger::LogLevelsString()));
-            }
-        } else if (!LogInstance().SetCategoryLogLevel(level_str.substr(0, colon), level_str.substr(colon + 1))) {
-            InitWarning(strprintf(_("Unsupported category-specific logging level %s=%s. Expected %s=<category>:<loglevel>. Valid categories: %s. Valid loglevels: %s."), "-loglevel", level_str, "-loglevel", ListLogCategories(), BCLog::Logger::LogLevelsString()));
-        }
-    }
-
-    // Check for -debugnet
-    if (gArgs.GetBoolArg("-debugnet", false))
-        InitWarning(_("Unsupported argument -debugnet ignored, use -debug=net."));
-    // Check for -socks - as this is a privacy risk to continue, exit here
-    if (gArgs.IsArgSet("-socks"))
-        return InitError(_("Unsupported argument -socks found. Setting SOCKS version isn't possible anymore, only SOCKS5 proxies are supported."));
-    // Check for -tor - as this is a privacy risk to continue, exit here
-    if (gArgs.GetBoolArg("-tor", false))
-        return InitError(_("Unsupported argument -tor found, use -onion."));
-
-    if (gArgs.GetBoolArg("-benchmark", false))
-        InitWarning(_("Unsupported argument -benchmark ignored, use -debug=bench."));
-
-    if (gArgs.GetBoolArg("-whitelistalwaysrelay", false))
-        InitWarning(_("Unsupported argument -whitelistalwaysrelay ignored, use -whitelistrelay and/or -whitelistforcerelay."));
-
-    if (gArgs.IsArgSet("-blockminsize"))
-        InitWarning("Unsupported argument -blockminsize ignored.");
-
-    nConnectTimeout = gArgs.GetArg("-timeout", DEFAULT_CONNECT_TIMEOUT);
-    if (nConnectTimeout <= 0)
-        nConnectTimeout = DEFAULT_CONNECT_TIMEOUT;
-
-    // The wallet's parameter interaction may soft-set -persistmempool, so the
-    // policy is read after it.
-    if (!g_wallet_init_interface.ParameterInteraction()) return false;
-
-    try {
-        node.policy = std::make_unique<const PolicySettings>(gArgs, gArgs.GetChainMode());
-    } catch (const std::exception& e) {
-        return InitError(e.what());
-    }
+    node.policy = std::make_unique<const PolicySettings>(policy_options);
     g_policy_settings = node.policy.get();
     // Also the raw-transaction RPCs' limit, so warned about with or without a wallet.
     if (node.policy->maxTxFee > HIGH_MAX_TX_FEE) {
         InitWarning(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
     }
 
-    node.cache = std::make_unique<const CacheSettings>(gArgs);
+    node.cache = std::make_unique<const CacheSettings>(args.BuildCacheOptions());
     node.chainman = std::make_unique<ChainstateManager>();
     ChainstateManager& chainman = *node.chainman;
-    chainman.InitOptions(ChainstateManager::Options(gArgs, chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
+    chainman.InitOptions(args.BuildChainstateOptions(chainparams.DefaultConsistencyChecks(), node.cache->nCoinCacheUsage));
     node.notifications.Subscribe(FatalErrorDialog::Instance());
     node.notifications.Subscribe(NodeShutdown::Instance());
     chainman.SetNotifications(&node.notifications);
@@ -1059,29 +726,22 @@ bool AppInitParameterInteraction(NodeContext& node)
         LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
     else
         LogPrintf("Validating signatures for all blocks.\n");
-    try {
-        chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
-    } catch (const std::exception& e) {
-        return InitError(e.what());
+    BlockFileManager::Options block_file_options;
+    if (!args.BuildBlockFileOptions(Params().PruneAfterHeight(), block_file_options, error)) {
+        return InitError(error);
     }
+    chainman.InitBlockFileManager(block_file_options);
     node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
-    try {
-        // Checkmempool and checkblockindex default to true in dev mode
-        node.mempool = std::make_unique<CTxMemPool>(CTxMemPool::Options(gArgs, chainparams.DefaultConsistencyChecks()));
-    } catch (const std::exception& e) {
-        return InitError(e.what());
+    // Checkmempool and checkblockindex default to true in dev mode
+    CTxMemPool::Options mempool_options;
+    if (!args.BuildMempoolOptions(chainparams.DefaultConsistencyChecks(), mempool_options, error)) {
+        return InitError(error);
     }
+    node.mempool = std::make_unique<CTxMemPool>(mempool_options);
     chainman.InitializeChainstate(*node.mempool);
 
     // Option to startup with mocktime set (used for regression testing):
-    SetMockTime(gArgs.GetArg("-mocktime", 0)); // SetMockTime(0) is a no-op
-
-    if (gArgs.GetBoolArg("-peerbloomfilters", DEFAULT_PEERBLOOMFILTERS))
-        nLocalServices = ServiceFlags(nLocalServices | NODE_BLOOM);
-
-    if (!gArgs.GetBoolArg("-dnsseed", true) && gArgs.IsArgSet("-addseeder")) {
-        return InitError("DNS seeding is disabled. But DNS seeders are configured in -addseeder.");
-    }
+    SetMockTime(args.BuildStartupOptions().mock_time); // SetMockTime(0) is a no-op
 
     return true;
 }
@@ -1089,8 +749,9 @@ bool AppInitParameterInteraction(NodeContext& node)
 static bool LockDataDirectory(bool probeOnly)
 {
     // Make sure only a single Tapyrus process is using the data directory.
-    fs::path datadir = GetDataDir();
-    switch(LockDirectory(datadir, ".lock", probeOnly))
+    const fs::path lock_file = FederationParams().Paths().LockFile();
+    const fs::path datadir = lock_file.parent_path();
+    switch(LockDirectory(datadir, lock_file.filename(), probeOnly))
     {
         case LockResult::ErrorWrite:
             return InitError(strprintf(_("Cannot write to data directory '%s'; check permissions."), datadir.string()));
@@ -1135,16 +796,17 @@ bool AppInitLockDataDirectory()
     return true;
 }
 
-bool AppInitMain(NodeContext& node)
+bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 {
     ChainstateManager& chainman = *node.chainman;
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     // ********************************************************* Step 4a: application initialization
 #ifndef WIN32
-    CreatePidFile(GetPidFile(), getpid());
+    CreatePidFile(FederationParams().Paths().PidFile(), getpid());
 #endif
+    const BCLog::Logger::Options logging_options = args.BuildLoggingOptions();
     if (g_debug_log_file) {
-        if (gArgs.GetBoolArg("-shrinkdebugfile", g_debug_log_file->DefaultShrink())) {
+        if (logging_options.shrink_debug_file.value_or(g_debug_log_file->DefaultShrink())) {
             // Do this first since it both loads a bunch of debug.log into memory,
             // and because this needs to happen before any other debug.log printing
             g_debug_log_file->Shrink();
@@ -1157,28 +819,26 @@ bool AppInitMain(NodeContext& node)
 
     if (!LogInstance().m_log_timestamps)
         LogPrintf("Startup time: %s\n", FormatISO8601DateTime(GetTime()));
-    LogPrintf("Default data directory %s\n", GetDefaultDataDir().string());
-    LogPrintf("Using data directory %s\n", GetDataDir().string());
-    LogPrintf("Using config file %s\n", GetConfigFile(gArgs.GetArg("-conf", BITCOIN_CONF_FILENAME)).string());
+    LogPrintf("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
+    LogPrintf("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
+    LogPrintf("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
     LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", nMaxConnections, nFD);
 
     // Warn about relative -datadir path.
-    if (gArgs.IsArgSet("-datadir") && !fs::path(gArgs.GetArg("-datadir", "")).is_absolute()) {
+    const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
+    if (!startup.relative_data_dir.empty()) {
         LogPrintf("Warning: relative datadir option '%s' specified, which will be interpreted relative to the " /* Continued */
                   "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
                   "from a different location, it will be unable to locate the current data files. There could "
                   "also be data loss if tapyrus is started while in a temporary directory.\n",
-            gArgs.GetArg("-datadir", ""), fs::current_path().string());
+            startup.relative_data_dir, fs::current_path().string());
     }
-    //Now initialise FederationParams - this contains all the network parameters which are configurable
     //Read genesis block from file now - we are sure that data dir exists.
     try {
-        SelectFederationParams(gArgs.GetChainMode());
-        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(), gArgs.GetChainMode(), FederationParams().NetworkId()));
+        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), FederationParams().Mode(), FederationParams().NetworkId()));
         chainman.InitXFieldHistory();
     } catch (const std::exception& e) {
-        fprintf(stderr, "Error: %s\n", e.what());
-        return false;
+        return InitError(e.what());
     }
     LogPrintf("Genesis Block [%s] of Tapyrus network [%s] Loaded successfully\n", chainman.Settings().GenesisBlock().GetHash().ToString(), FederationParams().NetworkIDString());
 
@@ -1200,7 +860,7 @@ bool AppInitMain(NodeContext& node)
         chainman.ValidationCaches().Resize(node.cache->nValidationCacheBytes);
     }
 
-    const int nScriptCheckThreads = chainman.GetOptions().nScriptCheckThreads;
+    const int32_t nScriptCheckThreads = chainman.GetOptions().nScriptCheckThreads;
     LogPrintf("Using %u threads for script verification\n", nScriptCheckThreads);
     if (nScriptCheckThreads) {
         chainman.StartScriptCheckWorkerThreads();
@@ -1215,7 +875,7 @@ bool AppInitMain(NodeContext& node)
         RandAddPeriodic();
     }, 60000);
 
-    if (gArgs.GetBoolArg("-logratelimit", BCLog::DEFAULT_LOGRATELIMIT)) {
+    if (logging_options.rate_limit) {
         LogInstance().SetRateLimiting(BCLog::LogRateLimiter::Create(
             [](std::function<void()> func, std::chrono::milliseconds window) { scheduler.scheduleEvery(std::move(func), window.count()); },
             BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
@@ -1241,10 +901,16 @@ bool AppInitMain(NodeContext& node)
      * that the server is there and will be ready later).  Warmup mode will
      * be disabled when initialisation is finished.
      */
-    if (gArgs.GetBoolArg("-server", false))
+    NodeArgsManager::RPCOptions rpc_options;
+    std::string rpc_error;
+    if (!args.BuildRPCOptions(rpc_options, rpc_error)) {
+        return InitError(rpc_error);
+    }
+    SetRPCServerOptions(rpc_options.rpc);
+    if (rpc_options.server)
     {
         uiInterface.InitMessage.connect(SetRPCWarmupStatus);
-        if (!AppInitServers(node))
+        if (!AppInitServers(node, rpc_options))
             return InitError(_("Unable to start HTTP server. See debug log for details."));
     }
 
@@ -1261,120 +927,73 @@ bool AppInitMain(NodeContext& node)
     node.connman = std::unique_ptr<CConnman>(new CConnman(GetRand(std::numeric_limits<uint64_t>::max()), GetRand(std::numeric_limits<uint64_t>::max())));
     CConnman& connman = *node.connman;
 
-    node.peerman.reset(new PeerManager(connman, chainman, *node.mempool, scheduler, node.notifications));
+    NodeArgsManager::NetOptions net_options;
+    std::string net_error;
+    if (!args.BuildNetOptions(net_options, net_error)) {
+        return InitError(net_error);
+    }
+
+    node.peerman.reset(new PeerManager(net_options.peerman, connman, chainman, *node.mempool, scheduler, node.notifications));
     RegisterValidationInterface(node.peerman.get());
 
-    // sanitize comments per BIP-0014, format user agent and check total size
-    std::vector<std::string> uacomments;
-    for (const std::string& cmt : gArgs.GetArgs("-uacomment")) {
-        if (cmt != SanitizeString(cmt, SAFE_CHARS_UA_COMMENT))
-            return InitError(strprintf(_("User Agent comment (%s) contains unsafe characters."), cmt));
-        uacomments.push_back(cmt);
-    }
-    strSubVersion = FormatSubVersion(PACKAGE_NAME, CLIENT_VERSION, uacomments);
-    if (strSubVersion.size() > MAX_SUBVERSION_LENGTH) {
-        return InitError(strprintf(_("Total length of network version string (%i) exceeds maximum length (%i). Reduce the number or size of uacomments."),
-            strSubVersion.size(), MAX_SUBVERSION_LENGTH));
-    }
+    strSubVersion = net_options.sub_version;
+    if (net_options.peer_bloom_filters)
+        nLocalServices = ServiceFlags(nLocalServices | NODE_BLOOM);
 
-    if (gArgs.IsArgSet("-onlynet")) {
-        std::set<enum Network> nets;
-        for (const std::string& snet : gArgs.GetArgs("-onlynet")) {
-            enum Network net = ParseNetwork(snet);
-            if (net == NET_UNROUTABLE)
-                return InitError(strprintf(_("Unknown network specified in -onlynet: '%s'"), snet));
-            nets.insert(net);
-        }
+    if (!net_options.only_nets.empty()) {
         for (int n = 0; n < NET_MAX; n++) {
             enum Network net = (enum Network)n;
-            if (!nets.count(net))
+            if (!net_options.only_nets.count(net))
                 SetLimited(net);
         }
     }
 
-    // Check for host lookup allowed before parsing any network related parameters
-    fNameLookup = gArgs.GetBoolArg("-dns", DEFAULT_NAME_LOOKUP);
+    fNameLookup = net_options.name_lookup;
+    nConnectTimeout = net_options.connect_timeout;
+    SetListenPort(net_options.listen_port);
+    g_addrman_test = net_options.addrman_test;
 
-    bool proxyRandomize = gArgs.GetBoolArg("-proxyrandomize", DEFAULT_PROXYRANDOMIZE);
-    // -proxy sets a proxy for all outgoing network traffic
-    // -noproxy (or -proxy=0) as well as the empty string can be used to not set a proxy, this is the default
-    std::string proxyArg = gArgs.GetArg("-proxy", "");
     SetLimited(NET_ONION);
-    if (proxyArg != "" && proxyArg != "0") {
-        CService proxyAddr;
-        if (!Lookup(proxyArg.c_str(), proxyAddr, 9050, fNameLookup)) {
-            return InitError(strprintf(_("Invalid -proxy address or hostname: '%s'"), proxyArg));
-        }
-
-        proxyType addrProxy = proxyType(proxyAddr, proxyRandomize);
-        if (!addrProxy.IsValid())
-            return InitError(strprintf(_("Invalid -proxy address or hostname: '%s'"), proxyArg));
-
-        SetProxy(NET_IPV4, addrProxy);
-        SetProxy(NET_IPV6, addrProxy);
-        SetProxy(NET_ONION, addrProxy);
-        SetNameProxy(addrProxy);
+    if (net_options.proxy) {
+        SetProxy(NET_IPV4, *net_options.proxy);
+        SetProxy(NET_IPV6, *net_options.proxy);
+        SetProxy(NET_ONION, *net_options.proxy);
+        SetNameProxy(*net_options.proxy);
         SetLimited(NET_ONION, false); // by default, -proxy sets onion as reachable, unless -noonion later
     }
-
-    // -onion can be used to set only a proxy for .onion, or override normal proxy for .onion addresses
-    // -noonion (or -onion=0) disables connecting to .onion entirely
-    // An empty string is used to not override the onion proxy (in which case it defaults to -proxy set above, or none)
-    std::string onionArg = gArgs.GetArg("-onion", "");
-    if (onionArg != "") {
-        if (onionArg == "0") { // Handle -noonion/-onion=0
-            SetLimited(NET_ONION); // set onions as unreachable
-        } else {
-            CService onionProxy;
-            if (!Lookup(onionArg.c_str(), onionProxy, 9050, fNameLookup)) {
-                return InitError(strprintf(_("Invalid -onion address or hostname: '%s'"), onionArg));
-            }
-            proxyType addrOnion = proxyType(onionProxy, proxyRandomize);
-            if (!addrOnion.IsValid())
-                return InitError(strprintf(_("Invalid -onion address or hostname: '%s'"), onionArg));
-            SetProxy(NET_ONION, addrOnion);
-            SetLimited(NET_ONION, false);
-        }
+    if (net_options.onion_disabled) {
+        SetLimited(NET_ONION); // set onions as unreachable
+    } else if (net_options.onion_proxy) {
+        SetProxy(NET_ONION, *net_options.onion_proxy);
+        SetLimited(NET_ONION, false);
     }
 
-    // see Step 2: parameter interactions for more information about these
-    fListen = gArgs.GetBoolArg("-listen", DEFAULT_LISTEN);
-    fDiscover = gArgs.GetBoolArg("-discover", true);
-    fRelayTxes = !gArgs.GetBoolArg("-blocksonly", DEFAULT_BLOCKSONLY);
+    fListen = net_options.listen;
+    fDiscover = net_options.discover;
+    fRelayTxes = net_options.relay_txes;
 
-    for (const std::string& strAddr : gArgs.GetArgs("-externalip")) {
-        CService addrLocal;
-        if (Lookup(strAddr.c_str(), addrLocal, GetListenPort(), fNameLookup) && addrLocal.IsValid())
-            AddLocal(addrLocal, LOCAL_MANUAL);
-        else
-            return InitError(ResolveErrMsg("externalip", strAddr));
+    for (const CService& addrLocal : net_options.external_ips) {
+        AddLocal(addrLocal, LOCAL_MANUAL);
     }
 
 #if ENABLE_ZMQ
-    g_zmq_notification_interface = CZMQNotificationInterface::Create(
+    g_zmq_notification_interface = CZMQNotificationInterface::Create(args.BuildZMQOptions(),
         [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
 
     if (g_zmq_notification_interface) {
         RegisterValidationInterface(g_zmq_notification_interface);
     }
 #endif
-    uint64_t nMaxOutboundLimit = 0; //unlimited unless -maxuploadtarget is set
-    uint64_t nMaxOutboundTimeframe = MAX_UPLOAD_TIMEFRAME;
-
-    if (gArgs.IsArgSet("-maxuploadtarget")) {
-        nMaxOutboundLimit = gArgs.GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET)*1024*1024;
-    }
-
     // ********************************************************* Step 7: load block chain
 
     BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
-    chainman.SetReindexing(gArgs.GetBoolArg("-reindex", false));
+    chainman.SetReindexing(startup.reindex);
 
     const CacheSettings& cache = *node.cache;
     int64_t nMempoolSizeMax = node.mempool->MaxSize();
     LogPrintf("Cache configuration:\n");
     LogPrintf("* Using %.1fMiB for block index database\n", cache.nBlockTreeDBCache * (1.0 / 1024 / 1024));
-    if (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX)) {
+    if (startup.txindex) {
         LogPrintf("* Using %.1fMiB for transaction index database\n", cache.nTxIndexCache * (1.0 / 1024 / 1024));
     }
     LogPrintf("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
@@ -1398,7 +1017,7 @@ bool AppInitMain(NodeContext& node)
                 // Close the previous loop's block tree database; opening one that
                 // wipes deletes the existing files, which fails while they are open.
                 blockIndex.CloseDB();
-                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree);
+                blockIndex.OpenDB(cache.nBlockTreeDBCache, false, wipeBlockTree, chainman.GetOptions().db_options);
 
                 if (wipeBlockTree) {
                     blockIndex.DB().WriteReindexing(true);
@@ -1517,7 +1136,7 @@ bool AppInitMain(NodeContext& node)
 
                 if (!is_coinsview_empty) {
                     uiInterface.InitMessage(_("Verifying blocks..."));
-                    if (chainman.HavePruned() && gArgs.GetArg("-checkblocks", DEFAULT_CHECKBLOCKS) > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
+                    if (chainman.HavePruned() && int64_t{chainman.GetOptions().nCheckBlocks} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
                         LogPrintf("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
                             BlockFileManager::MIN_BLOCKS_TO_KEEP);
                     }
@@ -1531,8 +1150,8 @@ bool AppInitMain(NodeContext& node)
                         break;
                     }
 
-                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), gArgs.GetArg("-checklevel", DEFAULT_CHECKLEVEL),
-                                  gArgs.GetArg("-checkblocks", DEFAULT_CHECKBLOCKS))) {
+                    if (!CVerifyDB().VerifyDB(chainman.ActiveChainstate(), &chainman.ActiveChainstate().CoinsDB(), chainman.GetOptions().nCheckLevel,
+                                  chainman.GetOptions().nCheckBlocks)) {
                         strLoadError = _("Corrupted block database detected");
                         break;
                     }
@@ -1582,7 +1201,7 @@ bool AppInitMain(NodeContext& node)
         return InitError(standardSizeError);
     }
 
-    fs::path est_path = GetDataDir() / FEE_ESTIMATES_FILENAME;
+    fs::path est_path = FederationParams().Paths().FeeEstimatesFile();
     CAutoFile est_filein(fsbridge::fopen(est_path, "rb"), SER_DISK, CLIENT_VERSION);
     // Allowed to fail as this file IS missing on first startup.
     if (!est_filein.IsNull())
@@ -1590,7 +1209,7 @@ bool AppInitMain(NodeContext& node)
     fFeeEstimatesInitialized = true;
 
     // ********************************************************* Step 8: start indexers
-    if (gArgs.GetBoolArg("-txindex", DEFAULT_TXINDEX)) {
+    if (startup.txindex) {
         g_txindex = MakeUnique<TxIndex>(chainman, node.notifications, cache.nTxIndexCache, false, chainman.IsReindexing());
         g_txindex->Start();
     }
@@ -1624,15 +1243,13 @@ bool AppInitMain(NodeContext& node)
         fHaveGenesis = true;
     }
 
-    if (gArgs.IsArgSet("-blocknotify"))
-        uiInterface.NotifyBlockTip.connect(&BlockNotifyCallback);
-
-    std::vector<fs::path> vImportFiles;
-    for (const std::string& strFile : gArgs.GetArgs("-loadblock")) {
-        vImportFiles.push_back(strFile);
+    if (!startup.block_notify.empty()) {
+        uiInterface.NotifyBlockTip.connect([command = startup.block_notify](bool initialSync, const CBlockIndex* pBlockIndex, double) {
+            BlockNotifyCallback(command, initialSync, pBlockIndex);
+        });
     }
 
-    scheduler.m_load_block = std::thread(std::bind(&ThreadImport, std::ref(node), vImportFiles));
+    scheduler.m_load_block = std::thread(std::bind(&ThreadImport, std::ref(node), startup.load_blocks, startup.stop_after_block_import));
 
     // Wait for genesis block to be processed
     {
@@ -1666,11 +1283,11 @@ bool AppInitMain(NodeContext& node)
     Discover();
 
     // Map ports with UPnP
-    if (gArgs.GetBoolArg("-upnp", DEFAULT_UPNP)) {
+    if (net_options.upnp) {
         StartMapPort();
     }
 
-    CConnman::Options connOptions;
+    CConnman::Options connOptions = net_options.connman;
     connOptions.nLocalServices = nLocalServices;
     connOptions.nMaxConnections = nMaxConnections;
     connOptions.nMaxOutbound = std::min(MAX_OUTBOUND_CONNECTIONS, connOptions.nMaxConnections);
@@ -1678,135 +1295,11 @@ bool AppInitMain(NodeContext& node)
     connOptions.nMaxFeeler = 1;
     connOptions.uiInterface = &uiInterface;
     connOptions.m_msgproc = node.peerman.get();
-    connOptions.nSendBufferMaxSize = 1000*gArgs.GetArg("-maxsendbuffer", DEFAULT_MAXSENDBUFFER);
-    connOptions.nReceiveFloodSize = 1000*gArgs.GetArg("-maxreceivebuffer", DEFAULT_MAXRECEIVEBUFFER);
-    connOptions.m_added_nodes = gArgs.GetArgs("-addnode");
 
-    connOptions.nMaxOutboundTimeframe = nMaxOutboundTimeframe;
-    connOptions.nMaxOutboundLimit = nMaxOutboundLimit;
-
-    // An int64_t sum, so -port=65535 leaves no default onion port rather than wrapping to 0.
-    const int64_t default_onion_port = int64_t{GetListenPort()} + 1;
-    const std::string no_default_onion_port = strprintf(_("-port=%u leaves no port for an onion bind at the P2P port + 1. Give the onion bind its own port with -bind=<addr>:<port>=onion."), GetListenPort());
-    for (const std::string& strBind : gArgs.GetArgs("-bind")) {
-        CService addrBind;
-        const size_t suffix_pos = strBind.rfind('=');
-        if (suffix_pos == std::string::npos) {
-            if (!Lookup(strBind.c_str(), addrBind, GetListenPort(), false)) {
-                return InitError(ResolveErrMsg("bind", strBind));
-            }
-            connOptions.vBinds.push_back(addrBind);
-        } else if (strBind.substr(suffix_pos + 1) == "onion") {
-            if (!Lookup(strBind.substr(0, suffix_pos).c_str(), addrBind, 0, false)) {
-                return InitError(ResolveErrMsg("bind", strBind));
-            }
-            if (addrBind.GetPort() == 0) {
-                if (fListen && default_onion_port > 65535) return InitError(no_default_onion_port);
-                addrBind = CService(addrBind, static_cast<uint16_t>(default_onion_port));
-            }
-            connOptions.onion_binds.push_back(addrBind);
-        } else {
-            return InitError(ResolveErrMsg("bind", strBind));
-        }
-    }
-    for (const std::string& strBind : gArgs.GetArgs("-whitebind")) {
-        CService addrBind;
-        if (!Lookup(strBind.c_str(), addrBind, 0, false)) {
-            return InitError(ResolveErrMsg("whitebind", strBind));
-        }
-        if (addrBind.GetPort() == 0) {
-            return InitError(strprintf(_("Need to specify a port with -whitebind: '%s'"), strBind));
-        }
-        connOptions.vWhiteBinds.push_back(addrBind);
-    }
-    connOptions.bind_on_any = gArgs.GetArgs("-bind").empty() && gArgs.GetArgs("-whitebind").empty();
-
-    // Tor forwards the onion service to the first onion bind. With no onion bind and no -bind, listen
-    // for Tor on loopback at the P2P port + 1, so Tor inbound peers never share a port with clearnet ones.
-    const bool listen_onion = gArgs.GetBoolArg("-listenonion", DEFAULT_LISTEN_ONION);
-    CService onion_service_target;
-    bool onion_target_is_clearnet{false};
-    if (!connOptions.onion_binds.empty()) {
-        onion_service_target = connOptions.onion_binds.front();
-    } else if (!connOptions.vBinds.empty()) {
-        onion_service_target = connOptions.vBinds.front();
-        onion_target_is_clearnet = true;
-        if (listen_onion) {
-            InitWarning(strprintf(_("No onion bind is given, so the Tor onion service forwards to the clearnet listener %s and its peers are not tagged as Tor. Add -bind=<addr>=onion to listen for them separately."), onion_service_target.ToStringIPPort()));
-        }
-    } else {
-        if (fListen && default_onion_port > 65535) return InitError(no_default_onion_port);
-        struct in_addr loopback;
-        loopback.s_addr = htonl(INADDR_LOOPBACK);
-        onion_service_target = CService(loopback, static_cast<uint16_t>(default_onion_port));
-        connOptions.onion_binds.push_back(onion_service_target);
-    }
-    if (listen_onion) connOptions.onion_service_target = onion_service_target;
-
-    if (fListen) {
-        if (connOptions.vBinds.empty() && !connOptions.bind_on_any) {
-            InitWarning(_("Every -bind is an onion bind, so clearnet peers can connect only to a -whitebind. Add -bind=<addr> to listen for them."));
-        }
-        // On some platforms both binds succeed, and clearnet peers on the shared port are then tagged as Tor.
-        for (const CService& onion_bind : connOptions.onion_binds) {
-            if (const CService* clearnet_bind = connOptions.FindClearnetBindOnPort(onion_bind)) {
-                return InitError(strprintf(_("The onion bind %s shares its port with the clearnet bind %s. Give the onion bind its own port."), onion_bind.ToStringIPPort(), clearnet_bind->ToStringIPPort()));
-            }
-        }
+    if (net_options.tor_control) {
+        StartTorControl(*net_options.tor_control);
     }
 
-    for (const auto& net : gArgs.GetArgs("-whitelist")) {
-        CSubNet subnet;
-        LookupSubNet(net.c_str(), subnet);
-        if (!subnet.IsValid())
-            return InitError(strprintf(_("Invalid netmask specified in -whitelist: '%s'"), net));
-        connOptions.vWhitelistedRange.push_back(subnet);
-    }
-
-    // Tor connects to the node from its own address, so a -whitelist range covering it whitelists Tor
-    // peers that arrive on a clearnet port. Refuse when -listenonion forwards to one; otherwise only a
-    // Tor service set up by hand in torrc can, so only log it, as a common -whitelist=127.0.0.1 hits this on every start.
-    if (fListen) {
-        std::vector<CNetAddr> tor_addrs;
-        proxyType proxy;
-        if (GetProxy(NET_IPV4, proxy)) tor_addrs.push_back(proxy.proxy);
-        if (GetProxy(NET_ONION, proxy)) tor_addrs.push_back(proxy.proxy);
-        if (listen_onion) {
-            tor_addrs.push_back(LookupNumeric("127.0.0.1"));
-            tor_addrs.push_back(LookupNumeric("::1"));
-            CService tor_control;
-            if (Lookup(gArgs.GetArg("-torcontrol", DEFAULT_TOR_CONTROL).c_str(), tor_control, 9051, fNameLookup)) {
-                tor_addrs.push_back(tor_control);
-            }
-        }
-        for (const CNetAddr& tor_addr : tor_addrs) {
-            if (const CSubNet* range = connOptions.FindWhitelistedRange(tor_addr)) {
-                if (listen_onion && onion_target_is_clearnet) {
-                    return InitError(strprintf(_("-whitelist=%s covers %s, an address Tor inbound peers can connect from, and the onion service forwards to the clearnet listener %s, so they would be whitelisted. Add an onion bind with -bind=<addr>=onion, narrow the range, or use -listenonion=0."), range->ToString(), tor_addr.ToString(), onion_service_target.ToStringIPPort()));
-                }
-                LogPrintf("Warning: -whitelist=%s covers %s, an address Tor inbound peers can connect from. Peers on the onion bind are never whitelisted, so an onion service set up in torrc must forward to the onion bind, not to a clearnet port.\n", range->ToString(), tor_addr.ToString());
-                break;
-            }
-        }
-    }
-
-    if (listen_onion) {
-        if (connOptions.onion_binds.size() > 1) {
-            InitWarning(strprintf(_("More than one onion bind address is provided. Using %s for the automatically created Tor onion service."), onion_service_target.ToStringIPPort()));
-        }
-        StartTorControl(onion_service_target);
-    }
-
-    connOptions.vSeedNodes = gArgs.GetArgs("-seednode");
-
-    // Initiate outbound connections unless connect=0
-    connOptions.m_use_addrman_outgoing = !gArgs.IsArgSet("-connect");
-    if (!connOptions.m_use_addrman_outgoing) {
-        const auto connect = gArgs.GetArgs("-connect");
-        if (connect.size() != 1 || connect[0] != "0") {
-            connOptions.m_specified_outgoing = connect;
-        }
-    }
     if (!connman.Start(scheduler, connOptions)) {
         return false;
     }

@@ -8,11 +8,11 @@
 #include <amount.h>
 #include <blockfilemanager.h>
 #include <blockindex.h>
-#include <chainparams.h>
 #include <chainstatemanager.h>
 #include <consensussettings.h>
 #include <federationparams.h>
 #include <init.h>
+#include <nodeargsmanager.h>
 #include <interfaces/handler.h>
 #include <interfaces/wallet.h>
 #include <net.h>
@@ -58,19 +58,22 @@ namespace {
 class NodeImpl : public Node
 {
 public:
-    explicit NodeImpl(NodeContext& context) : m_context(context) {}
+    NodeImpl(NodeContext& context, NodeArgsManager& args) : m_context(context), m_args(args) {}
 
     bool parseParameters(int argc, const char* const argv[], std::string& error) override
     {
-        return gArgs.ParseParameters(argc, argv, error);
+        return m_args.ParseParameters(argc, argv, error);
     }
-    bool readConfigFiles(std::string& error) override { return gArgs.ReadConfigFiles(error, true); }
-    bool softSetArg(const std::string& arg, const std::string& value) override { return gArgs.SoftSetArg(arg, value); }
-    bool softSetBoolArg(const std::string& arg, bool value) override { return gArgs.SoftSetBoolArg(arg, value); }
-    void selectParams() override { SelectParams(gArgs.GetChainMode()); }
+    bool readConfigFiles(std::string& error) override { return m_args.ReadConfigFiles(error, true); }
+    std::string getArg(const std::string& arg, const std::string& default_value) override { return m_args.GetArg(arg, default_value); }
+    bool getBoolArg(const std::string& arg, bool default_value) override { return m_args.GetBoolArg(arg, default_value); }
+    int64_t getIntArg(const std::string& arg, int64_t default_value) override { return m_args.GetArg(arg, default_value); }
+    std::string getHelpMessage() override { return m_args.GetHelpMessage(); }
+    bool softSetArg(const std::string& arg, const std::string& value) override { return m_args.SoftSetArg(arg, value); }
+    bool softSetBoolArg(const std::string& arg, bool value) override { return m_args.SoftSetBoolArg(arg, value); }
     std::string getNetwork() override { return FederationParams().NetworkIDString(); }
-    void initLogging() override { InitLogging(); }
-    void initParameterInteraction() override { InitParameterInteraction(); }
+    void initLogging() override { InitLogging(m_args); }
+    void initParameterInteraction() override { m_args.InterpretParameters(); }
     std::string getWarnings(const std::string& type) override
     {
         return m_context.notifications.GetWarnings(type);
@@ -78,10 +81,10 @@ public:
     uint32_t getLogCategories() override { return LogInstance().GetCategoryMask(); }
     bool baseInitialize() override
     {
-        return AppInitBasicSetup() && AppInitParameterInteraction(m_context) && AppInitSanityChecks() &&
+        return AppInitBasicSetup(m_args) && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
                AppInitLockDataDirectory();
     }
-    bool appInitMain() override { return AppInitMain(m_context); }
+    bool appInitMain() override { return AppInitMain(m_context, m_args); }
     void appShutdown() override
     {
         Interrupt(m_context);
@@ -98,7 +101,6 @@ public:
             StopMapPort();
         }
     }
-    void setupServerArgs() override { return SetupServerArgs(); }
     bool getProxy(Network net, proxyType& proxy_info) override { return GetProxy(net, proxy_info); }
     size_t getNodeCount(CConnman::NumConnections flags) override
     {
@@ -294,10 +296,11 @@ public:
 
 private:
     NodeContext& m_context;
+    NodeArgsManager& m_args;
 };
 
 } // namespace
 
-std::unique_ptr<Node> MakeNode(NodeContext& context) { return MakeUnique<NodeImpl>(context); }
+std::unique_ptr<Node> MakeNode(NodeContext& context, NodeArgsManager& args) { return MakeUnique<NodeImpl>(context, args); }
 
 } // namespace interfaces

@@ -41,7 +41,7 @@
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
 #include <wallet/walletmessages.h>
-#include <wallet/walletutil.h>
+#include <federationparams.h>
 #include <walletinitinterface.h>
 #include <xfieldhistory.h>
 
@@ -2558,7 +2558,7 @@ static UniValue loadwallet(const JSONRPCRequest& request)
     std::string wallet_file = request.params[0].get_str();
     std::string error;
 
-    fs::path wallet_path = fs::path(wallet_file).is_absolute() ? fs::path(wallet_file) : GetWalletDir() / fs::path(wallet_file);
+    fs::path wallet_path = fs::path(wallet_file).is_absolute() ? fs::path(wallet_file) : FederationParams().Paths().WalletDir() / fs::path(wallet_file);
 
     if (fs::symlink_status(wallet_path).type() == std::filesystem::file_type::not_found) {
         throw JSONRPCError(RPC_WALLET_NOT_FOUND, "Wallet " + wallet_file + " not found.");
@@ -2575,7 +2575,7 @@ static UniValue loadwallet(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet file verification failed: " + error);
     }
 
-    std::shared_ptr<CWallet> const wallet = CWallet::CreateWalletFromFile(g_wallet_init_interface.GetChainInterface(), *g_wallet_init_interface.GetWalletEvents(), wallet_file, wallet_path);
+    std::shared_ptr<CWallet> const wallet = CWallet::CreateWalletFromFile(g_wallet_init_interface.GetChainInterface(), *g_wallet_init_interface.GetWalletEvents(), wallet_file, wallet_path, g_wallet_init_interface.GetOptions());
     if (!wallet) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet loading failed.");
     }
@@ -2618,7 +2618,7 @@ static UniValue createwallet(const JSONRPCRequest& request)
         disable_privatekeys = request.params[1].get_bool();
     }
 
-    fs::path wallet_path = fs::path(wallet_name).is_absolute() ? fs::path(wallet_name) : GetWalletDir() / fs::path(wallet_name);
+    fs::path wallet_path = fs::path(wallet_name).is_absolute() ? fs::path(wallet_name) : FederationParams().Paths().WalletDir() / fs::path(wallet_name);
 
     if (fs::symlink_status(wallet_path).type() != std::filesystem::file_type::not_found) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet " + wallet_name + " already exists.");
@@ -2629,7 +2629,7 @@ static UniValue createwallet(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet file verification failed: " + error);
     }
 
-    std::shared_ptr<CWallet> const wallet = CWallet::CreateWalletFromFile(g_wallet_init_interface.GetChainInterface(), *g_wallet_init_interface.GetWalletEvents(), wallet_name, wallet_path, (disable_privatekeys ? (uint64_t)WALLET_FLAG_DISABLE_PRIVATE_KEYS : 0));
+    std::shared_ptr<CWallet> const wallet = CWallet::CreateWalletFromFile(g_wallet_init_interface.GetChainInterface(), *g_wallet_init_interface.GetWalletEvents(), wallet_name, wallet_path, g_wallet_init_interface.GetOptions(), (disable_privatekeys ? (uint64_t)WALLET_FLAG_DISABLE_PRIVATE_KEYS : 0));
     if (!wallet) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet creation failed.");
     }
@@ -3407,7 +3407,7 @@ UniValue generate(const JSONRPCRequest& request)
     int num_generate = request.params[0].get_int();
 
     // Skip IBD check in DEV mode
-    if (gArgs.GetChainMode() != TAPYRUS_OP_MODE::DEV && pwallet->chain().isInitialBlockDownload()) {
+    if (FederationParams().Mode() != TAPYRUS_OP_MODE::DEV && pwallet->chain().isInitialBlockDownload()) {
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Tapyrus is in initial sync and waiting for blocks...");
     }
 

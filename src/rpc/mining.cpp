@@ -5,6 +5,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <amount.h>
+#include <federationparams.h>
 #include <blockindex.h>
 #include <chainparams.h>
 #include <chainstatemanager.h>
@@ -67,7 +68,7 @@ UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& polic
         {
             // Held across both, so the template builds on the tip the options read.
             LOCK(cs_main);
-            pblocktemplate = BlockAssembler(chainman, policy, gArgs).CreateNewBlock(coinbaseScript->reserveScript);
+            pblocktemplate = BlockAssembler(chainman, policy).CreateNewBlock(coinbaseScript->reserveScript);
         }
         if (!pblocktemplate.get())
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't create new block");
@@ -125,7 +126,7 @@ static UniValue generatetoaddress(const JSONRPCRequest& request)
 
     // Skip IBD check in DEV mode
     ChainstateManager& chainman = EnsureChainman(request.context);
-    if (gArgs.GetChainMode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
+    if (FederationParams().Mode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Tapyrus is in initial sync and waiting for blocks...");
     }
 
@@ -172,7 +173,7 @@ UniValue getnewblock(const JSONRPCRequest& request)
 
     // Skip IBD check in DEV mode
     ChainstateManager& chainman = EnsureChainman(request.context);
-    if (gArgs.GetChainMode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
+    if (FederationParams().Mode() != TAPYRUS_OP_MODE::DEV && chainman.ActiveChainstate().IsInitialBlockDownload()) {
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Tapyrus is in initial sync and waiting for blocks...");
     }
 
@@ -250,7 +251,7 @@ UniValue getnewblock(const JSONRPCRequest& request)
     {
         // Held across both, so the template builds on the tip the options read.
         LOCK(cs_main);
-        pblocktemplate = BlockAssembler(chainman, *request.context.policy, gArgs).CreateNewBlock(coinbaseScript, true, &xfield);
+        pblocktemplate = BlockAssembler(chainman, *request.context.policy).CreateNewBlock(coinbaseScript, true, &xfield);
     }
     if (!pblocktemplate.get())
         throw JSONRPCError(RPC_INTERNAL_ERROR, "Wallet keypool empty");
@@ -535,7 +536,7 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
 
         // Create new block
         CScript scriptDummy = CScript() << OP_TRUE;
-        BlockAssembler assembler(chainman, *request.context.policy, gArgs);
+        BlockAssembler assembler(chainman, *request.context.policy);
         pblocktemplate = assembler.CreateNewBlock(scriptDummy);
         if (!pblocktemplate)
             throw JSONRPCError(RPC_OUT_OF_MEMORY, "Out of memory");

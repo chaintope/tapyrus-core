@@ -38,7 +38,7 @@ std::list<const CZMQAbstractNotifier*> CZMQNotificationInterface::GetActiveNotif
     return result;
 }
 
-CZMQNotificationInterface* CZMQNotificationInterface::Create(std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index)
+CZMQNotificationInterface* CZMQNotificationInterface::Create(const Options& options, std::function<bool(CBlock&, const CBlockIndex*)> get_block_by_index)
 {
     CZMQNotificationInterface* notificationInterface = nullptr;
     std::map<std::string, CZMQNotifierFactory> factories;
@@ -51,11 +51,11 @@ CZMQNotificationInterface* CZMQNotificationInterface::Create(std::function<bool(
 
     for (const auto& entry : factories)
     {
-        std::string arg("-zmq" + entry.first);
-        if (gArgs.IsArgSet(arg))
+        const auto address_it = options.publish_addresses.find(entry.first);
+        if (address_it != options.publish_addresses.end())
         {
             CZMQNotifierFactory factory = entry.second;
-            std::string address = gArgs.GetArg(arg, "");
+            const std::string& address = address_it->second;
             CZMQAbstractNotifier *notifier = factory();
             notifier->SetType(entry.first);
             notifier->SetAddress(address);

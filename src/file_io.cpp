@@ -6,6 +6,7 @@
 #include <consensussettings.h>
 #include <chainstatemanager.h>
 #include <checkblock.h>
+#include <federationparams.h>
 #include <index/txindex.h>
 #include <chainnotifications.h>
 #include <mempoolaccept.h>
@@ -23,7 +24,7 @@ static const uint64_t MEMPOOL_DUMP_VERSION = 1;
 bool Chainstate::LoadMempool()
 {
     int64_t nExpiryTimeout = m_mempool.Expiry();
-    FILE* filestr = fsbridge::fopen(GetDataDir() / "mempool.dat", "rb");
+    FILE* filestr = fsbridge::fopen(FederationParams().Paths().MempoolFile(), "rb");
     CAutoFile file(filestr, SER_DISK, CLIENT_VERSION);
     if (file.IsNull()) {
         LogPrintf("Failed to open mempool file from disk. Continuing anyway.\n");
@@ -114,7 +115,7 @@ bool DumpMempool(const CTxMemPool& pool)
     int64_t mid = GetTimeMicros();
 
     try {
-        FILE* filestr = fsbridge::fopen(GetDataDir() / "mempool.dat.new", "wb");
+        FILE* filestr = fsbridge::fopen(FederationParams().Paths().MempoolTempFile(), "wb");
         if (!filestr) {
             return false;
         }
@@ -136,7 +137,7 @@ bool DumpMempool(const CTxMemPool& pool)
         if (!FileCommit(file.Get()))
             throw std::runtime_error("FileCommit failed");
         file.fclose();
-        RenameOver(GetDataDir() / "mempool.dat.new", GetDataDir() / "mempool.dat");
+        RenameOver(FederationParams().Paths().MempoolTempFile(), FederationParams().Paths().MempoolFile());
         int64_t last = GetTimeMicros();
         LogPrintf("Dumped mempool: %gs to copy, %gs to dump\n", (mid-start)*MICRO, (last-mid)*MICRO);
     } catch (const std::exception& e) {

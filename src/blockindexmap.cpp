@@ -157,12 +157,12 @@ bool BlockIndexMap::IsUnlinked(const CBlockIndex* pindex) const
     return std::any_of(range.first, range.second, [pindex](const auto& entry) { return entry.second == pindex; });
 }
 
-void BlockIndexMap::OpenDB(size_t cache_size, bool in_memory, bool wipe)
+void BlockIndexMap::OpenDB(size_t cache_size, bool in_memory, bool wipe, const DBOptions& db_options)
 {
     AssertLockHeld(cs_main);
     // A new database deletes the existing files when wiping, which fails while they are still open.
     m_db.reset();
-    m_db = std::make_unique<CBlockTreeDB>(cache_size, in_memory, wipe);
+    m_db = std::make_unique<CBlockTreeDB>(cache_size, in_memory, wipe, db_options);
 }
 
 void BlockIndexMap::CloseDB()

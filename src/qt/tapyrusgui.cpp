@@ -82,7 +82,7 @@ TapyrusGUI::TapyrusGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 
     QString windowTitle = tr(PACKAGE_NAME) + " - ";
 #if ENABLE_WALLET
-    enableWallet = WalletModel::isWalletEnabled();
+    enableWallet = WalletModel::isWalletEnabled(node);
 #endif // ENABLE_WALLET
     if(enableWallet)
     {

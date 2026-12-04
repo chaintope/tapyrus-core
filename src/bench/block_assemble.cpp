@@ -11,6 +11,7 @@
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <consensussettings.h>
+#include <federationparams.h>
 #include <genesisfile.h>
 #include <mempoolaccept.h>
 #include <miner.h>
@@ -43,7 +44,7 @@ static std::shared_ptr<CBlock> PrepareBlock(ChainstateManager& chainman, const C
     {
         // Held across both, so the template builds on the tip the options read.
         LOCK(cs_main);
-        block = std::make_shared<CBlock>(BlockAssembler(chainman, *g_policy_settings, gArgs).CreateNewBlock(coinbase_scriptPubKey)->block);
+        block = std::make_shared<CBlock>(BlockAssembler(chainman, *g_policy_settings).CreateNewBlock(coinbase_scriptPubKey)->block);
     }
 
     block->nTime = chainman.ActiveChain().Tip()->GetMedianTimePast() + 1;
@@ -80,22 +81,30 @@ static CTxIn MineBlock(ChainstateManager& chainman, const CScript& coinbase_scri
 static void AssembleBlock(benchmark::State& state)
 {
     // Switch to dev so we can mine faster
-    writeTestGenesisBlockToFile(GetDataDir(false));
     SelectParams(TAPYRUS_OP_MODE::DEV);
-    SelectFederationParams(TAPYRUS_OP_MODE::DEV);
+    // The data directory bench_tapyrus selected, with the DEV network's directory below it.
+    const FileSystemPaths paths = FederationParams().Paths();
+    SelectFederationParams(TAPYRUS_OP_MODE::DEV, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::DEV), {}, paths);
+    FederationParams().Paths().CreateDirectories();
+    writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
     // Before the manager, which refers to them, so they are destroyed after it.
     NotificationHub notifications;
     CBlockPolicyEstimator fee_estimator;
     CTxMemPool mempool;
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
     ChainstateManager chainman;
-    chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
+    chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
     chainman.InitXFieldHistory();
-    // No script-check worker threads are started, so -par=1 checks scripts on the connecting thread.
-    gArgs.ForceSetArg("-par", "1");
-    chainman.InitOptions(ChainstateManager::Options(gArgs, /*defaultConsistencyChecks=*/false, /*coinCacheUsage=*/size_t{5000} * 300));
+    // The default options start no script-check worker threads, so scripts are checked on the connecting thread.
+    ChainstateManager::Options chainstate_options;
+    chainstate_options.nCoinCacheUsage = size_t{5000} * 300;
+    chainman.InitOptions(chainstate_options);
     chainman.SetNotifications(&notifications);
-    chainman.InitBlockFileManager(BlockFileManager::Options(gArgs, Params().PruneAfterHeight()));
+    BlockFileManager::Options block_file_options;
+    block_file_options.nPruneAfterHeight = Params().PruneAfterHeight();
+    block_file_options.blocksDir = FederationParams().Paths().BlocksDir();
+    block_file_options.dataDir = FederationParams().Paths().NetDataDir();
+    chainman.InitBlockFileManager(block_file_options);
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     chainman.InitializeChainstate(mempool);
 
@@ -108,7 +117,7 @@ static void AssembleBlock(benchmark::State& state)
 
     {
         LOCK(cs_main);
-        chainman.ValidationCaches().Resize(CacheSettings(gArgs).nValidationCacheBytes);
+        chainman.ValidationCaches().Resize(CacheSettings(CacheSettings::Options()).nValidationCacheBytes);
     }
 
     CScheduler scheduler;
@@ -116,7 +125,7 @@ static void AssembleBlock(benchmark::State& state)
     {
         {
             LOCK(cs_main);
-            blockIndex.OpenDB(1 << 20, true, false);
+            blockIndex.OpenDB(1 << 20, true, false, chainman.GetOptions().db_options);
             Chainstate& chainstate = chainman.ActiveChainstate();
             chainstate.InitCoinsDB(1 << 23, true, false);
             chainstate.InitCoinsCache();

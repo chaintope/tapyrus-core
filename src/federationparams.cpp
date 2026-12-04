@@ -8,6 +8,7 @@
 
 #include <tinyformat.h>
 #include <util.h>
+#include <utilargs.h>
 #include <utilmemory.h>
 #include <utilstrencodings.h>
 #include <tapyrusmodes.h>
@@ -15,9 +16,9 @@
 #include <assert.h>
 #include <stdexcept>
 
-void SetupFederationParamsOptions()
+void SetupFederationParamsOptions(ArgsManager& args)
 {
-    gArgs.AddArg("-dev", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
+    args.AddArg("-dev", "Enter regression test mode, which uses a special chain in which blocks can be solved instantly. "
                                    "This is intended for regression testing tools and app development.", true, OptionsCategory::CHAINPARAMS);
 }
 
@@ -29,26 +30,18 @@ const CFederationParams& FederationParams()
     return *globalChainFederationParams;
 }
 
-std::unique_ptr<CFederationParams> CreateFederationParams(const TAPYRUS_OP_MODE mode)
+std::unique_ptr<CFederationParams> CreateFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
 {
-    gArgs.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
-
-    int64_t nid;
-    bool inRange = gArgs.IsGetArgInRange("-networkid", 1, UINT_MAX,  TAPYRUS_MODES::GetDefaultNetworkId(mode), nid);
-    if(!inRange || nid <= 0)
-        throw std::runtime_error(strprintf("Network Id [%ld] was out of range. Expected range is 1 to 4294967295.", nid));
-    const uint32_t networkId = (uint32_t)nid;
-    const std::string dataDirName(GetDataDirNameFromNetworkId(networkId));
-
-    return MakeUnique<CFederationParams>(networkId, dataDirName);
+    return MakeUnique<CFederationParams>(mode, networkId, TAPYRUS_MODES::GetChainName(mode) + "-" + std::to_string(networkId), seeds, paths);
 }
 
-void SelectFederationParams(const TAPYRUS_OP_MODE mode)
+void SelectFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
 {
-    globalChainFederationParams = CreateFederationParams(mode);
+    globalChainFederationParams = CreateFederationParams(mode, networkId, seeds, paths);
 }
 
-CFederationParams::CFederationParams(const uint32_t networkId, const std::string dataDirName) : nNetworkId(networkId), strNetworkID(std::to_string(networkId)), dataDir(dataDirName) {
+CFederationParams::CFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::string& dataDirName, const std::vector<std::string>& seeds, const FileSystemPaths& paths)
+    : m_mode(mode), nNetworkId(networkId), strNetworkID(std::to_string(networkId)), dataDir(dataDirName), vSeeds(seeds), m_paths(paths, dataDirName) {
 
     /**
      * The message start string is designed to be unlikely to occur in normal data.
@@ -66,7 +59,5 @@ CFederationParams::CFederationParams(const uint32_t networkId, const std::string
     pchMessageStart[1] = stream[2];
     pchMessageStart[2] = stream[1];
     pchMessageStart[3] = stream[0];
-
-    vSeeds = gArgs.GetArgs("-addseeder");
 }
 

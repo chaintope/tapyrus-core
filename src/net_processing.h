@@ -42,8 +42,23 @@ class CTxMemPool;
 struct CNodeStateStats;
 
 
+/** Default for -banscore */
+static const unsigned int DEFAULT_BANSCORE_THRESHOLD = 100;
+/** Default for -peerbloomfilters */
+static const bool DEFAULT_PEERBLOOMFILTERS = true;
+
 class PeerManager final : public CValidationInterface, public NetEventsInterface {
+public:
+    /** Read once from tapyrus.conf and the command line at start-up, by NodeArgsManager. */
+    struct Options {
+        //! -banscore: a peer whose misbehavior reaches it is disconnected and discouraged.
+        int32_t ban_score{DEFAULT_BANSCORE_THRESHOLD};
+        //! -dropmessagestest: for testing, drop one received message in this many; unset never.
+        std::optional<int64_t> drop_messages_ratio;
+    };
+
 private:
+    const Options m_options;
     CConnman& m_connman;
     //! The chain peers sync from us and blocks they send are processed into.
     ChainstateManager& m_chainman;
@@ -51,7 +66,7 @@ private:
     CTxMemPool& m_mempool;
 
 public:
-    PeerManager(CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications);
+    PeerManager(const Options& options, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications);
 
     /**
      * Overridden from CValidationInterface.

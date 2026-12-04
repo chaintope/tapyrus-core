@@ -19,7 +19,7 @@
 inline const PolicySettings& GetFuzzPolicySettings()
 {
     static const PolicySettings* const settings = [] {
-        const PolicySettings* const defaults = new PolicySettings(ArgsManager(), TAPYRUS_OP_MODE::PROD);
+        const PolicySettings* const defaults = new PolicySettings(PolicySettings::Options{});
         g_policy_settings = defaults;
         return defaults;
     }();

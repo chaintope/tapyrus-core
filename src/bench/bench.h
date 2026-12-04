@@ -147,6 +147,6 @@ const std::string SIGN_BLOCK_PUBKEY("03af80b90d25145da28c583359beb47b21796b2fe1a
 
 const std::string SIGN_BLOCK_PRIVKEY("cUJN5RVzYWFoeY8rUztd47jzXCu1p57Ay8V7pqCzsBD3PEXN7Dd4");
 
-void writeTestGenesisBlockToFile(fs::path genesisPath);
+void writeTestGenesisBlockToFile(const fs::path& genesisFile);
 
 #endif // BITCOIN_BENCH_BENCH_H

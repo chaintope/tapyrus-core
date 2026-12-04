@@ -3,6 +3,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <federationparams.h>
 #include <index/txindex.h>
 #include <blockfilemanager.h>
 #include <chainstatemanager.h>
@@ -56,7 +57,7 @@ struct CDiskTxPos : public CDiskBlockPos
 class TxIndex::DB : public BaseIndex::DB
 {
 public:
-    explicit DB(size_t n_cache_size, bool f_memory = false, bool f_wipe = false);
+    DB(size_t n_cache_size, bool f_memory, bool f_wipe, const DBOptions& db_options);
 
     /// Read the disk location of the transaction data with the given hash. Returns false if the
     /// transaction hash is not indexed.
@@ -70,8 +71,8 @@ public:
     bool MigrateData(CBlockTreeDB& block_tree_db, const CBlockLocator& best_locator, IndexNotifications& notifications);
 };
 
-TxIndex::DB::DB(size_t n_cache_size, bool f_memory, bool f_wipe) :
-    BaseIndex::DB(GetDataDir() / "indexes" / "txindex", n_cache_size, f_memory, f_wipe)
+TxIndex::DB::DB(size_t n_cache_size, bool f_memory, bool f_wipe, const DBOptions& db_options) :
+    BaseIndex::DB(FederationParams().Paths().TxIndexDir(), n_cache_size, f_memory, f_wipe, /*f_obfuscate=*/false, db_options)
 {}
 
 bool TxIndex::DB::ReadTxPos(const uint256 &txid, CDiskTxPos& pos) const
@@ -226,7 +227,7 @@ bool TxIndex::DB::MigrateData(CBlockTreeDB& block_tree_db, const CBlockLocator& 
 }
 
 TxIndex::TxIndex(ChainstateManager& chainman, IndexNotifications& notifications, size_t n_cache_size, bool f_memory, bool f_wipe)
-    : BaseIndex(chainman, notifications), m_db(MakeUnique<TxIndex::DB>(n_cache_size, f_memory, f_wipe))
+    : BaseIndex(chainman, notifications), m_db(MakeUnique<TxIndex::DB>(n_cache_size, f_memory, f_wipe, chainman.GetOptions().db_options))
 {}
 
 TxIndex::~TxIndex() {}

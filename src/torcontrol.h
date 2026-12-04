@@ -29,7 +29,19 @@ public:
     static std::string Build(const std::string& private_key, uint16_t virtual_port, const CService& target);
 };
 
-void StartTorControl(const CService& onion_service_target);
+/** How this node reaches Tor and what it asks for; NodeArgsManager reads it once at start-up. */
+struct TorControlOptions {
+    //! -torcontrol: Tor's control port.
+    std::string control{DEFAULT_TOR_CONTROL};
+    //! -torpassword: authenticate with HASHEDPASSWORD when set.
+    std::string password;
+    //! -onion was given, so the onion proxy Tor offers is not used.
+    bool onion_proxy_given{false};
+    //! Local address Tor forwards the onion service's connections to.
+    CService service_target;
+};
+
+void StartTorControl(const TorControlOptions& options);
 void InterruptTorControl();
 void StopTorControl();
 

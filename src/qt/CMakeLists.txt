@@ -183,6 +183,7 @@ set_property(SOURCE
   # below) -- same ui_interface.h collision.
   ../init.cpp
   ../interfaces/node.cpp
+  ../nodeargsmanager.cpp
   PROPERTY SKIP_AUTOUIC ON
 )
 
@@ -290,6 +291,7 @@ add_windows_resources(tapyrus-qt "${TAPYRUS_QT_RC_FILE}")
 # comment on tapyrus_util's add_library() in the top-level src/CMakeLists.txt
 # for why -- since tapyrus-qt is the only consumer of interfaces/node.h.
 target_sources(tapyrus-qt PRIVATE
+  ../nodeargsmanager.cpp
   ../debuglogfile.cpp
   ../init.cpp
   ../interfaces/node.cpp

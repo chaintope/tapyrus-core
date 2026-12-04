@@ -9,6 +9,7 @@
 #include <blockindexmap.h>
 #include <consensussettings.h>
 #include <cs_main.h>
+#include <dboptions.h>
 #include <heightderivedconsensusrules.h>
 #include <issuedcolorids.h>
 #include <sync.h>
@@ -28,7 +29,6 @@
 #include <optional>
 #include <vector>
 
-class ArgsManager;
 class CBlock;
 class CBlockHeader;
 class CBlockIndex;
@@ -45,6 +45,12 @@ static const bool DEFAULT_CHECKPOINTS_ENABLED = true;
 static const int MAX_SCRIPTCHECK_THREADS = 16;
 /** -par default (number of script-checking threads, 0 = auto) */
 static const int DEFAULT_SCRIPTCHECK_THREADS = 0;
+/** Default for -stopatheight */
+static const int DEFAULT_STOPATHEIGHT = 0;
+/** Default for -checkblocks */
+static const signed int DEFAULT_CHECKBLOCKS = 6;
+/** Default for -checklevel */
+static const unsigned int DEFAULT_CHECKLEVEL = 3;
 
 /**
  * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does.
@@ -57,34 +63,34 @@ static const int DEFAULT_SCRIPTCHECK_THREADS = 0;
 class ChainstateManager
 {
 public:
-    /** Read once from tapyrus.conf and the command line at start-up and fixed for the node's lifetime. */
+    /** Read once from tapyrus.conf and the command line at start-up, by NodeArgsManager, and fixed for the node's lifetime. */
     struct Options {
-        /**
-         * Reads the chainstate arguments. defaultConsistencyChecks is the chain's
-         * default for -checkblockindex; coinCacheUsage is what -dbcache leaves for
-         * the in-memory coins cache.
-         */
-        Options(const ArgsManager& args, bool defaultConsistencyChecks, size_t coinCacheUsage);
-
         /** -reindex-chainstate: the coins database is rebuilt from the block files. */
-        const bool fReindexChainState;
+        bool fReindexChainState{false};
         /** -reloadxfield: the block tree is wiped and the xfield history rebuilt from the block files. */
-        const bool fReloadXField;
+        bool fReloadXField{false};
         /** -checkblockindex: the block index is checked for consistency after every change. */
-        const bool fCheckBlockIndex;
+        bool fCheckBlockIndex{false};
         /** -checkpoints: headers that fork from the chain below the last checkpoint are rejected. */
-        const bool fCheckpointsEnabled;
+        bool fCheckpointsEnabled{DEFAULT_CHECKPOINTS_ENABLED};
         /** Block hash whose ancestors we will assume to have valid scripts without checking them. */
-        const uint256 hashAssumeValid;
+        uint256 hashAssumeValid;
         /** If the tip is older than this (in seconds), the node is considered to be in initial block download. */
-        const int64_t nMaxTipAge;
+        int64_t nMaxTipAge{DEFAULT_MAX_TIP_AGE};
         /** Script-check worker threads; 0 checks scripts on the connecting thread. */
-        const int nScriptCheckThreads;
-        /** Bytes the in-memory coins cache may use. */
-        const size_t nCoinCacheUsage;
-
-    private:
-        static int ParseScriptCheckThreads(const ArgsManager& args);
+        int32_t nScriptCheckThreads{0};
+        /** Bytes the in-memory coins cache may use: what -dbcache leaves after the databases. */
+        uint64_t nCoinCacheUsage{0};
+        /** -stopatheight: the node shuts down once the chain reaches this height; 0 never. */
+        int32_t nStopAtHeight{DEFAULT_STOPATHEIGHT};
+        /** -checkblocks: blocks verified at start-up and by default in verifychain; 0 all. */
+        int32_t nCheckBlocks{DEFAULT_CHECKBLOCKS};
+        /** -checklevel: how thoroughly they are verified (0-4). */
+        int32_t nCheckLevel{DEFAULT_CHECKLEVEL};
+        /** What the coins, block index and index databases are opened with. */
+        DBOptions db_options;
+        /** How the coins database writes its changes. */
+        CoinsViewOptions coins_view_options;
     };
 
     //! Declared here and defined in the .cpp, so this header needs only a

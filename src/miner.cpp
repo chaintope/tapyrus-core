@@ -44,8 +44,8 @@ int64_t UpdateTime(CBlockHeader* pblock, const CBlockIndex* pindexPrev)
     return nNewTime - nOldTime;
 }
 
-BlockAssembler::Options::Options(const PolicySettings& policy, const ArgsManager& args, ChainstateManager& chainman)
-    : Options(policy, args, ReadTip(chainman))
+BlockAssembler::Options::Options(const PolicySettings& policy, ChainstateManager& chainman)
+    : Options(policy, ReadTip(chainman))
 {
 }
 
@@ -57,7 +57,7 @@ BlockAssembler::Options::TipAndRules BlockAssembler::Options::ReadTip(Chainstate
     return {tip, chainman.RulesAfter(*tip)};
 }
 
-BlockAssembler::Options::Options(const PolicySettings& policy, const ArgsManager& args, const TipAndRules& tip)
+BlockAssembler::Options::Options(const PolicySettings& policy, const TipAndRules& tip)
     : pindexPrev(tip.first),
       nHeight(tip.first->nHeight + 1),
       nLockTimeCutoff(tip.first->GetMedianTimePast()),
@@ -65,7 +65,7 @@ BlockAssembler::Options::Options(const PolicySettings& policy, const ArgsManager
       nBlockMaxSigops(tip.second.MaxBlockSigops()),
       blockMinFeeRate(policy.blockMinTxFee),
       nBlockFeatures(policy.blockFeatures),
-      fPrintPriority(args.GetBoolArg("-printpriority", DEFAULT_PRINTPRIORITY))
+      fPrintPriority(policy.printPriority)
 {
 }
 
@@ -74,8 +74,8 @@ BlockAssembler::BlockAssembler(ChainstateManager& chainman, const Options& optio
 {
 }
 
-BlockAssembler::BlockAssembler(ChainstateManager& chainman, const PolicySettings& policy, const ArgsManager& args)
-    : BlockAssembler(chainman, Options(policy, args, chainman))
+BlockAssembler::BlockAssembler(ChainstateManager& chainman, const PolicySettings& policy)
+    : BlockAssembler(chainman, Options(policy, chainman))
 {
 }
 

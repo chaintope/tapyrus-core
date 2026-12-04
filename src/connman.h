@@ -54,14 +54,14 @@ public:
     struct Options
     {
         ServiceFlags nLocalServices = NODE_NONE;
-        int nMaxConnections = 0;
-        int nMaxOutbound = 0;
-        int nMaxAddnode = 0;
-        int nMaxFeeler = 0;
+        int32_t nMaxConnections = 0;
+        int32_t nMaxOutbound = 0;
+        int32_t nMaxAddnode = 0;
+        int32_t nMaxFeeler = 0;
         CClientUIInterface* uiInterface = nullptr;
         NetEventsInterface* m_msgproc = nullptr;
-        unsigned int nSendBufferMaxSize = 0;
-        unsigned int nReceiveFloodSize = 0;
+        uint32_t nSendBufferMaxSize = 0;
+        uint32_t nReceiveFloodSize = 0;
         uint64_t nMaxOutboundTimeframe = 0;
         uint64_t nMaxOutboundLimit = 0;
         std::vector<std::string> vSeedNodes;
@@ -81,6 +81,12 @@ public:
         bool m_use_addrman_outgoing = true;
         std::vector<std::string> m_specified_outgoing;
         std::vector<std::string> m_added_nodes;
+        //! -bantime: seconds a ban lasts when no time is given.
+        int64_t default_ban_time = DEFAULT_BANTIME;
+        //! -dnsseed: look up the DNS seeds when addresses are needed.
+        bool dns_seed = true;
+        //! -forcednsseed: look them up even when the address manager has addresses.
+        bool force_dns_seed = DEFAULT_FORCEDNSSEED;
     };
 
     void Init(const Options& connOptions) {
@@ -99,6 +105,9 @@ public:
             nMaxOutboundLimit = connOptions.nMaxOutboundLimit;
         }
         vWhitelistedRange = connOptions.vWhitelistedRange;
+        m_default_ban_time = connOptions.default_ban_time;
+        m_dns_seed = connOptions.dns_seed;
+        m_force_dns_seed = connOptions.force_dns_seed;
         {
             LOCK(cs_vAddedNodes);
             vAddedNodes = connOptions.m_added_nodes;
@@ -355,6 +364,9 @@ private:
     int nMaxOutbound;
     int nMaxAddnode;
     int nMaxFeeler;
+    int64_t m_default_ban_time = DEFAULT_BANTIME;
+    bool m_dns_seed = true;
+    bool m_force_dns_seed = DEFAULT_FORCEDNSSEED;
     CClientUIInterface* clientInterface;
     NetEventsInterface* m_msgproc;
 

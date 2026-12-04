@@ -19,7 +19,6 @@
 #include <set>
 #include <vector>
 
-class ArgsManager;
 class BlockIndexMap;
 class CBlock;
 class CBlockIndex;
@@ -38,27 +37,18 @@ class HeightDerivedConsensusRules;
 class BlockFileManager
 {
 public:
-    /** Read once from tapyrus.conf and the command line at start-up and fixed for the node's lifetime. */
+    /** Read once from tapyrus.conf and the command line at start-up, by NodeArgsManager, and fixed for the node's lifetime. */
     struct Options {
-        /**
-         * Reads -prune, and takes the blocks and data directories once.
-         * @throws std::runtime_error with the start-up error message if -prune is invalid.
-         */
-        Options(const ArgsManager& args, uint32_t pruneAfterHeight);
-
         /** Number of bytes of block files that we're trying to stay below; the maximum for manual pruning. */
-        const uint64_t nPruneTarget;
+        uint64_t nPruneTarget{0};
         /** True if we're running in -prune mode. */
-        const bool fPruneMode;
+        bool fPruneMode{false};
         /** Pruning waits until the chain is at least this long. */
-        const uint32_t nPruneAfterHeight;
+        uint32_t nPruneAfterHeight{0};
         /** Where the blk?????.dat and rev?????.dat files are. */
-        const fs::path blocksDir;
+        fs::path blocksDir;
         /** The data directory, checked for space before the coins database is flushed. */
-        const fs::path dataDir;
-
-    private:
-        static uint64_t ParsePruneTarget(const ArgsManager& args);
+        fs::path dataDir;
     };
 
     /** The maximum size of a blk?????.dat file (since 0.8) */

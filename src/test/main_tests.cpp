@@ -22,7 +22,7 @@ class HalvingIntervalSettings : public ConsensusSettings
 {
 public:
     explicit HalvingIntervalSettings(int32_t subsidyHalvingInterval)
-        : ConsensusSettings(ReadGenesisBlock(), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId(), subsidyHalvingInterval) {}
+        : ConsensusSettings(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId(), subsidyHalvingInterval) {}
 };
 
 static void TestBlockSubsidyHalvings(const ConsensusSettings& settings)
@@ -45,7 +45,7 @@ static void TestBlockSubsidyHalvings(const ConsensusSettings& settings)
 BOOST_AUTO_TEST_CASE(block_subsidy_test)
 {
     TestBlockSubsidyHalvings(m_node.chainman->Settings()); // As in prod
-    TestBlockSubsidyHalvings(ConsensusSettings(ReadGenesisBlock(), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId())); // As in dev
+    TestBlockSubsidyHalvings(ConsensusSettings(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId())); // As in dev
     TestBlockSubsidyHalvings(HalvingIntervalSettings(1000)); // Just another interval
 }
 

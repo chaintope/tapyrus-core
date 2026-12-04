@@ -28,6 +28,7 @@ class RPCTimerInterface;
 class UniValue;
 class proxyType;
 struct CNodeStateStats;
+class NodeArgsManager;
 struct NodeContext;
 
 namespace interfaces {
@@ -43,6 +44,14 @@ public:
     //! Set command line arguments.
     virtual bool parseParameters(int argc, const char* const argv[], std::string& error) = 0;
 
+    //! The argument's value, or default_value when it is not set.
+    virtual std::string getArg(const std::string& arg, const std::string& default_value) = 0;
+    virtual bool getBoolArg(const std::string& arg, bool default_value) = 0;
+    virtual int64_t getIntArg(const std::string& arg, int64_t default_value) = 0;
+
+    //! The help text for the node's options.
+    virtual std::string getHelpMessage() = 0;
+
     //! Set a command line argument if it doesn't already have a value
     virtual bool softSetArg(const std::string& arg, const std::string& value) = 0;
 
@@ -51,9 +60,6 @@ public:
 
     //! Load settings from configuration file.
     virtual bool readConfigFiles(std::string& error) = 0;
-
-    //! Choose network parameters.
-    virtual void selectParams() = 0;
 
     //! Get network name.
     virtual std::string getNetwork() = 0;
@@ -84,9 +90,6 @@ public:
 
     //! Return whether shutdown was requested.
     virtual bool shutdownRequested() = 0;
-
-    //! Setup arguments
-    virtual void setupServerArgs() = 0;
 
     //! Map port.
     virtual void mapPort(bool use_upnp) = 0;
@@ -234,7 +237,7 @@ public:
 };
 
 //! Return implementation of Node interface.
-std::unique_ptr<Node> MakeNode(NodeContext& context);
+std::unique_ptr<Node> MakeNode(NodeContext& context, NodeArgsManager& args);
 
 } // namespace interfaces
 

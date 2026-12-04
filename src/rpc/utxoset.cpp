@@ -11,6 +11,7 @@
 #include <coin.h>
 #include <coinsview.h>
 #include <core_io.h>
+#include <federationparams.h>
 #include <key_io.h>
 #include <validation.h>
 #include <primitives/transaction.h>
@@ -518,14 +519,14 @@ static UniValue dumptxoutset(const JSONRPCRequest& request)
             }
         }
     }
-    const fs::path path = GetDataDir() / path_name;
+    const fs::path path = FederationParams().Paths().NetDataDir() / path_name;
     // Resolve symlinks in the parent directory and verify the result stays
     // inside datadir — prevents traversal via a symlink that points elsewhere.
     {
         const fs::path parent = path.parent_path();
         if (fs::exists(parent)) {
             const fs::path canonical_parent = fs::canonical(parent);
-            const fs::path canonical_datadir = fs::canonical(GetDataDir());
+            const fs::path canonical_datadir = fs::canonical(FederationParams().Paths().NetDataDir());
             // fs::relative returns ".." components when canonical_parent is outside
             // canonical_datadir, or an empty path when the two roots differ (e.g.
             // different drive letters on Windows).  Either case means the path

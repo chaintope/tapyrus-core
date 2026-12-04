@@ -12,6 +12,7 @@
 
 class CScheduler;
 class CWallet;
+class NodeArgsManager;
 struct NodeContext;
 
 namespace boost
@@ -23,21 +24,19 @@ class thread_group;
 void Interrupt(NodeContext& node);
 void Shutdown(NodeContext& node);
 //!Initialize the logging infrastructure
-void InitLogging();
-//!Parameter interaction: change current parameters depending on various rules
-void InitParameterInteraction();
+void InitLogging(const NodeArgsManager& args);
 
 /** Initialize bitcoin core: Basic context setup.
  *  @note This can be done before daemonization. Do not call Shutdown() if this function fails.
  *  @pre Parameters should be parsed and config file should be read.
  */
-bool AppInitBasicSetup();
+bool AppInitBasicSetup(const NodeArgsManager& args);
 /**
  * Initialization: parameter interaction.
  * @note This can be done before daemonization. Do not call Shutdown() if this function fails.
  * @pre Parameters should be parsed and config file should be read, AppInitBasicSetup should have been called.
  */
-bool AppInitParameterInteraction(NodeContext& node);
+bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args);
 /**
  * Initialization sanity checks: ecc init, sanity checks, dir lock.
  * @note This can be done before daemonization. Do not call Shutdown() if this function fails.
@@ -55,12 +54,7 @@ bool AppInitLockDataDirectory();
  * @note This should only be done after daemonization. Call Shutdown() if this function fails.
  * @pre Parameters should be parsed and config file should be read, AppInitLockDataDirectory should have been called.
  */
-bool AppInitMain(NodeContext& node);
-
-/**
- * Setup the arguments for gArgs
- */
-void SetupServerArgs();
+bool AppInitMain(NodeContext& node, const NodeArgsManager& args);
 
 /** Returns licensing information (for -version) */
 std::string LicenseInfo();

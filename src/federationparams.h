@@ -13,7 +13,10 @@
 #include <protocol.h>
 #include <streams.h>
 #include <pubkey.h>
+#include <filesystempaths.h>
 #include <util.h>
+
+class ArgsManager;
 
 struct SeedSpec6 {
     uint8_t addr[16];
@@ -34,18 +37,23 @@ public:
     const std::string& getDataDir() const { return dataDir; }
     /** Return the list of hostnames to look up for DNS seeds */
     const std::vector<std::string>& DNSSeeds() const { return vSeeds; }
+    const FileSystemPaths& Paths() const { return m_paths; }
+    //! The mode the node runs in: -dev selects DEV.
+    TAPYRUS_OP_MODE Mode() const { return m_mode; }
     /** Expected spacing between blocks in seconds, one fixed value for every network; used only for estimates and timeouts. */
     static constexpr int64_t EXPECTED_BLOCK_TIME = 15;
 
-    CFederationParams();
-    CFederationParams(const uint32_t networkId, const std::string dataDirName);
+    //! paths gets dataDirName below its data and blocks directories.
+    CFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::string& dataDirName, const std::vector<std::string>& seeds, const FileSystemPaths& paths);
 
 private:
+    TAPYRUS_OP_MODE m_mode;
     uint32_t nNetworkId;
     CMessageHeader::MessageStartChars pchMessageStart;
     std::string strNetworkID;
     std::string dataDir;
     std::vector<std::string> vSeeds;
+    FileSystemPaths m_paths;
 };
 
 // A pruned node keeps the last 288 blocks for relay, which must span at least an hour: ceil(3600 / 288) = 13.
@@ -54,14 +62,13 @@ static_assert(CFederationParams::EXPECTED_BLOCK_TIME >= 13, "a pruned node must 
 /**
  * Creates and returns a std::unique_ptr<CFederationParams> of the chosen chain.
  * @returns a CFederationParams* of the chosen chain.
- * @throws a std::runtime_error if the chain is not supported.
  */
-std::unique_ptr<CFederationParams> CreateFederationParams(const TAPYRUS_OP_MODE mode);
+std::unique_ptr<CFederationParams> CreateFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::vector<std::string>& seeds, const FileSystemPaths& paths);
 
 /**
  *Set the arguments for chainparams
  */
-void SetupFederationParamsOptions();
+void SetupFederationParamsOptions(ArgsManager& args);
 
 /**
  * Return the currently selected parameters. This won't change after app
@@ -70,6 +77,6 @@ void SetupFederationParamsOptions();
 const CFederationParams& FederationParams();
 
 /** Sets the params returned by Params() to those for the given network. */
-void SelectFederationParams(const TAPYRUS_OP_MODE mode);
+void SelectFederationParams(const TAPYRUS_OP_MODE mode, const uint32_t networkId, const std::vector<std::string>& seeds, const FileSystemPaths& paths);
 
 #endif // BITCOIN_FEDERATIONPARAMS_H

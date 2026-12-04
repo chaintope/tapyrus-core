@@ -12,6 +12,7 @@
 #include <consensus/tx_check.h>
 #include <consensus/validation.h>
 #include <heightderivedconsensusrules.h>
+#include <nodeargsmanager.h>
 #include <validation.h>
 #include <miner.h>
 #include <policy/policy.h>
@@ -65,18 +66,18 @@ static CFeeRate blockMinFeeRate = CFeeRate(DEFAULT_BLOCK_MIN_TX_FEE);
 
 BlockAssembler MinerTestingSetup::AssemblerForTest() {
     // The next block's full size limit, and the default -blockmintxfee (blockMinFeeRate above).
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-blockmaxsize", std::to_string(m_node.chainman->RulesLatest().MaxBlockSize()));
-    const PolicySettings policy(args, TAPYRUS_OP_MODE::PROD);
-    return BlockAssembler(*m_node.chainman, policy, args);
+    const PolicySettings policy(TestOptionsBuilder::Policy(args));
+    return BlockAssembler(*m_node.chainman, policy);
 }
 
 BlockAssembler::Options MinerTestingSetup::OptionsWithMaxSize(const std::string& max_size)
 {
-    ArgsManager args;
+    NodeArgsManager args;
     args.ForceSetArg("-blockmaxsize", max_size);
-    const PolicySettings policy(args, TAPYRUS_OP_MODE::PROD);
-    return BlockAssembler::Options(policy, args, *m_node.chainman);
+    const PolicySettings policy(TestOptionsBuilder::Policy(args));
+    return BlockAssembler::Options(policy, *m_node.chainman);
 }
 
 static

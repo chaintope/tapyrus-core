@@ -12,6 +12,7 @@
 #include <script/interpreter.h>
 #include <cachesettings.h>
 #include <test/test_tapyrus.h>
+#include <utilargs.h>
 #include <test/test_keys_helper.h>
 #include <consensus/validation.h>
 #include <validation.h>
@@ -26,6 +27,8 @@ extern void noui_connect();
 struct FederationParamsTestingSetup {
 
     ECCVerifyHandle globalVerifyHandle;
+    //! This test's arguments.
+    ArgsManager m_args;
 
     explicit FederationParamsTestingSetup(const std::string& chainName = TAPYRUS_MODES::PROD)
         : m_path_root(fs::temp_directory_path() / "test_tapyrus" / strprintf("%lu_%i", (unsigned long)GetTime(), (int)(InsecureRandRange(1 << 30))))
@@ -37,15 +40,13 @@ struct FederationParamsTestingSetup {
         SetupEnvironment();
         SetupNetworking();
         SetDataDir("tempdir");
-        writeTestGenesisBlockToFile(GetDataDir());
         noui_connect();
         SelectParams(TAPYRUS_OP_MODE::PROD);
     }
 
     ~FederationParamsTestingSetup()
     {
-        ClearDatadirCache();
-        gArgs.ClearOverrideArgs();
+        m_args.ClearOverrideArgs();
         fs::remove_all(m_path_root);
         ECC_Stop();
     }
@@ -54,13 +55,8 @@ struct FederationParamsTestingSetup {
     {
         fs::path ret = m_path_root / name;
         fs::create_directories(ret);
-        gArgs.ForceSetArg("-datadir", ret.string());
+        m_args.ForceSetArg("-datadir", ret.string());
         return ret;
-    }
-
-    fs::path GetDataDir()
-    {
-        return gArgs.GetArg("-datadir", "");
     }
 private:
     const fs::path m_path_root;
@@ -72,7 +68,7 @@ BOOST_FIXTURE_TEST_SUITE(federationparams_tests, FederationParamsTestingSetup)
 
 BOOST_AUTO_TEST_CASE(parse_pubkey_string_empty)
 {
-    BOOST_CHECK_NO_THROW(SelectFederationParams(TAPYRUS_OP_MODE::PROD));
+    BOOST_CHECK_NO_THROW(TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD));
 
     CKey key;
     key.Set(validAggPrivateKey, validAggPrivateKey + 32, true);
@@ -86,7 +82,7 @@ BOOST_AUTO_TEST_CASE(parse_pubkey_string_empty)
 
 BOOST_AUTO_TEST_CASE(parse_pubkey_string_uncompressed)
 {
-    BOOST_CHECK_NO_THROW(SelectFederationParams(TAPYRUS_OP_MODE::PROD));
+    BOOST_CHECK_NO_THROW(TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD));
 
     CKey key;
     key.Set(validAggPrivateKey, validAggPrivateKey + 32, true);
@@ -100,7 +96,7 @@ BOOST_AUTO_TEST_CASE(parse_pubkey_string_uncompressed)
 BOOST_AUTO_TEST_CASE(parse_pubkey_string_invalid)
 {
     // When too much pubkeys are given.
-    BOOST_CHECK_NO_THROW(SelectFederationParams(TAPYRUS_OP_MODE::PROD));
+    BOOST_CHECK_NO_THROW(TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD));
 
     CKey key;
     key.Set(validAggPrivateKey, validAggPrivateKey + 32, true);
@@ -116,7 +112,7 @@ BOOST_AUTO_TEST_CASE(parse_pubkey_string_invalid)
 
 BOOST_AUTO_TEST_CASE(create_genesis_block)
 {
-    BOOST_CHECK_NO_THROW(SelectFederationParams(TAPYRUS_OP_MODE::PROD));
+    BOOST_CHECK_NO_THROW(TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD));
 
     CKey key;
     key.Set(validAggPrivateKey, validAggPrivateKey + 32, true);
@@ -132,7 +128,7 @@ BOOST_AUTO_TEST_CASE(create_genesis_block)
 
 BOOST_AUTO_TEST_CASE(create_genesis_block_one_publickey)
 {
-    BOOST_CHECK_NO_THROW(SelectFederationParams(TAPYRUS_OP_MODE::PROD));
+    BOOST_CHECK_NO_THROW(TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD));
 
     CKey aggregateKey;
     aggregateKey.Set(validAggPrivateKey, validAggPrivateKey + 32, true);

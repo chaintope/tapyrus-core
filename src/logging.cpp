@@ -7,10 +7,9 @@
 #include <threadnames.h>
 #include <utiltime.h>
 
+#include <algorithm>
 #include <cassert>
 #include <optional>
-
-const char * const DEFAULT_DEBUGLOGFILE = "debug.log";
 
 static std::atomic<BCLog::Logger*>& LogInstancePtr()
 {
@@ -240,6 +239,38 @@ bool BCLog::Logger::SetCategoryLogLevel(const std::string& category_str, std::st
     std::lock_guard<std::mutex> lock(m_cs);
     m_category_log_levels[flag] = *level;
     return true;
+}
+
+std::vector<std::pair<std::string, std::string>> BCLog::Logger::ApplyOptions(const Options& options)
+{
+    m_print_to_console = options.print_to_console;
+    m_log_timestamps = options.log_timestamps;
+    m_log_time_micros = options.log_time_micros;
+    m_log_threadnames = options.log_threadnames;
+    m_log_sourcelocations = options.log_sourcelocations;
+    m_always_print_category_level = options.always_print_category_level;
+    fLogIPs = options.log_ips;
+
+    std::vector<std::pair<std::string, std::string>> unsupported;
+    // -debug=0 or -debug=none among the categories turns them all off.
+    if (std::none_of(options.debug_categories.begin(), options.debug_categories.end(),
+            [](const std::string& cat) { return cat == "0" || cat == "none"; })) {
+        for (const std::string& cat : options.debug_categories) {
+            if (!EnableCategory(cat)) unsupported.emplace_back("-debug", cat);
+        }
+    }
+    // Then remove the logging categories which were explicitly excluded
+    for (const std::string& cat : options.excluded_categories) {
+        if (!DisableCategory(cat)) unsupported.emplace_back("-debugexclude", cat);
+    }
+    // A level alone sets the global level; <category>:<level> sets that category's.
+    for (const std::string& level_str : options.log_levels) {
+        const auto colon{level_str.find(':')};
+        const bool set{colon == std::string::npos ? SetLogLevel(level_str)
+                                                  : SetCategoryLogLevel(level_str.substr(0, colon), level_str.substr(colon + 1))};
+        if (!set) unsupported.emplace_back("-loglevel", level_str);
+    }
+    return unsupported;
 }
 
 std::string BCLog::Logger::LogTimestampStr() const

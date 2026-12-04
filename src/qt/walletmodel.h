@@ -245,7 +245,7 @@ public:
 
     bool bumpFee(uint256 hash);
 
-    static bool isWalletEnabled();
+    static bool isWalletEnabled(interfaces::Node& node);
     bool privateKeysDisabled() const;
 
     interfaces::Node& node() const { return m_node; }

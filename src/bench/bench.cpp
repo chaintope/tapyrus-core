@@ -13,10 +13,9 @@
 #include <numeric>
 #include <fstream>
 
-void writeTestGenesisBlockToFile(fs::path genesisPath)
+void writeTestGenesisBlockToFile(const fs::path& genesisFile)
 {
-    genesisPath /= TAPYRUS_GENESIS_FILENAME;
-    std::ofstream stream(genesisPath);
+    std::ofstream stream(genesisFile);
     stream << GENESIS_BLOCK;
     stream.close();
 }

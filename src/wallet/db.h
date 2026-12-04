@@ -13,6 +13,7 @@
 #include <sync.h>
 #include <util.h>
 #include <version.h>
+#include <wallet/walletoptions.h>
 
 #include <atomic>
 #include <map>
@@ -25,9 +26,6 @@
 #pragma GCC diagnostic ignored "-Wsuggest-override"
 #include <db_cxx.h>
 #pragma GCC diagnostic pop
-
-static const unsigned int DEFAULT_WALLET_DBLOGSIZE = 100;
-static const bool DEFAULT_WALLET_PRIVDB = true;
 
 /** A corrupt wallet file that was salvaged: the original was saved as backup_file in wallet_dir.
  *  The file and directory are formatted as paths, as the user sees them. */
@@ -47,6 +45,17 @@ private:
     std::string strPath;
 
 public:
+    //! -privdb: environments open with DB_PRIVATE; set once at start-up, before any opens.
+    inline static bool s_priv_db{DEFAULT_WALLET_PRIVDB};
+    //! -dblogsize, in MB: how much database activity a flush checkpoints into the log.
+    inline static int64_t s_log_size_mb{DEFAULT_WALLET_DBLOGSIZE};
+    //! Sets the two above from the wallet options.
+    static void SetOptions(const WalletOptions& options)
+    {
+        s_priv_db = options.priv_db;
+        s_log_size_mb = options.db_log_size;
+    }
+
     std::unique_ptr<DbEnv> dbenv;
     std::map<std::string, int> mapFileUseCount;
     std::map<std::string, Db*> mapDb;

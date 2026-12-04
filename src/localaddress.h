@@ -15,7 +15,13 @@
 class CNode;
 
 void Discover();
+//! -port, or the chain's default port until SetListenPort is called.
 unsigned short GetListenPort();
+//! Sets -port once at start-up.
+void SetListenPort(unsigned short port);
+
+//! -addrmantest: advertise the IPv4 loopback address, so the address manager tests can relay it.
+extern bool g_addrman_test;
 
 enum
 {

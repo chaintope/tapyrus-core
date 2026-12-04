@@ -13,7 +13,7 @@ void CCoinControl::SetNull()
     m_change_type.reset();
     fAllowOtherInputs = false;
     fAllowWatchOnly = false;
-    m_avoid_partial_spends = gArgs.GetBoolArg("-avoidpartialspends", DEFAULT_AVOIDPARTIALSPENDS);
+    m_avoid_partial_spends.reset();
     setSelected.clear();
     m_feerate.reset();
     fOverrideFeeRate = false;

@@ -5,8 +5,11 @@
 #ifndef BITCOIN_WALLETINITINTERFACE_H
 #define BITCOIN_WALLETINITINTERFACE_H
 
+#include <wallet/walletoptions.h>
+
 #include <string>
 
+class ArgsManager;
 class CRPCTable;
 class WalletEvents;
 
@@ -16,10 +19,12 @@ class Chain;
 
 class WalletInitInterface {
 public:
-    /** Get wallet help string */
-    virtual void AddWalletOptions() const = 0;
-    /** Check wallet parameter interaction */
-    virtual bool ParameterInteraction() const = 0;
+    /** Register the wallet options on args */
+    virtual void AddWalletOptions(ArgsManager& args) const = 0;
+    /** Set the options once at start-up, before the wallets are verified or the RPCs registered */
+    virtual void SetOptions(const WalletOptions& options) const = 0;
+    /** The options set above, for wallets loaded later */
+    virtual const WalletOptions& GetOptions() const = 0;
     /** Register wallet RPC*/
     virtual void RegisterRPC(CRPCTable &) const = 0;
     /** Verify wallets */
