@@ -108,6 +108,8 @@ public:
 
     /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
     CDiskBlockPos SaveBlockToDisk(const CBlock& block, int nHeight, const CDiskBlockPos* dbp);
+    /** Records in the index where SaveBlockToDisk() put the block; it has no undo data yet. */
+    void RecordBlockPos(CBlockIndex& index, const CDiskBlockPos& pos) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Writes the undo data of a connected block, once, and records where in the index. */
     bool WriteUndoDataForBlock(const CBlockUndo& blockundo, CValidationState& state, CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void FlushBlockFile(bool fFinalize = false);

@@ -286,6 +286,11 @@ void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
     block_index.m_entries.erase(it);
 }
 
+void SetBlockStorageForTest(CBlockIndex& index, int32_t file, uint64_t data_pos, uint64_t undo_pos)
+{
+    index.m_storage.Load(file, data_pos, undo_pos);
+}
+
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof)
 {
     CKey privKey;

@@ -1256,9 +1256,7 @@ void Chainstate::ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pin
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     pindexNew->nTx = block.vtx.size();
     pindexNew->nChainTx = 0;
-    pindexNew->nFile = pos.nFile;
-    pindexNew->nDataPos = pos.nPos;
-    pindexNew->nUndoPos = 0;
+    m_chainman.GetBlockFileManager().RecordBlockPos(*pindexNew, pos);
     pindexNew->nStatus |= BLOCK_HAVE_DATA;
     pindexNew->RaiseValidity(BLOCK_VALID_TRANSACTIONS);
     blockIndex.MarkDirty(pindexNew);

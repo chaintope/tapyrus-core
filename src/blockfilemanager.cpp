@@ -60,7 +60,7 @@ bool BlockFileManager::LoadBlockFileInfo()
     {
         CBlockIndex* pindex = item.second;
         if (pindex->nStatus & BLOCK_HAVE_DATA) {
-            setBlkDataFiles.insert(pindex->nFile);
+            setBlkDataFiles.insert(pindex->m_storage.File());
         }
     }
     for (std::set<int>::iterator it = setBlkDataFiles.begin(); it != setBlkDataFiles.end(); it++)
@@ -240,20 +240,24 @@ bool BlockFileManager::UndoWriteToDisk(const CBlockUndo& blockundo, CDiskBlockPo
     return true;
 }
 
+void BlockFileManager::RecordBlockPos(CBlockIndex& index, const CDiskBlockPos& pos)
+{
+    index.m_storage.SetBlockPos(pos);
+}
+
 bool BlockFileManager::WriteUndoDataForBlock(const CBlockUndo& blockundo, CValidationState& state, CBlockIndex* pindex)
 {
     // Write undo information to disk
     if (pindex->GetUndoPos().IsNull()) {
         CDiskBlockPos _pos;
-        if (!FindUndoPos(state, pindex->nFile, _pos, ::GetSerializeSize(blockundo, SER_DISK, CLIENT_VERSION) + 40))
+        if (!FindUndoPos(state, pindex->m_storage.File(), _pos, ::GetSerializeSize(blockundo, SER_DISK, CLIENT_VERSION) + 40))
             return error("ConnectBlock(): FindUndoPos failed");
         if (!UndoWriteToDisk(blockundo, _pos, pindex->pprev->GetBlockHash())) {
             m_notifications.ReportFatalError(FatalErrorReason::UNDO_WRITE_FAILED, "");
             return state.Error("Failed to write undo data");
         }
 
-        // update nUndoPos in block index
-        pindex->nUndoPos = _pos.nPos;
+        pindex->m_storage.SetUndoPos(_pos.nPos);
         pindex->nStatus |= BLOCK_HAVE_UNDO;
         m_block_index.MarkDirty(pindex);
     }
@@ -481,12 +485,10 @@ void BlockFileManager::PruneOneBlockFile(const int fileNumber)
 
     for (const auto& entry : m_block_index.Entries()) {
         CBlockIndex* pindex = entry.second;
-        if (pindex->nFile == fileNumber) {
+        if (pindex->m_storage.File() == fileNumber) {
             pindex->nStatus &= ~BLOCK_HAVE_DATA;
             pindex->nStatus &= ~BLOCK_HAVE_UNDO;
-            pindex->nFile = 0;
-            pindex->nDataPos = 0;
-            pindex->nUndoPos = 0;
+            pindex->m_storage.Clear();
             m_block_index.MarkDirty(pindex);
 
             // Prune from the unlinked blocks -- any block we prune would have
