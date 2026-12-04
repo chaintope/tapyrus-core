@@ -24,8 +24,12 @@
 class ValidationCache
 {
 public:
+    ValidationCache() = default;
+    /** Sizes each cache to at most bytes; no other thread can reach it yet, so it needs no cs_main. */
+    explicit ValidationCache(size_t bytes) { SetUp(bytes); }
+
     /** Sizes each cache to at most bytes and empties both. */
-    void Resize(size_t bytes) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    void Resize(size_t bytes) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { SetUp(bytes); }
 
     /** Signatures already verified, keyed by signature hash, public key and signature. */
     SignatureCache& Signatures() { return m_signature_cache; }
@@ -37,6 +41,9 @@ public:
     void AddScriptExecution(const uint256& entry) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 private:
+    //! Sizes and empties both; the caller holds cs_main or owns the cache alone.
+    void SetUp(size_t bytes) NO_THREAD_SAFETY_ANALYSIS;
+
     SignatureCache m_signature_cache;
     //! Random, so peers cannot predict which entries collide.
     const uint256 m_script_execution_nonce{GetRandHash()};

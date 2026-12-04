@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <blockindex.h>
 #include <clientversion.h>
 #include <nodecontext.h>
 #include <noui.h>
@@ -195,6 +196,7 @@ BOOST_AUTO_TEST_CASE(every_fatal_error_reason_has_a_message)
     BOOST_CHECK_EQUAL(NotificationHub::FatalErrorMessage(FatalErrorReason::DISK_SPACE_LOW, ""), "Disk space is low!");
     BOOST_CHECK_EQUAL(NotificationHub::FatalErrorMessage(FatalErrorReason::SYSTEM_ERROR, "disk full"), "System error: disk full");
     BOOST_CHECK_EQUAL(NotificationHub::FatalErrorMessage(FatalErrorReason::INDEX_INIT_FAILED, "txindex"), "txindex failed to initialize");
+    BOOST_CHECK_EQUAL(NotificationHub::FatalErrorMessage(FatalErrorReason::BEST_CHAIN_CONNECT_FAILED, "bad-blk"), "Failed to connect the best chain: bad-blk");
 }
 
 BOOST_AUTO_TEST_CASE(the_dialog_shows_the_user_message_of_a_fatal_error)
@@ -576,6 +578,43 @@ BOOST_AUTO_TEST_CASE(a_new_node_context_ignores_warnings)
     node.notifications.ReportInvalidChainAhead();
     node.notifications.ReportClockOutOfSync(std::chrono::minutes{10});
     BOOST_CHECK(!node.shutdown_status.IsShutdownRequested());
+}
+
+BOOST_AUTO_TEST_CASE(a_waiter_gets_the_tip_the_chain_loaded_at)
+{
+    NodeContext node;
+    CBlockIndex tip;
+    std::thread loader([&] { node.notifications.ReportChainLoaded(&tip); });
+    const CBlockIndex* loaded{nullptr};
+    BOOST_CHECK(node.notifications.WaitForChainLoaded(node.shutdown_status, loaded));
+    loader.join();
+    BOOST_CHECK_EQUAL(loaded, &tip);
+}
+
+BOOST_AUTO_TEST_CASE(a_shutdown_request_ends_the_wait_for_the_chain)
+{
+    NodeContext node;
+    node.notifications.ReportShutdownRequested();
+    const CBlockIndex* loaded{nullptr};
+    BOOST_CHECK(!node.notifications.WaitForChainLoaded(node.shutdown_status, loaded));
+    BOOST_CHECK(!loaded);
+}
+
+BOOST_AUTO_TEST_CASE(a_block_tip_ends_the_wait_for_a_tip)
+{
+    NodeContext node;
+    CBlockIndex tip;
+    std::thread chain([&] { node.notifications.ReportBlockTip(tip); });
+    BOOST_CHECK(node.notifications.WaitForTip(node.shutdown_status));
+    chain.join();
+}
+
+BOOST_AUTO_TEST_CASE(a_chain_loaded_without_a_tip_leaves_the_wait_for_a_tip_to_a_shutdown)
+{
+    NodeContext node;
+    node.notifications.ReportChainLoaded(nullptr);
+    node.notifications.ReportShutdownRequested();
+    BOOST_CHECK(!node.notifications.WaitForTip(node.shutdown_status));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

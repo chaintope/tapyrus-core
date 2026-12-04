@@ -1119,6 +1119,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
 
                 // Always notify the UI if a new block tip was connected
                 uiInterface.NotifyBlockTip(fInitialDownload, pindexNewTip, m_chainman.Progress().Guess(pindexNewTip));
+                m_chainman.Notifications().ReportBlockTip(*pindexNewTip);
             }
         }
         // When we reach this point, we switched to a new tip (stored in pindexNewTip).
@@ -1205,6 +1206,8 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
     // Only notify about a new block tip if the active chain was modified.
     if (pindex_was_in_chain) {
         uiInterface.NotifyBlockTip(IsInitialBlockDownload(), pindex->pprev, m_chainman.Progress().Guess(pindex->pprev));
+        // Invalidating genesis itself leaves no tip to report.
+        if (pindex->pprev) m_chainman.Notifications().ReportBlockTip(*pindex->pprev);
     }
     return true;
 }

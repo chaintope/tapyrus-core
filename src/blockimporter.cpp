@@ -93,8 +93,8 @@ void BlockImporter::Import()
     // scan for better chains in the block chain database, that are not yet connected in the active best chain
     CValidationState state;
     if (!m_chainman.ActiveChainstate().ActivateBestChain(state, nullptr)) {
-        LogPrintf("Failed to connect best block (%s)\n", FormatStateMessage(state));
-        m_notifications.ReportShutdownRequested();
+        // As in Core: the node cannot go on without its best chain, so it stops with a failure.
+        m_notifications.ReportFatalError(FatalErrorReason::BEST_CHAIN_CONNECT_FAILED, FormatStateMessage(state));
         return;
     }
 

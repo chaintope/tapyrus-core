@@ -269,6 +269,7 @@ void TapyrusCore::initialize()
 {
     try
     {
+        RenameThread("tapyrus-qt-init");
         qDebug() << __func__ << ": Running initialization in thread";
         bool rv = m_node.appInitMain();
         Q_EMIT initializeResult(rv);
@@ -285,6 +286,7 @@ void TapyrusCore::shutdown()
 {
     try
     {
+        RenameThread("tapyrus-qt-shutoff");
         qDebug() << __func__ << ": Running Shutdown in thread";
         m_node.appShutdown();
         Q_EMIT shutdownResult();
@@ -614,7 +616,7 @@ static void SetupUIArgs(ArgsManager& args)
 #ifndef BITCOIN_QT_TEST
 int main(int argc, char *argv[])
 {
-    ThreadSetInternalName("main");
+    ThreadSetInternalName("tapyrus-qt-main");
     SetupEnvironment();
 
     NodeContext node_context;
@@ -684,32 +686,15 @@ int main(int argc, char *argv[])
     if (!Intro::pickDataDirectory(*node))
         return EXIT_SUCCESS;
 
-    /// 6. Determine availability of data and blocks directory and parse tapyrus.conf
-    /// - Do not call FederationParams() before step 7 finishes
-    if (args.GetDataDirBase().empty())
-    {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
-                              QObject::tr("Error: Specified data directory \"%1\" does not exist.").arg(QString::fromStdString(args.GetArg("-datadir", ""))));
-        return EXIT_FAILURE;
-    }
-    if (!node->readConfigFiles(error)) {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
-            QObject::tr("Error: Cannot parse configuration file: %1.").arg(QString::fromStdString(error)));
-        return EXIT_FAILURE;
-    }
-
-    /// 7. Determine network (and switch to network specific options)
-    // - Do not call Params() before this step
-    // - Do this after parsing the configuration file, as the network can be switched there
+    /// 6. Check the data directory, parse tapyrus.conf, determine the network (and switch to its options)
+    ///    and create the directories: the same steps as tapyrusd's, shared in LoadConfiguration().
+    // - Do not call Params() or FederationParams() before this step
     // - QSettings() will use the new application name after this, resulting in network-specific settings
     // - Needs to be done before createOptionsModel
-
-    // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
-    if (!args.SelectNetwork(error)) {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QObject::tr("Error: %1").arg(QString::fromStdString(error)));
+    if (!node->loadConfiguration(error)) {
+        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QString::fromStdString(error));
         return EXIT_FAILURE;
     }
-    FederationParams().Paths().CreateDirectories();
 
     QScopedPointer<const NetworkStyle> networkStyle(NetworkStyle::instantiate(QString::fromStdString(TAPYRUS_MODES::GetChainName(args.GetChainMode()))));
     assert(!networkStyle.isNull());

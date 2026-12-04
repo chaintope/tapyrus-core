@@ -9,7 +9,7 @@
 #include <crypto/sha256.h>
 #include <logging.h>
 
-void ValidationCache::Resize(size_t bytes)
+void ValidationCache::SetUp(size_t bytes)
 {
     size_t nElems = m_signature_cache.setup_bytes(bytes);
     LogPrintf("Using %zu MiB out of %zu/2 requested for signature cache, able to store %zu elements\n",

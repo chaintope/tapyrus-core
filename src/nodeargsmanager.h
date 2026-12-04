@@ -28,6 +28,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -96,7 +97,6 @@ public:
         int64_t mock_time{0};
         //! -datadir when it is a relative path, to warn about; empty otherwise.
         std::string relative_data_dir;
-        bool reindex{false};
         bool txindex{DEFAULT_TXINDEX};
         //! -blocknotify: run with %s replaced by each new tip's hash; empty for none.
         std::string block_notify;
@@ -148,6 +148,12 @@ public:
      * @return false, with error set, for an option the node cannot start with.
      */
     bool CheckParameters(std::string& error) const;
+    /**
+     * The paths given explicitly that are otherwise checked only once the node has started: -walletdir.
+     * A bad -debuglogfile fails when the log opens, still before any thread starts.
+     * @return false, with error set, for one the node cannot use.
+     */
+    bool CheckPaths(std::string& error) const;
     //! What the node logs and how.
     BCLog::Logger::Options BuildLoggingOptions() const;
     //! -alertnotify and -walletnotify.
@@ -211,6 +217,15 @@ private:
     uint64_t ParsePruneTarget() const;
     //! Sets fee to the -<name> amount when it is given; false when it is not an amount.
     bool ParseWalletFee(const std::string& name, std::optional<CAmount>& fee) const;
+    //! Each shows message once, however often the options that raise it are built: init builds
+    //! them in phase 2 to report invalid ones early, and the components build them again.
+    void WarnOnce(const std::string& message) const;
+    void LogOnce(const std::string& message) const;
+    //! Whether message is new, recording it if so.
+    bool FirstTime(const std::string& message) const;
+
+    mutable std::mutex m_shown_mutex;
+    mutable std::set<std::string> m_shown;
 };
 
 #endif // TAPYRUS_NODEARGSMANAGER_H

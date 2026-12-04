@@ -33,12 +33,8 @@ public:
 
     /** Register wallet RPC*/
     virtual void RegisterRPC(CRPCTable& table) = 0;
-    /** Verify wallets */
-    virtual bool Verify() = 0;
-    /** Open wallets*/
-    virtual bool Open() = 0;
-    /** Start wallets*/
-    virtual void Start() = 0;
+    /** Verifies, opens and starts the -wallet wallets, once the node has started; false after reporting a failure. */
+    virtual bool StartWallets() = 0;
     /** Flush Wallets*/
     virtual void Flush() = 0;
     /** Stop Wallets*/

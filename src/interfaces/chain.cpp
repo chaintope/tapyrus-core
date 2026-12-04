@@ -85,6 +85,13 @@ public:
         return it != m_node.mempool->mapTx.end() && it->GetCountWithDescendants() > 1;
     }
 
+    std::vector<CTransactionRef> mempoolTransactions() const override
+    {
+        std::vector<CTransactionRef> txs;
+        for (const TxMempoolInfo& info : m_node.mempool->infoAll()) txs.push_back(info.tx);
+        return txs;
+    }
+
     void getTransactionAncestry(const uint256& txid, size_t& ancestors, size_t& descendants) const override
     {
         m_node.mempool->GetTransactionAncestry(txid, ancestors, descendants);

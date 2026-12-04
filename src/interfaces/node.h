@@ -58,8 +58,8 @@ public:
     //! Set a command line boolean argument if it doesn't already have a value
     virtual bool softSetBoolArg(const std::string& arg, bool value) = 0;
 
-    //! Load settings from configuration file.
-    virtual bool readConfigFiles(std::string& error) = 0;
+    //! The data directory, the config files, the network and the directories; error is what to show the user.
+    virtual bool loadConfiguration(std::string& error) = 0;
 
     //! Get network name.
     virtual std::string getNetwork() = 0;

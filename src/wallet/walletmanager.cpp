@@ -81,6 +81,14 @@ WalletManager* WalletManager::FromContext(const NodeContext& node)
     return static_cast<WalletManager*>(node.wallet.get());
 }
 
+bool WalletManager::StartWallets()
+{
+    if (!Verify()) return false;
+    if (!Open()) return false;
+    Start();
+    return true;
+}
+
 bool WalletManager::Verify()
 {
     // A node setting, so warned about once here rather than for each wallet.
@@ -88,17 +96,7 @@ bool WalletManager::Verify()
         m_chain->notifications().ReportFeeSettingHigh(WalletFeeSetting::MIN_RELAY_TX_FEE);
     }
 
-    if (m_options.wallet_dir) {
-        fs::path wallet_dir = *m_options.wallet_dir;
-        if (!fs::exists(wallet_dir)) {
-            return InitError(strprintf(_("Specified -walletdir \"%s\" does not exist"), wallet_dir.string()));
-        } else if (!fs::is_directory(wallet_dir)) {
-            return InitError(strprintf(_("Specified -walletdir \"%s\" is not a directory"), wallet_dir.string()));
-        } else if (!wallet_dir.is_absolute()) {
-            return InitError(strprintf(_("Specified -walletdir \"%s\" is a relative path"), wallet_dir.string()));
-        }
-    }
-
+    // NodeArgsManager::CheckPaths() checked -walletdir before the node started.
     LogPrintf("Using wallet directory %s\n", FederationParams().Paths().WalletDir().string());
 
     uiInterface.InitMessage(_("Verifying wallet(s)..."));
@@ -145,6 +143,9 @@ void WalletManager::Start()
     for (const std::shared_ptr<CWallet>& pwallet : GetWallets()) {
         pwallet->postInitProcess();
     }
+
+    // The node loaded its mempool before the wallets listened.
+    m_events.ReplayMempoolTransactions(m_chain->mempoolTransactions());
 
     // Periodic wallet flushes and tx rebroadcasts run on the wallet thread
     if (m_options.flush_wallet) m_events.ScheduleEvery([this] { MaybeCompactWalletDB(GetWallets()); }, std::chrono::milliseconds{500});
