@@ -104,9 +104,9 @@ public:
 
     /** -maxconnections, trimmed to the file descriptors the system allows. */
     struct ConnectionLimits {
-        int32_t user_max_connections;
-        int32_t max_connections;
-        int32_t available_fds;
+        int32_t user_max_connections{0};
+        int32_t max_connections{0};
+        int32_t available_fds{0};
     };
 
 #ifdef WIN32
