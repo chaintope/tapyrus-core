@@ -396,7 +396,7 @@ bool isObscured(QWidget *w)
 
 void openDebugLogfile()
 {
-    fs::path pathDebug = FederationParams().Paths().DebugLogFile();
+    const fs::path pathDebug = FederationParams().Paths().DebugLogFile();
 
     /* Open debug.log with the associated application */
     if (fs::exists(pathDebug))
@@ -405,7 +405,7 @@ void openDebugLogfile()
 
 bool openBitcoinConf()
 {
-    fs::path pathConfig = FederationParams().Paths().ConfigFile();
+    const fs::path pathConfig = FederationParams().Paths().ConfigFile();
 
     /* Create the file */
     std::ofstream configFile(pathConfig, std::ios_base::app);

@@ -43,7 +43,7 @@ struct NodeContext {
     //! Changes shutdown_status: the hub posts the shutdown requests to it, and the main thread tells the components; set on the hub by the constructor.
     //! Declared before notifications, so it outlives the hub that refers to it.
     NodeShutdownRequestManager node_shutdown{shutdown_status};
-    //! First, so the objects below that read it are destroyed before it.
+    //! Before the objects below that read it, so they are destroyed before it.
     std::unique_ptr<const PolicySettings> policy;
     //! What the components publish to; keeps the warnings the GUI and RPC read.
     //! Declared before peerman, which holds a reference to it. The block files,

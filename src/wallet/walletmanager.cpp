@@ -203,7 +203,7 @@ bool WalletManager::AddWallet(const std::shared_ptr<CWallet>& wallet)
 {
     LOCK(m_wallets_mutex);
     assert(wallet);
-    std::vector<std::shared_ptr<CWallet>>::const_iterator i = std::find(m_wallets.begin(), m_wallets.end(), wallet);
+    const std::vector<std::shared_ptr<CWallet>>::const_iterator i = std::find(m_wallets.begin(), m_wallets.end(), wallet);
     if (i != m_wallets.end()) return false;
     m_wallets.push_back(wallet);
     return true;
@@ -213,7 +213,7 @@ bool WalletManager::RemoveWallet(const std::shared_ptr<CWallet>& wallet)
 {
     LOCK(m_wallets_mutex);
     assert(wallet);
-    std::vector<std::shared_ptr<CWallet>>::iterator i = std::find(m_wallets.begin(), m_wallets.end(), wallet);
+    const std::vector<std::shared_ptr<CWallet>>::iterator i = std::find(m_wallets.begin(), m_wallets.end(), wallet);
     if (i == m_wallets.end()) return false;
     m_wallets.erase(i);
     return true;

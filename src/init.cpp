@@ -192,7 +192,7 @@ static bool InitSanityCheck(void)
 static bool CheckCrypto()
 {
     // Initialize elliptic curve code
-    std::string sha256_algo = SHA256AutoDetect();
+    const std::string sha256_algo = SHA256AutoDetect();
     LogPrintf("Using the '%s' SHA256 implementation\n", sha256_algo);
     RandomInit();
     ECC_Start();
@@ -619,7 +619,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     node.node_shutdown.Subscribe(*node.connman);
     CConnman& connman = *node.connman;
 
-    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.notifications));
+    node.peerman = std::make_unique<PeerManager>(args, connman, chainman, *node.mempool, node.notifications);
     node.peerman->Start();
 
     if (!net_options.only_nets.empty()) {
@@ -731,7 +731,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
     node.node_shutdown.Subscribe(*node.chain_services);
 
-    BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
+    const BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
     // Each reports its own error; as in Core, either directory short of space stops the start.
     if (!blockFileManager.CheckDiskSpace()) return false;
     if (!blockFileManager.CheckDiskSpace(0, true)) return false;
@@ -937,8 +937,8 @@ void Shutdown(NodeContext& node)
 
 std::string CopyrightInfo()
 {
-    std::string strCopyrightHolderBitcoin = strprintf("Copyright (C) %i-%i %s", 2009, COPYRIGHT_YEAR, COPYRIGHT_HOLDERS_FINAL);
-    std::string strCopyrightHolderChaintope = strprintf("Copyright (C) %i-%i %s", COPYRIGHT_YEAR, COPYRIGHT_YEAR_CHAINTOPE, COPYRIGHT_HOLDER_CHAINTOPE);
+    const std::string strCopyrightHolderBitcoin = strprintf("Copyright (C) %i-%i %s", 2009, COPYRIGHT_YEAR, COPYRIGHT_HOLDERS_FINAL);
+    const std::string strCopyrightHolderChaintope = strprintf("Copyright (C) %i-%i %s", COPYRIGHT_YEAR, COPYRIGHT_YEAR_CHAINTOPE, COPYRIGHT_HOLDER_CHAINTOPE);
 
     return strCopyrightHolderBitcoin + "\n" + strCopyrightHolderChaintope + "\n";
 }

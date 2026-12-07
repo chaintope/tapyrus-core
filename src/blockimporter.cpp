@@ -47,7 +47,7 @@ bool BlockImporter::Import()
 
     BlockFileManager& block_files = m_chainman.GetBlockFileManager();
     {
-    ImportingNow imp{block_files};
+    const ImportingNow imp{block_files};
 
     // -reindex
     if (m_chainman.IsReindexing()) {

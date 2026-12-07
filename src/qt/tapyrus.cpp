@@ -115,7 +115,7 @@ static void initTranslations(const ArgsManager& args, QTranslator &qtTranslatorB
 
     // Get desired locale (e.g. "de_DE")
     // 1) System default language
-    QString lang_territory = GetLangTerritory(args);
+    const QString lang_territory = GetLangTerritory(args);
 
     // Convert to "de" only by truncating "_DE"
     QString lang = lang_territory;

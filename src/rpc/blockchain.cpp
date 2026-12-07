@@ -675,7 +675,7 @@ UniValue gettxout(const JSONRPCRequest& request)
 
 static UniValue verifychain(const JSONRPCRequest& request)
 {
-    ChainstateManager& chainman = EnsureChainman(request.context);
+    const ChainstateManager& chainman = EnsureChainman(request.context);
     int nCheckLevel = chainman.CheckLevel();
     int nCheckDepth = chainman.CheckBlocks();
     if (request.fHelp || request.params.size() > 2)
@@ -770,7 +770,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
 
         // if 0, execution bypasses the whole if block.
         // -prune=1 asks for manual pruning, which targets the most it can.
-        bool automatic_pruning = (chainman.GetBlockFileManager().PruneTarget() != std::numeric_limits<uint64_t>::max());
+        const bool automatic_pruning = (chainman.GetBlockFileManager().PruneTarget() != std::numeric_limits<uint64_t>::max());
         obj.pushKV("automatic_pruning",  automatic_pruning);
         if (automatic_pruning) {
             obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().PruneTarget());

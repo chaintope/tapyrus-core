@@ -40,7 +40,7 @@ ChainstateLoadResult ChainstateManager::LoadChain()
 ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
 {
     AssertLockHeld(cs_main);
-    BlockFileManager& block_files = GetBlockFileManager();
+    const BlockFileManager& block_files = GetBlockFileManager();
     Chainstate& chainstate = ActiveChainstate();
     try {
         UnloadBlockIndex();

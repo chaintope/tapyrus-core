@@ -1210,7 +1210,7 @@ public:
 
     //! Verify wallet naming and perform salvage on the wallet if required; salvaged is set when a corrupt file was salvaged
     //! A salvage recovers the keys into a scratch wallet built with options.
-    static bool Verify(std::string wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged);
+    static bool Verify(const std::string& wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged);
 
     /* Initializes the wallet, returns a new CWallet instance or a null pointer in case of an error */
     static std::shared_ptr<CWallet> CreateWalletFromFile(interfaces::Chain* chain, WalletEvents& events, const std::string& name, const fs::path& path, const WalletOptions& options, uint64_t wallet_creation_flags = 0);

@@ -8,13 +8,15 @@
 #include <index/txindex.h>
 
 ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications)
-    : m_importer(builder, chainman, notifications)
+    : m_txindex(MakeTxIndex(builder.BuildChainServicesOptions(), chainman, notifications)),
+      m_importer(builder, chainman, notifications)
 {
-    // Only the index's construction reads them.
-    const Options options = builder.BuildChainServicesOptions();
-    if (options.txindex) {
-        m_txindex = std::make_unique<TxIndex>(chainman, notifications, options.txindex_cache_size, false, chainman.IsReindexing());
-    }
+}
+
+std::unique_ptr<TxIndex> ChainServicesManager::MakeTxIndex(const Options& options, ChainstateManager& chainman, ChainNotifications& notifications)
+{
+    if (!options.txindex) return nullptr;
+    return std::make_unique<TxIndex>(chainman, notifications, TxIndex::Options{.cache_size = options.txindex_cache_size, .wipe = chainman.IsReindexing()});
 }
 
 ChainServicesManager::~ChainServicesManager()

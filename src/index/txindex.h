@@ -33,8 +33,17 @@ protected:
     const char* GetName() const override { return "txindex"; }
 
 public:
+    struct Options {
+        //! The database's cache, in bytes.
+        size_t cache_size{0};
+        //! Keep the database in memory instead of on disk.
+        bool in_memory{false};
+        //! Start from an empty database.
+        bool wipe{false};
+    };
+
     /// Constructs the index, which becomes available to be queried.
-    TxIndex(ChainstateManager& chainman, ChainNotifications& notifications, size_t n_cache_size, bool f_memory = false, bool f_wipe = false);
+    TxIndex(ChainstateManager& chainman, ChainNotifications& notifications, const Options& options);
 
     // Destructor is declared because this class contains a unique_ptr to an incomplete type.
     virtual ~TxIndex() override;

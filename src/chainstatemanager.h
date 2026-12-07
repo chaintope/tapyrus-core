@@ -58,14 +58,6 @@ static const signed int DEFAULT_CHECKBLOCKS = 6;
 /** Default for -checklevel */
 static const unsigned int DEFAULT_CHECKLEVEL = 3;
 
-/**
- * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does.
- * So far it holds the issued colorIds of the active chain,
- * the consensus settings, the block index with its xfield changes, the block files, the start-up options,
- * the best block, the best header, the best invalid block, the active chainstate,
- * the verification progress estimate, the validation caches and the
- * notifications it reports to.
- */
 /** How a chain load ended, as Core's ChainstateLoadStatus. */
 enum class ChainstateLoadStatus : uint8_t {
     SUCCESS,
@@ -83,6 +75,13 @@ struct ChainstateLoadResult {
     std::string error;
 };
 
+/**
+ * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does: the start-up options,
+ * the consensus settings, the block index with its xfield changes, the block files, the active
+ * chainstate, the issued colorIds of the active chain, the best block, header and invalid block,
+ * the verification progress estimate and the validation caches. It loads the chain on its own
+ * thread and reports to the notifications it is given.
+ */
 class ChainstateManager
 {
 public:
@@ -262,7 +261,7 @@ public:
      * fNewBlock, if given, tells whether it was new. Returns false only if the
      * block could not be stored or activating the best chain failed.
      */
-    bool ProcessNewBlock(const std::shared_ptr<const CBlock> pblock, bool fForceProcessing, bool* fNewBlock) LOCKS_EXCLUDED(cs_main);
+    bool ProcessNewBlock(const std::shared_ptr<const CBlock>& pblock, bool fForceProcessing, bool* fNewBlock) LOCKS_EXCLUDED(cs_main);
     /**
      * Adds the headers to the block index, checking each against its parent; the
      * headers need not extend the tip. ppindex gets the last one accepted and
@@ -308,7 +307,7 @@ private:
     CBlockIndex* m_best_invalid GUARDED_BY(cs_main){nullptr};
     VerificationProgress m_progress;
     ValidationCache m_validation_cache;
-    std::unique_ptr<const ConsensusSettings> m_consensus_settings;
+    const ConsensusSettings m_consensus_settings;
     //! Declared before the block file manager, which keeps a reference to it.
     BlockIndexMap m_block_index;
     ChainNotifications& m_notifications;

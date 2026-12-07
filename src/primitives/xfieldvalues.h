@@ -147,7 +147,7 @@ class BadXFieldException:public std::exception {
     bool unknown;
     std::string message;
 public:
-    explicit BadXFieldException(TAPYRUS_XFIELDTYPES type, XFieldData xfieldValue):unknown(false) {
+    explicit BadXFieldException(TAPYRUS_XFIELDTYPES type, const XFieldData& xfieldValue):unknown(false) {
         if(!IsValid(type)) {
             unknown = true;
         }
@@ -159,7 +159,7 @@ public:
     }
 
 private:
-    void constructMessage(TAPYRUS_XFIELDTYPES type, XFieldData xfieldValue);
+    void constructMessage(TAPYRUS_XFIELDTYPES type, const XFieldData& xfieldValue);
 };
 
 #endif // TAPYRUS_PRIMITIVES_XFIELDVALUES_H

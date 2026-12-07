@@ -2560,7 +2560,7 @@ static UniValue loadwallet(const JSONRPCRequest& request)
     std::string wallet_file = request.params[0].get_str();
     std::string error;
 
-    fs::path wallet_path = manager.WalletPath(wallet_file);
+    const fs::path wallet_path = manager.WalletPath(wallet_file);
 
     if (fs::symlink_status(wallet_path).type() == std::filesystem::file_type::not_found) {
         throw JSONRPCError(RPC_WALLET_NOT_FOUND, "Wallet " + wallet_file + " not found.");
@@ -2622,7 +2622,7 @@ static UniValue createwallet(const JSONRPCRequest& request)
         disable_privatekeys = request.params[1].get_bool();
     }
 
-    fs::path wallet_path = manager.WalletPath(wallet_name);
+    const fs::path wallet_path = manager.WalletPath(wallet_name);
 
     if (fs::symlink_status(wallet_path).type() != std::filesystem::file_type::not_found) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet " + wallet_name + " already exists.");
@@ -2673,7 +2673,7 @@ static UniValue unloadwallet(const JSONRPCRequest& request)
     }
 
     WalletManager& manager = WalletManager::EnsureFromContext(request.context);
-    std::shared_ptr<CWallet> wallet = manager.GetWallet(wallet_name);
+    const std::shared_ptr<CWallet> wallet = manager.GetWallet(wallet_name);
     if (!wallet) {
         throw JSONRPCError(RPC_WALLET_NOT_FOUND, "Requested wallet does not exist or is not loaded");
     }

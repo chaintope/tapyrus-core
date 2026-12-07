@@ -700,7 +700,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     SOCKET hSocket = accept(hListenSocket.socket, (struct sockaddr*)&sockaddr, &len);
     CAddress addr;
     int nInbound = 0;
-    int nMaxInbound = m_options.nMaxConnections - (m_options.nMaxOutbound + m_options.nMaxFeeler);
+    const int nMaxInbound = m_options.nMaxConnections - (m_options.nMaxOutbound + m_options.nMaxFeeler);
 
     if (hSocket != INVALID_SOCKET) {
         if (!addr.SetSockAddr((const struct sockaddr*)&sockaddr)) {
@@ -709,7 +709,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     }
 
     // A Tor inbound peer's address is the Tor daemon's, not its own, so -whitelist ranges don't apply.
-    bool whitelisted = hListenSocket.whitelisted || (!hListenSocket.onion && m_options.FindWhitelistedRange(addr));
+    const bool whitelisted = hListenSocket.whitelisted || (!hListenSocket.onion && m_options.FindWhitelistedRange(addr));
     {
         LOCK(cs_vNodes);
         for (const CNode* pnode : vNodes) {
@@ -1683,11 +1683,6 @@ void CConnman::SetNetworkActive(bool active)
 CConnman::CConnman(const OptionsBuilder& builder, uint64_t nSeed0In, uint64_t nSeed1In, CClientUIInterface* ui_interface)
     : m_options(builder.BuildConnmanOptions()), clientInterface(ui_interface), nSeed0(nSeed0In), nSeed1(nSeed1In)
 {
-    fNetworkActive = true;
-    setBannedIsDirty = false;
-    fAddressesInitialized = false;
-    nLastNodeId = 0;
-    flagInterruptMsgProc = false;
     SetTryNewOutboundPeer(false);
 
     {
@@ -2134,7 +2129,7 @@ uint64_t CConnman::GetMaxOutboundTimeLeftInCycle()
     if (nMaxOutboundCycleStartTime == 0)
         return m_options.nMaxOutboundTimeframe;
 
-    uint64_t cycleEndTime = nMaxOutboundCycleStartTime + m_options.nMaxOutboundTimeframe;
+    const uint64_t cycleEndTime = nMaxOutboundCycleStartTime + m_options.nMaxOutboundTimeframe;
     uint64_t now = GetTime();
     return (cycleEndTime < now) ? 0 : cycleEndTime - GetTime();
 }
@@ -2238,7 +2233,7 @@ void CConnman::PushMessage(CNode* pnode, CSerializedNetMsg&& msg)
         RecordBytesSent(nBytesSent);
 }
 
-bool CConnman::ForNode(NodeId id, std::function<bool(CNode* pnode)> func)
+bool CConnman::ForNode(NodeId id, const std::function<bool(CNode* pnode)>& func)
 {
     CNode* found = nullptr;
     LOCK(cs_vNodes);

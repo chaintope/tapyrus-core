@@ -76,7 +76,7 @@ bool GenerateAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
      * these are set to 077 in init.cpp unless overridden with -sysperms.
      */
     std::ofstream file;
-    fs::path filepath_tmp = paths.RpcCookieFile(/*temp=*/true);
+    const fs::path filepath_tmp = paths.RpcCookieFile(/*temp=*/true);
     file.open(filepath_tmp.string().c_str());
     if (!file.is_open()) {
         LogPrintf("Unable to open cookie authentication file %s for writing\n", filepath_tmp.string());
@@ -85,7 +85,7 @@ bool GenerateAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
     file << cookie;
     file.close();
 
-    fs::path filepath = paths.RpcCookieFile();
+    const fs::path filepath = paths.RpcCookieFile();
     if (!RenameOver(filepath_tmp, filepath)) {
         LogPrintf("Unable to rename cookie authentication file %s to %s\n", filepath_tmp.string(), filepath.string());
         return false;
@@ -101,7 +101,7 @@ bool GetAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
 {
     std::ifstream file;
     std::string cookie;
-    fs::path filepath = paths.RpcCookieFile();
+    const fs::path filepath = paths.RpcCookieFile();
     file.open(filepath.string().c_str());
     if (!file.is_open())
         return false;

@@ -145,7 +145,7 @@ static int CommandLine(const ArgsManager& argsman)
 
     CPubKey aggpubkey;
     try {
-        std::string pubkey = argsman.GetArg("-signblockpubkey", "");
+        const std::string pubkey = argsman.GetArg("-signblockpubkey", "");
         if(pubkey.size())
         {
             std::vector<unsigned char> key( ParseHex(pubkey) );
@@ -166,7 +166,7 @@ static int CommandLine(const ArgsManager& argsman)
         return EXIT_FAILURE;
     }
 
-    std::string wif = argsman.GetArg("-signblockprivatekey", "");
+    const std::string wif = argsman.GetArg("-signblockprivatekey", "");
     CKey privatekey(DecodeSecret(wif));
     if(wif.size() && !privatekey.IsValid())
     {
@@ -204,7 +204,7 @@ int main(int argc, char* argv[])
 
     ArgsManager argsman;
     try {
-        int ret = AppInit(argsman, argc, argv);
+        const int ret = AppInit(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }
