@@ -55,7 +55,7 @@ static void DeserializeAndCheckBlockTest(benchmark::State& state)
     // Before the manager, which refers to them, so they are destroyed after it.
     NotificationHub notifications;
     CTxMemPool mempool{builder};
-    ShutdownStatus shutdown_status;
+    const ShutdownStatus shutdown_status;
     CMainSignals signals;
     ChainstateManager chainman(builder, FederationParams(), ReadGenesisBlock(FederationParams().Paths().GenesisFile()), mempool,
                                notifications, shutdown_status, signals);

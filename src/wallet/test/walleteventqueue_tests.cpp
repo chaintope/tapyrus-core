@@ -261,7 +261,7 @@ BOOST_AUTO_TEST_CASE(stop_wakes_a_waiting_add)
 
     std::future<void> stopped = std::async(std::launch::async, [&] { m_wallet_events.Stop(); });
     // The scheduler thread is free again although the delivery is still held.
-    std::future<void> node_synced = std::async(std::launch::async, [this] { m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue(); });
+    const std::future<void> node_synced = std::async(std::launch::async, [this] { m_node.signals->ValidationSignals().SyncWithValidationInterfaceQueue(); });
     const bool synced{node_synced.wait_for(std::chrono::seconds{10}) == std::future_status::ready};
     blocker.Release();
     BOOST_CHECK(synced);
