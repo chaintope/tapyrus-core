@@ -50,10 +50,7 @@ struct XFieldChange {
     uint256 blockHash;
 
     XFieldChange():xfieldValue(), height(0), blockHash(){}
-    explicit XFieldChange(const XFieldData& in_data, uint32_t in_height, uint256 in_blockHash):xfieldValue(in_data), height(in_height), blockHash(in_blockHash){}
-    explicit XFieldChange(const XFieldData&& in_data, uint32_t in_height, uint256 in_blockHash):xfieldValue(in_data), height(in_height), blockHash(in_blockHash){}
-    XFieldChange(const XFieldChange& copy):xfieldValue(copy.xfieldValue),height(copy.height),blockHash(copy.blockHash){}
-    ~XFieldChange() = default;
+    explicit XFieldChange(XFieldData in_data, uint32_t in_height, uint256 in_blockHash):xfieldValue(std::move(in_data)), height(in_height), blockHash(std::move(in_blockHash)){}
 
     bool operator==(const XFieldChange& copy) const {
         return xfieldValue == copy.xfieldValue

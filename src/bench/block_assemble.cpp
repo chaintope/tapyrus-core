@@ -95,7 +95,7 @@ static void AssembleBlock(benchmark::State& state)
     CBlockPolicyEstimator fee_estimator;
     CTxMemPool mempool{builder};
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
-    ShutdownStatus shutdown_status;
+    const ShutdownStatus shutdown_status;
     SignalsManager signals_manager;
     ChainstateManager chainman(builder, FederationParams(), ReadGenesisBlock(FederationParams().Paths().GenesisFile()), mempool,
                                notifications, shutdown_status, signals_manager.ValidationSignals());

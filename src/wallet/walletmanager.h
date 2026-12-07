@@ -42,6 +42,8 @@ public:
     WalletManager(std::unique_ptr<interfaces::Chain> chain, const WalletOptionsBuilder& builder);
     //! Stops and closes the wallets, if Stop() and Close() have not.
     ~WalletManager() override;
+    WalletManager(const WalletManager&) = delete;
+    WalletManager& operator=(const WalletManager&) = delete;
 
     //! The node's manager, or null when it has none.
     static WalletManager* FromContext(const NodeContext& node);
