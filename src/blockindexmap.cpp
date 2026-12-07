@@ -191,10 +191,13 @@ void BlockIndexMap::ForgetXFieldChange(const CBlockIndex& index)
     m_xfield_index.Remove(index);
 }
 
-void BlockIndexMap::RestoreXFieldChange(const CBlockIndex& index)
+void BlockIndexMap::RestoreXFieldChanges(std::vector<const CBlockIndex*> indexes)
 {
     AssertLockHeld(cs_main);
-    m_xfield_index.Add(index);
+    std::sort(indexes.begin(), indexes.end(), [](const CBlockIndex* a, const CBlockIndex* b) { return a->nHeight < b->nHeight; });
+    for (const CBlockIndex* index : indexes) {
+        m_xfield_index.Add(*index);
+    }
 }
 
 void BlockIndexMap::Unload()

@@ -1227,13 +1227,15 @@ void Chainstate::ResetBlockFailureFlags(CBlockIndex *pindex) {
     AssertLockHeld(cs_main);
 
     int nHeight = pindex->nHeight;
+    // The blocks whose xfield changes come back, restored together once their flags are clear.
+    std::vector<const CBlockIndex*> restored;
 
     // Remove the invalidity flag from this block and all its descendants.
     BlockMap::const_iterator it = blockIndex.Entries().begin();
     while (it != blockIndex.Entries().end()) {
         if (!it->second->IsValid() && it->second->GetAncestor(nHeight) == pindex) {
             it->second->nStatus &= ~BLOCK_FAILED_MASK;
-            blockIndex.RestoreXFieldChange(*it->second);
+            restored.push_back(it->second);
             blockIndex.MarkDirty(it->second);
             if (it->second->IsValid(BLOCK_VALID_TRANSACTIONS) && it->second->nChainTx && setBlockIndexCandidates.value_comp()(m_chain.Tip(), it->second)) {
                 setBlockIndexCandidates.insert(it->second);
@@ -1249,12 +1251,14 @@ void Chainstate::ResetBlockFailureFlags(CBlockIndex *pindex) {
     while (pindex != nullptr) {
         if (pindex->nStatus & BLOCK_FAILED_MASK) {
             pindex->nStatus &= ~BLOCK_FAILED_MASK;
-            blockIndex.RestoreXFieldChange(*pindex);
+            restored.push_back(pindex);
             blockIndex.MarkDirty(pindex);
             m_failed_blocks.erase(pindex);
         }
         pindex = pindex->pprev;
     }
+
+    blockIndex.RestoreXFieldChanges(std::move(restored));
 }
 
 

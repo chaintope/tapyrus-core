@@ -120,6 +120,17 @@ struct KeyChangeSetup : public TestChainSetup {
         return rules->AggregatePubKey();
     }
 
+    /** The block with this xfield, signed again with key. */
+    CBlock WithXField(CBlock block, const CXField& xfield, const CKey& key)
+    {
+        block.xfield = xfield;
+        block.proof.clear();
+        std::vector<unsigned char> proof;
+        BOOST_REQUIRE(key.Sign_Schnorr(block.GetHashForSign(), proof));
+        BOOST_REQUIRE(block.AbsorbBlockProof(proof, key.GetPubKey()));
+        return block;
+    }
+
     /** The block with an OP_RETURN output of this many bytes added to its coinbase, signed again with key. */
     CBlock Padded(CBlock block, size_t bytes, const CKey& key)
     {
@@ -277,6 +288,38 @@ BOOST_AUTO_TEST_CASE(invalid_block_takes_its_change_out)
         m_node.chainman->ActiveChainstate().ResetBlockFailureFlags(m_node.chainman->BlockIndex().LookupBlockIndex(b11.GetHash()));
     }
     BOOST_CHECK(KeyAfter(b11) == m_new_key.GetPubKey());
+}
+
+// The key changes at X and back to the genesis key at its child Y. Reconsidering Y restores Y
+// before its ancestor X, and each change is judged against the value after its parent.
+BOOST_AUTO_TEST_CASE(reconsidering_restores_changes_in_height_order)
+{
+    const CBlock x = KeyChangeBlock();
+    CValidationState state;
+    BOOST_REQUIRE(AcceptHeader(x, state));
+    const CBlock y = WithXField(ChildBlock(x, m_new_key, 1), CXField(XFieldAggPubKey(OldKey().GetPubKey())), m_new_key);
+    BOOST_REQUIRE(AcceptHeader(y, state));
+    BOOST_CHECK(KeyAfter(x) == m_new_key.GetPubKey());
+    BOOST_CHECK(KeyAfter(y) == OldKey().GetPubKey());
+
+    // Both found invalid, as with invalidateblock on a branch above the reorg height.
+    {
+        LOCK(cs_main);
+        BlockIndexMap& blockIndex = m_node.chainman->BlockIndex();
+        for (const CBlock* block : {&x, &y}) {
+            CBlockIndex* entry = blockIndex.LookupBlockIndex(block->GetHash());
+            entry->nStatus |= BLOCK_FAILED_VALID;
+            blockIndex.ForgetXFieldChange(*entry);
+        }
+    }
+    BOOST_CHECK(KeyAfter(x) == OldKey().GetPubKey());
+
+    {
+        LOCK(cs_main);
+        m_node.chainman->ActiveChainstate().ResetBlockFailureFlags(m_node.chainman->BlockIndex().LookupBlockIndex(y.GetHash()));
+    }
+    BOOST_CHECK(KeyAfter(x) == m_new_key.GetPubKey());
+    BOOST_CHECK(KeyAfter(y) == OldKey().GetPubKey());
 }
 
 // The index is rebuilt from the headers when the block index loads.

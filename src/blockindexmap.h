@@ -53,8 +53,9 @@ public:
     void SetXFieldTip(const CBlockIndex* tip);
     /** Takes out the xfield change of a block found invalid. */
     void ForgetXFieldChange(const CBlockIndex& index) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    /** Puts back the xfield change of a block no longer marked invalid. */
-    void RestoreXFieldChange(const CBlockIndex& index) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    /** Puts back the xfield changes of blocks no longer marked invalid. They go back lowest first,
+     *  as each change is judged against the value after its parent, which an ancestor's change decides. */
+    void RestoreXFieldChanges(std::vector<const CBlockIndex*> indexes) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     CBlockIndex* LookupBlockIndex(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
