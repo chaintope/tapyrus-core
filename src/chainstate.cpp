@@ -1466,6 +1466,13 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
 }
 
 
+/**
+ * An xfield change, such as a new aggregate key, is the federation's decision, and the key it replaces
+ * must stay replaced. If a reorg past the change were allowed, the old key could sign a longer branch
+ * from before it and nodes would move to that branch. Each branch is verified with its own values, so
+ * this rule is not needed for correctness; it is a consensus choice. It applies only on nodes that
+ * have connected the change: a node that has not, follows the longer branch.
+ */
 bool Chainstate::ForksPastXFieldChange(const CBlockIndex& fork) const
 {
     // Blocks above the fork are disconnected; the last change applies from its header's height + 1.
