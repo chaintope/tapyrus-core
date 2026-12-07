@@ -107,6 +107,8 @@ public:
     //! ui_interface hears about bans and network activity; null in tests.
     CConnman(const OptionsBuilder& builder, uint64_t seed0, uint64_t seed1, CClientUIInterface* ui_interface = nullptr);
     ~CConnman();
+    CConnman(const CConnman&) = delete;
+    CConnman& operator=(const CConnman&) = delete;
     //! Also starts the UPnP port mapping and the Tor control connection the options ask for; msgproc handles the peers' messages.
     bool Start(NetEventsInterface* msgproc);
     //! Starts or stops the UPnP port mapping, for the GUI's setting.

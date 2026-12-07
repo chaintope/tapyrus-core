@@ -307,7 +307,7 @@ BOOST_AUTO_TEST_CASE(a_signal_after_the_receiver_is_destroyed_reaches_nobody)
     }
     // Would use the destroyed manager if the destructor left it as the target.
     NodeShutdownRequestManager::RequestFromSignal();
-    ShutdownRequests other;
+    const ShutdownRequests other;
     BOOST_CHECK(!other.status.IsShutdownRequested());
 }
 
@@ -316,7 +316,7 @@ BOOST_AUTO_TEST_CASE(destroying_a_manager_that_does_not_receive_signals_keeps_th
     ShutdownRequests receiver;
     receiver.manager.ReceiveSignals();
     {
-        ShutdownRequests bystander;
+        const ShutdownRequests bystander;
     }
     NodeShutdownRequestManager::RequestFromSignal();
     BOOST_CHECK(receiver.status.IsShutdownRequested());

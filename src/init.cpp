@@ -88,6 +88,7 @@
 #include <boost/interprocess/sync/file_lock.hpp>
 
 #include <thread>
+#include <optional>
 #include <vector>
 
 #if ENABLE_ZMQ
@@ -325,14 +326,15 @@ static bool CheckStartupParameters(const NodeArgsManager& args)
     return true;
 }
 
-static bool ReadGenesisFile(std::vector<unsigned char>& genesis_block)
+//! The genesis block's bytes, or nothing, with the error reported, if the file cannot be read.
+static std::optional<std::vector<unsigned char>> ReadGenesisFile()
 {
     try {
-        genesis_block = ReadGenesisBlock(FederationParams().Paths().GenesisFile());
+        return ReadGenesisBlock(FederationParams().Paths().GenesisFile());
     } catch (const std::exception& e) {
-        return InitError(e.what());
+        InitError(e.what());
+        return std::nullopt;
     }
-    return true;
 }
 
 static bool LockOrProbeDataDirectory(bool probeOnly)
@@ -500,7 +502,9 @@ static bool VerifyWallets(NodeContext& node, const NodeArgsManager& args)
 bool CheckBeforeStart(NodeContext& node, const NodeArgsManager& args, std::vector<unsigned char>& genesis_block)
 {
     if (!CheckStartupParameters(args)) return false;
-    if (!ReadGenesisFile(genesis_block)) return false;
+    std::optional<std::vector<unsigned char>> genesis{ReadGenesisFile()};
+    if (!genesis) return false;
+    genesis_block = std::move(*genesis);
     if (!ProbeDataDirectory()) return false;
     RegisterShutdownSignals(node);
     return true;

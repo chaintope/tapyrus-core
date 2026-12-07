@@ -124,7 +124,7 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     // after.
     {
         const WalletOptions wallet_options = m_args.BuildWalletOptions();
-        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
+        const std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -192,7 +192,7 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
     // Import key into wallet and call dumpwallet to create backup file.
     {
         const WalletOptions wallet_options = m_args.BuildWalletOptions();
-        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
+        const std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -214,7 +214,7 @@ BOOST_FIXTURE_TEST_CASE(importwallet_rescan, TestChainSetup)
     // were scanned, and no prior blocks were scanned.
     {
         const WalletOptions wallet_options = m_args.BuildWalletOptions();
-        std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
+        const std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "dummy", WalletDatabase::CreateDummy());
         {
             LOCK(wallet->cs_wallet);
             wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -426,7 +426,7 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
 BOOST_FIXTURE_TEST_CASE(wallet_disableprivkeys, TestChainSetup)
 {
     const WalletOptions wallet_options = m_args.BuildWalletOptions();
-    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, wallet_options, "dummy", WalletDatabase::CreateDummy());
+    const std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(nullptr, wallet_options, "dummy", WalletDatabase::CreateDummy());
     {
         LOCK(wallet->cs_wallet);
         wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
