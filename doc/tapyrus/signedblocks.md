@@ -46,8 +46,8 @@ Genesis Block header also has the aggregate public key in xfield. Thus the aggre
 **Maximum block size**
 Tapyrus-core has a default block size of 1MB which is inherited from Bitcoin. However increasing the block size can help a tapyrus network achieve better performance. This is possible using xfield MaxBlockSize. The new block size is a four byte unsigned integer. After it is set in the block header and the block is accepted, tapyrus nodes start creating blocks with size upto but not exceeding the maxblocksize.
 
-**XField Persistance**
-In order to persist this xfield change, it is stored in the block tree database in level db.
+**XField Persistence**
+The node no longer stores xfield changes of its own. It finds them in the block headers it keeps in the block index, and rebuilds them each time the block index loads, so a block is verified with the values that apply on its own branch. Earlier versions stored the changes in the block tree database in level db. This version neither writes nor reads those records, and ignores them if they are there; a later version removes them. The format below is the earlier one, for reference only. `-reloadxfield` is deprecated for the same reason and has no effect.
 
 | Key  | Value |
 |------|-------|
