@@ -24,7 +24,7 @@ ChainstateManager::ChainstateManager(const OptionsBuilder& builder, const CFeder
                                      CTxMemPool& mempool, ChainNotifications& notifications, const ShutdownStatus& shutdown_status, CMainSignals& signals)
     : m_options(builder.BuildChainstateOptions()),
       m_validation_cache(static_cast<size_t>(m_options.validation_cache_bytes)),
-      m_consensus_settings(std::make_unique<const ConsensusSettings>(genesis_block, federation.Mode(), federation.NetworkId())),
+      m_consensus_settings(genesis_block, federation.Mode(), federation.NetworkId()),
       m_notifications(notifications),
       m_shutdown_status(shutdown_status),
       m_signals(signals),
@@ -65,8 +65,7 @@ void ChainstateManager::AllowPruning()
 
 const ConsensusSettings& ChainstateManager::Settings() const
 {
-    assert(m_consensus_settings);
-    return *m_consensus_settings;
+    return m_consensus_settings;
 }
 
 std::optional<BlockVerificationRules> ChainstateManager::RulesToVerifyBlock(const uint256& prevBlockHash) const

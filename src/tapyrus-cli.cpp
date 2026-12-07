@@ -362,7 +362,7 @@ static UniValue CallRPC(const ArgsManager& argsman, BaseRequestHandler *rh, cons
     // check if we should use a special wallet endpoint
     std::string endpoint = "/";
     if (!argsman.GetArgs("-rpcwallet").empty()) {
-        std::string walletName = argsman.GetArg("-rpcwallet", "");
+        const std::string walletName = argsman.GetArg("-rpcwallet", "");
         char *encodedURI = evhttp_uriencode(walletName.c_str(), walletName.size(), false);
         if (encodedURI) {
             endpoint = "/wallet/"+ std::string(encodedURI);
@@ -525,7 +525,7 @@ int main(int argc, char* argv[])
 
     ArgsManager argsman;
     try {
-        int ret = AppInitRPC(argsman, argc, argv);
+        const int ret = AppInitRPC(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }

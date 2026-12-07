@@ -122,7 +122,7 @@ public:
     void OpenNetworkConnection(const CAddress& addrConnect, bool fCountFailure, CSemaphoreGrant *grantOutbound = nullptr, const char *strDest = nullptr, bool fOneShot = false, bool fFeeler = false, bool manual_connection = false);
     bool CheckIncomingNonce(uint64_t nonce);
 
-    bool ForNode(NodeId id, std::function<bool(CNode* pnode)> func);
+    bool ForNode(NodeId id, const std::function<bool(CNode* pnode)>& func);
 
     void PushMessage(CNode* pnode, CSerializedNetMsg&& msg);
 
@@ -326,12 +326,12 @@ private:
     uint64_t nMaxOutboundCycleStartTime GUARDED_BY(cs_totalBytesSent);
 
     std::vector<ListenSocket> vhListenSocket;
-    std::atomic<bool> fNetworkActive;
+    std::atomic<bool> fNetworkActive{true};
     banmap_t setBanned;
     RecursiveMutex cs_setBanned;
     CRollingBloomFilter m_discouraged GUARDED_BY(cs_setBanned){50000, 0.000001};
-    bool setBannedIsDirty;
-    bool fAddressesInitialized;
+    bool setBannedIsDirty{false};
+    bool fAddressesInitialized{false};
     CAddrMan addrman;
     std::deque<std::string> vOneShots;
     RecursiveMutex cs_vOneShots;
@@ -340,7 +340,7 @@ private:
     std::vector<CNode*> vNodes;
     std::list<CNode*> vNodesDisconnected;
     mutable RecursiveMutex cs_vNodes;
-    std::atomic<NodeId> nLastNodeId;
+    std::atomic<NodeId> nLastNodeId{0};
 
     std::unique_ptr<CSemaphore> semOutbound;
     std::unique_ptr<CSemaphore> semAddnode;
@@ -348,7 +348,7 @@ private:
     PortMapper m_port_mapper;
     //! Set when the options ask for an onion service. After m_options, whose Tor options it refers to, so destroyed first.
     std::unique_ptr<TorControl> m_tor_control;
-    CClientUIInterface* clientInterface;
+    CClientUIInterface* const clientInterface;
     NetEventsInterface* m_msgproc{nullptr};
 
     /** SipHasher seeds for deterministic randomness */
@@ -359,7 +359,7 @@ private:
 
     std::condition_variable condMsgProc;
     Mutex mutexMsgProc;
-    std::atomic<bool> flagInterruptMsgProc;
+    std::atomic<bool> flagInterruptMsgProc{false};
 
     CThreadInterrupt interruptNet;
 

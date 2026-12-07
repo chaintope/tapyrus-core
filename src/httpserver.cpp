@@ -353,7 +353,7 @@ static bool ThreadHTTP(struct event_base* base)
 /** Bind HTTP server to specified addresses */
 static bool HTTPBindAddresses(struct evhttp* http, const HTTPServerOptions& options)
 {
-    int defaultPort = options.port;
+    const int defaultPort = options.port;
     std::vector<std::pair<std::string, uint16_t> > endpoints;
 
     // Determine what addresses to bind to
@@ -451,7 +451,7 @@ bool InitHTTPServer(const HTTPServerOptions& options)
     }
 
     LogPrint(BCLog::HTTP, "Initialized HTTP server\n");
-    int workQueueDepth = std::max(options.work_queue_depth, 1);
+    const int workQueueDepth = std::max(options.work_queue_depth, 1);
     LogPrintf("HTTP: creating work queue of depth %d\n", workQueueDepth);
 
     workQueue = new WorkQueue<HTTPClosure>(workQueueDepth);
@@ -482,7 +482,7 @@ static std::vector<std::thread> g_thread_http_workers;
 void StartHTTPServer(const HTTPServerOptions& options)
 {
     LogPrint(BCLog::HTTP, "Starting HTTP server\n");
-    int rpcThreads = std::max(options.threads, 1);
+    const int rpcThreads = std::max(options.threads, 1);
     LogPrintf("HTTP: starting %d worker threads\n", rpcThreads);
     std::packaged_task<bool(event_base*)> task(ThreadHTTP);
     threadResult = task.get_future();
