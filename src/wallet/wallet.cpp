@@ -2516,11 +2516,11 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
         // explicitly shuffling the outputs before processing
         std::shuffle(vCoins.begin(), vCoins.end(), FastRandomContext());
     }
-    std::vector<OutputGroup> groups = GroupOutputs(vCoins, !avoid_partial_spends);
+    const std::vector<OutputGroup> groups = GroupOutputs(vCoins, !avoid_partial_spends);
 
     size_t max_ancestors = (size_t)std::max<int64_t>(1, g_policy_settings->ancestorLimit);
     size_t max_descendants = (size_t)std::max<int64_t>(1, g_policy_settings->descendantLimit);
-    bool fRejectLongChains = m_options.reject_long_chains;
+    const bool fRejectLongChains = m_options.reject_long_chains;
 
     bool res = nTargetValue <= nValueFromPresetInputs ||
         SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, CoinEligibilityFilter(1, 6, 0), groups, setCoinsRet, nValueRet, coin_selection_params, bnb_used, colorId) ||
@@ -4043,7 +4043,7 @@ void CWallet::MarkPreSplitKeys()
     }
 }
 
-bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged)
+bool CWallet::Verify(const std::string& wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged)
 {
     // Do some checking on wallet path. It should be either a:
     //
@@ -4051,7 +4051,7 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, const WalletO
     // 2. Path to an existing directory.
     // 3. Path to a symlink to a directory.
     // 4. For backwards compatibility, the name of a data file in -walletdir.
-    fs::path wallet_path = fs::path(FederationParams().Paths().WalletDir() / fs::path(wallet_file));
+    const fs::path wallet_path = fs::path(FederationParams().Paths().WalletDir() / fs::path(wallet_file));
     fs::file_type path_type = fs::symlink_status(wallet_path).type();
     if (!(path_type == std::filesystem::file_type::not_found ||
           path_type == std::filesystem::file_type::directory ||
@@ -4226,7 +4226,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
             if (notifications) notifications->ReportPrivateKeysInDisabledWallet(walletFile);
         }
     } else if (options.use_hd) {
-        bool useHD = *options.use_hd;
+        const bool useHD = *options.use_hd;
         if (walletInstance->IsHDEnabled() && !useHD) {
             InitError(strprintf(_("Error loading %s: You can't disable HD on an already existing HD wallet"), walletFile));
             return nullptr;

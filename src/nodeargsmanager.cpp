@@ -694,7 +694,7 @@ NodeArgsManager::ConnectionLimits NodeArgsManager::BuildConnectionLimits() const
     const int32_t nBind = static_cast<int32_t>(std::max<uint64_t>(GetArgs("-bind").size() + GetArgs("-whitebind").size(), 1));
     // Trim requested connection counts, to fit into system limitations
     // <int> in std::min<int>(...) to work around FreeBSD compilation issue described in #2695
-    int32_t max_connections = std::max(std::min<int>(std::max(limits.user_max_connections, 0), FD_SETSIZE - nBind - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS), 0);
+    const int32_t max_connections = std::max(std::min<int>(std::max(limits.user_max_connections, 0), FD_SETSIZE - nBind - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS), 0);
     limits.available_fds = RaiseFileDescriptorLimit(max_connections + MIN_CORE_FILEDESCRIPTORS + MAX_ADDNODE_CONNECTIONS);
     if (limits.available_fds < MIN_CORE_FILEDESCRIPTORS) throw OptionsError(_("Not enough file descriptors available."));
     limits.max_connections = std::min(limits.available_fds - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS, max_connections);
@@ -735,7 +735,7 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     }
 
     for (const std::string& snet : GetArgs("-onlynet")) {
-        enum Network net = ParseNetwork(snet);
+        const enum Network net = ParseNetwork(snet);
         if (net == NET_UNROUTABLE) {
             error = strprintf(_("Unknown network specified in -onlynet: '%s'"), snet);
             return false;
@@ -1119,7 +1119,7 @@ BlockImporter::Options NodeArgsManager::BuildBlockImportOptions() const
 {
     BlockImporter::Options options;
     for (const std::string& file : GetArgs("-loadblock")) {
-        options.load_blocks.push_back(file);
+        options.load_blocks.emplace_back(file);
     }
     options.stop_after_import = GetBoolArg("-stopafterblockimport", options.stop_after_import);
     options.persist_mempool = GetBoolArg("-persistmempool", options.persist_mempool);

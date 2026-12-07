@@ -850,7 +850,7 @@ int main(int argc, char* argv[])
 
     ArgsManager argsman;
     try {
-        int ret = AppInitRawTx(argsman, argc, argv);
+        const int ret = AppInitRawTx(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }

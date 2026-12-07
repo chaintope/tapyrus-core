@@ -46,7 +46,7 @@ struct NodeContext {
     //! status and the wake-up pipe, which this and shutdown_status own, and because no handler can run once it
     //! goes: on POSIX the first signal and Shutdown() both ignore SIGTERM and SIGINT, and the destructor clears the target.
     NodeShutdownRequestManager node_shutdown{shutdown_status};
-    //! First, so the objects below that read it are destroyed before it.
+    //! Before the objects below that read it, so they are destroyed before it.
     std::unique_ptr<const PolicySettings> policy;
     //! What the components publish to; keeps the warnings the GUI and RPC read.
     //! Declared before peerman, which holds a reference to it. The block files,
