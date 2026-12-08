@@ -25,8 +25,14 @@ ChainServicesManager::~ChainServicesManager()
 
 void ChainServicesManager::Start()
 {
-    if (m_txindex) m_txindex->Start();
-    m_import_thread = std::thread(&BlockImporter::Import, &m_importer);
+    m_import_thread = std::thread(&ChainServicesManager::ImportAndStartIndex, this);
+}
+
+void ChainServicesManager::ImportAndStartIndex()
+{
+    const bool node_goes_on = m_importer.Import();
+    // The index syncs against the imported chain; an interrupted import leaves that to the next start.
+    if (node_goes_on && m_txindex) m_txindex->Start();
 }
 
 void ChainServicesManager::Interrupt()
@@ -36,6 +42,7 @@ void ChainServicesManager::Interrupt()
 
 void ChainServicesManager::Wait()
 {
-    if (m_txindex) m_txindex->Stop();
+    // The import thread may still start the index, so it is joined first.
     if (m_import_thread.joinable()) m_import_thread.join();
+    if (m_txindex) m_txindex->Stop();
 }
