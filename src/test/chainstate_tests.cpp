@@ -37,7 +37,6 @@
 #include <primitives/transaction.h>
 #include <blockfilemanager.h>
 #include <verifydb.h>
-#include <transactioncolorchecker.h>
 #include <key.h>
 #include <coloridentifier.h>
 #include <issuedcolorids.h>
@@ -944,7 +943,7 @@ BOOST_AUTO_TEST_CASE(duplicate_nonreissuable_issuance_rejected)
 
         CValidationState state;
         PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight, m_node.chainman->IssuedColorIds());
-        bool valid = TransactionColorChecker(colorData).CheckOutputColorIds(state);
+        bool valid = colorData.CheckOutputColorIds(state);
 
         BOOST_CHECK(!valid);
         BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-colorid-already-issued");
@@ -1105,7 +1104,7 @@ BOOST_AUTO_TEST_CASE(duplicate_nft_issuance_after_burn_rejected)
 
         CValidationState state;
         PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight, m_node.chainman->IssuedColorIds());
-        bool valid = TransactionColorChecker(colorData).CheckOutputColorIds(state);
+        bool valid = colorData.CheckOutputColorIds(state);
 
         BOOST_CHECK(!valid);
         BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-colorid-already-issued");
@@ -1173,7 +1172,7 @@ BOOST_AUTO_TEST_CASE(verifytoken_no_tpc_input_dos_score_is_zero)
     CAmount minRelayFee = 1000;
     LOCK(cs_main);
     const PrecomputedColorData colorData(CTransaction(tx), view, m_node.chainman->Settings(), std::numeric_limits<int32_t>::max(), CIssuedColorIds{});
-    bool ok = TransactionColorChecker(colorData).CheckTokenBalances(state, minRelayFee);
+    bool ok = colorData.CheckTokenBalances(state, minRelayFee);
 
     // Must be rejected …
     BOOST_CHECK(!ok);
@@ -1220,7 +1219,7 @@ public:
         const CAmount minRelayFee{1000};
         LOCK(cs_main);
         const PrecomputedColorData colorData(CTransaction(m_tx), m_view, m_settings, std::numeric_limits<int32_t>::max(), CIssuedColorIds{});
-        return TransactionColorChecker(colorData).CheckTokenBalances(state, minRelayFee);
+        return colorData.CheckTokenBalances(state, minRelayFee);
     }
 
 private:
