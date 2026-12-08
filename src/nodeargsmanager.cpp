@@ -245,7 +245,7 @@ void NodeArgsManager::RegisterOptions()
 
 bool NodeArgsManager::SelectNetwork(std::string& error)
 {
-    return NetworkSelection::Select(*this, error);
+    return SelectNetworkFromArgs(*this, error);
 }
 
 CFeeRate NodeArgsManager::ParseFeeRate(const std::string& name, CAmount default_fee) const

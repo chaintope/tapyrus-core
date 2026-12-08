@@ -80,7 +80,7 @@ static int AppInit(ArgsManager& argsman, int argc, char* argv[])
     }
 
     // Check for -dev parameter (Params() calls are only valid after this clause)
-    if (!NetworkSelection::Select(argsman, error)) {
+    if (!SelectNetworkFromArgs(argsman, error)) {
         fprintf(stderr, "Error: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
