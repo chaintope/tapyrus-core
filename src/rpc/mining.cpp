@@ -50,7 +50,7 @@ unsigned int ParseConfirmTarget(const UniValue& value, unsigned int max_target)
     return (unsigned int)target;
 }
 
-UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& policy, std::shared_ptr<CReserveScript> coinbaseScript, int nGenerate, bool keepScript, const CKey& privKey)
+UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& policy, const std::shared_ptr<CReserveScript>& coinbaseScript, int nGenerate, bool keepScript, const CKey& privKey)
 {
     uint32_t nHeightEnd = 0;
     uint32_t nHeight = 0;
