@@ -21,7 +21,6 @@
 #include <precomputedcolordata.h>
 #include <shutdownstatus.h>
 #include <trace.h>
-#include <transactioncolorchecker.h>
 #include <txmempool.h>
 #include <ui_interface.h>
 #include <chainnotifications.h>
@@ -390,9 +389,8 @@ void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, i
         // bad-txns-nonstandard-opcolor); CheckInputs does not cover them.
         // Colour checks run before the scripts, as in mempool acceptance.
         PrecomputedColorData colorData(tx, view, m_chainman.Settings(), newBlockHeight, m_chainman.IssuedColorIds());
-        const TransactionColorChecker colorChecker(colorData);
         CValidationState colorState;
-        if (!colorChecker.CheckOutputColorIds(colorState)) {
+        if (!colorData.CheckOutputColorIds(colorState)) {
             return true;
         }
         CValidationState state;
@@ -406,7 +404,7 @@ void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, i
         }
         CValidationState balanceState;
         const CAmount minFee = g_policy_settings->minRelayTxFee.GetFee(it->GetTxSize());
-        if (!colorChecker.CheckTokenBalances(balanceState, minFee)) {
+        if (!colorData.CheckTokenBalances(balanceState, minFee)) {
             return true;
         }
         return false;
@@ -625,8 +623,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
 
         // Colour checks run before the scripts, as in mempool acceptance.
         PrecomputedColorData colorData(tx, view, m_chainman.Settings(), pindex->nHeight, issuedColorIds);
-        const TransactionColorChecker colorChecker(colorData);
-        if (!colorChecker.CheckOutputColorIds(state))
+        if (!colorData.CheckOutputColorIds(state))
             return false;
 
         if (!tx.IsCoinBase())
@@ -657,14 +654,14 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
 
         // Coinbase has no real inputs, so the balance check does not apply.
         if (!tx.IsCoinBase()) {
-            if (!colorChecker.CheckTokenBalances(state, txfee))
+            if (!colorData.CheckTokenBalances(state, txfee))
                 // Enforces DoS 100 at the block level and keeps the balance check's
                 // reject reason, so a block is rejected for the same reason as its tx.
                 return state.DoS(100, error("ConnectBlock(): CheckTokenBalances on %s failed with %s",
                     tx.GetHashMalFix().ToString(), FormatStateMessage(state)),
                     REJECT_INVALID, state.GetRejectReason());
             if (!fJustCheck)
-                colorChecker.GetNewIssuances(allNewIssuances);
+                colorData.GetNewIssuances(allNewIssuances);
         }
 
         CTxUndo undoDummy;

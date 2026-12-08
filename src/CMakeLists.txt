@@ -371,7 +371,6 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   blockimporter.cpp
   chainservicesmanager.cpp
   signalsmanager.cpp
-  transactioncolorchecker.cpp
   txdb.cpp
   txmempool.cpp
   utxo_snapshot.cpp
