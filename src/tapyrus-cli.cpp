@@ -132,7 +132,7 @@ static int AppInitRPC(ArgsManager& argsman, int argc, char* argv[])
         return EXIT_FAILURE;
     }
     // Check for -dev parameter (FederationParams() calls are only valid after this clause)
-    if (!NetworkSelection::Select(argsman, error)) {
+    if (!SelectNetworkFromArgs(argsman, error)) {
         fprintf(stderr, "Error: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
