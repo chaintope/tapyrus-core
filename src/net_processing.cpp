@@ -25,6 +25,7 @@
 #include <policy/policy.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
+#include <primitives/xfieldvalues.h>
 #include <random.h>
 #include <timeoffsets.h>
 #include <tinyformat.h>
@@ -2892,6 +2893,21 @@ bool PeerManager::ProcessMessages(CNode* pfrom, std::atomic<bool>& interruptMsgP
         else
         {
             PrintExceptionContinue(&e, "ProcessMessages()");
+        }
+    }
+    catch (const BadXFieldException& e)
+    {
+        // A header or block whose xfield this node cannot read, such as a type added by a
+        // later version: rejected with a warning, without penalising the peer.
+        m_connman.PushMessage(pfrom, CNetMsgMaker(INIT_PROTO_VERSION).Make(NetMsgType::REJECT, strCommand, REJECT_MALFORMED, std::string("error parsing message")));
+        // Warned about once per peer, so a peer repeating it cannot fill the log.
+        LOCK(cs_main);
+        CNodeState* nodestate = State(pfrom->GetId());
+        if (nodestate && !nodestate->m_warned_unreadable_xfield) {
+            nodestate->m_warned_unreadable_xfield = true;
+            LogPrintf("Warning: %s message from peer=%d has an xfield this node cannot read: %s\n", SanitizeString(strCommand), pfrom->GetId(), e.what());
+        } else {
+            LogPrint(BCLog::NET, "%s message from peer=%d has an xfield this node cannot read: %s\n", SanitizeString(strCommand), pfrom->GetId(), e.what());
         }
     }
     catch (const std::exception& e) {
