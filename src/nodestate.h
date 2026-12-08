@@ -128,9 +128,6 @@ struct CNodeState {
     //! Time of last new block announcement
     int64_t m_last_block_announcement;
 
-    /** Whether this peer has been warned about once for an xfield the node cannot read. Guarded by cs_main. */
-    bool m_warned_unreadable_xfield{false};
-
     /** Number of addresses that can be processed from this peer. Start at 1 to
      *  permit self-announcement. Guarded by cs_main. */
     double m_addr_token_bucket{1.0};
