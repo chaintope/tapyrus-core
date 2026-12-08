@@ -550,7 +550,7 @@ void TorController::auth_cb(TorControlConnection& _conn, const TorControlReply& 
 
         // Finally - now create the service
         // Request the onion service, forwarded to the onion bind so its inbound peers are tagged as Tor.
-        _conn.Command(TorAddOnionCommand::Build(private_key, GetListenPort(), service_target),
+        _conn.Command(BuildTorAddOnionCommand(private_key, GetListenPort(), service_target),
             std::bind(&TorController::add_onion_cb, this, std::placeholders::_1, std::placeholders::_2));
     } else {
         LogPrintf("tor: Authentication failed\n");
@@ -738,11 +738,6 @@ void TorController::reconnect_cb(evutil_socket_t fd, short what, void *arg)
 }
 
 /****** Thread ********/
-
-std::string TorAddOnionCommand::Build(const std::string& private_key, uint16_t virtual_port, const CService& target)
-{
-    return strprintf("ADD_ONION %s Port=%u,%s", private_key.empty() ? NEW_KEY : private_key, virtual_port, target.ToStringIPPort());
-}
 
 TorControl::~TorControl()
 {

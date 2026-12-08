@@ -210,9 +210,9 @@ BOOST_AUTO_TEST_CASE(util_ParseTorReplyMapping)
 BOOST_AUTO_TEST_CASE(add_onion_command_targets_onion_bind)
 {
     const uint16_t virtual_port = 2357;
-    BOOST_CHECK_EQUAL(TorAddOnionCommand::Build("", virtual_port, LookupNumeric("127.0.0.1", 2358)),
+    BOOST_CHECK_EQUAL(BuildTorAddOnionCommand("", virtual_port, LookupNumeric("127.0.0.1", 2358)),
                       "ADD_ONION NEW:ED25519-V3 Port=2357,127.0.0.1:2358");
-    BOOST_CHECK_EQUAL(TorAddOnionCommand::Build("ED25519-V3:KEY", virtual_port, LookupNumeric("::1", 12384)),
+    BOOST_CHECK_EQUAL(BuildTorAddOnionCommand("ED25519-V3:KEY", virtual_port, LookupNumeric("::1", 12384)),
                       "ADD_ONION ED25519-V3:KEY Port=2357,[::1]:12384");
 }
 
