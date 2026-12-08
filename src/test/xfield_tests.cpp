@@ -58,6 +58,25 @@ private:
     const std::string m_reason;
 };
 
+// The message names an unknown type by its number, on one line.
+BOOST_AUTO_TEST_CASE(BadXFieldException_message)
+{
+    for (const auto& [hex, number] : std::vector<std::pair<std::string, std::string>>{{"0300", "3"}, {"ff00", "255"}}) {
+        CXField xfield;
+        CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+        BOOST_CHECK_EXCEPTION(xfield.Unserialize(stream), BadXFieldException, HasReason("Upgrade node. Unknown xfield found in block. Node cannot sync to the blockchain with xfieldType=" + number));
+        CDataStream again(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+        try {
+            xfield.Unserialize(again);
+        } catch (const BadXFieldException& e) {
+            BOOST_CHECK(std::string(e.what()).find('\n') == std::string::npos);
+        }
+    }
+    // A known type whose value does not match it.
+    BOOST_CHECK_EQUAL(std::string(BadXFieldException(TAPYRUS_XFIELDTYPES::AGGPUBKEY, XFieldMaxBlockSize(2000)).what()),
+                      "Type and data mismatch in CXField. xfieldType=1 expected=2");
+}
+
 BOOST_AUTO_TEST_CASE(CXField_unserialize)
 {
     CXField xfieldAggPubKey;
