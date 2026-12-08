@@ -73,10 +73,10 @@ static void ApplyStats(CCoinsStats &stats, CHashWriter& ss, const uint256& hash,
 }
 
 //! Calculate statistics about the unspent transaction output set
-static bool GetUTXOStats(ChainstateManager& chainman, CCoinsViewDB *view, CCoinsStats &stats)
+static bool GetUTXOStats(ChainstateManager& chainman, CCoinsViewDB& view, CCoinsStats &stats)
 {
     BlockIndexMap& blockIndex = chainman.BlockIndex();
-    std::unique_ptr<CCoinsViewDBCursor> pcursor(static_cast<CCoinsViewDBCursor*>(view->Cursor()));
+    std::unique_ptr<CCoinsViewDBCursor> pcursor(static_cast<CCoinsViewDBCursor*>(view.Cursor()));
     assert(pcursor);
 
     CHashWriter ss(SER_GETHASH, PROTOCOL_VERSION);
@@ -116,7 +116,7 @@ static bool GetUTXOStats(ChainstateManager& chainman, CCoinsViewDB *view, CCoins
         ss_colorids << colorId;
     }
     stats.hashIssuedColorIds = ss_colorids.GetHash();
-    stats.nDiskSize = view->EstimateSize();
+    stats.nDiskSize = view.EstimateSize();
     return true;
 }
 
@@ -154,7 +154,7 @@ static UniValue gettxoutsetinfo(const JSONRPCRequest& request)
         LOCK(cs_main);
         coinsdb = &chainman.ActiveChainstate().CoinsDB();
     }
-    if (GetUTXOStats(chainman, coinsdb, stats)) {
+    if (GetUTXOStats(chainman, *coinsdb, stats)) {
         ret.pushKV("height", (int64_t)stats.nHeight);
         ret.pushKV("bestblock", stats.hashBlock.GetHex());
         ret.pushKV("transactions", (int64_t)stats.nTransactions);
@@ -419,7 +419,7 @@ static void CreateUTXOSnapshot(
 
         chainman.ActiveChainstate().ForceFlushStateToDisk();
 
-        auto success = GetUTXOStats(chainman, &chainman.ActiveChainstate().CoinsDB(), maybe_stats);
+        auto success = GetUTXOStats(chainman, chainman.ActiveChainstate().CoinsDB(), maybe_stats);
         if (!success) {
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Unable to read UTXO set");
         }

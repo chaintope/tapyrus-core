@@ -133,7 +133,7 @@ void Chainstate::InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool shoul
 void Chainstate::CheckMempool()
 {
     AssertLockHeld(cs_main);
-    m_mempool.check(&CoinsTip(), m_chain.Height() + 1);
+    m_mempool.check(CoinsTip(), m_chain.Height() + 1);
 }
 
 void Chainstate::InitCoinsCache()
@@ -462,7 +462,7 @@ void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnect
         }
         return final;
     };
-    m_mempool.removeForReorg(&CoinsTip(), is_final);
+    m_mempool.removeForReorg(CoinsTip(), is_final);
     // Re-limit mempool size, in case we added any transactions
     LimitMempoolSize();
 }

@@ -102,9 +102,9 @@ unsigned int ParseConfirmTarget(const CWallet& wallet, const UniValue& value)
     return ParseConfirmTarget(value, wallet.chain().estimateMaxBlocks());
 }
 
-void EnsureWalletIsUnlocked(CWallet * const pwallet)
+void EnsureWalletIsUnlocked(const CWallet& pwallet)
 {
-    if (pwallet->IsLocked()) {
+    if (pwallet.IsLocked()) {
         throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Error: Please enter the wallet passphrase with walletpassphrase first.");
     }
 }
@@ -506,7 +506,7 @@ static UniValue sendtoaddress(const JSONRPCRequest& request)
         coin_control.m_colorId = colorId;
     }
 
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     if(pwallet->GetBalance()[colorId] < nAmount)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Insufficient token balance in wallet");
@@ -611,7 +611,7 @@ static UniValue signmessage(const JSONRPCRequest& request)
 
     LOCK2(cs_main, pwallet->cs_wallet);
 
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     std::string strAddress = request.params[0].get_str();
     std::string strMessage = request.params[1].get_str();
@@ -980,7 +980,7 @@ static UniValue sendmany(const JSONRPCRequest& request)
         vecSend.push_back(recipient);
     }
 
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     // Check funds
     ColorIdentifier colorId;
@@ -1957,7 +1957,7 @@ static UniValue keypoolrefill(const JSONRPCRequest& request)
         kpSize = (unsigned int)request.params[0].get_int();
     }
 
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
     pwallet->TopUpKeyPool(kpSize);
 
     if (pwallet->GetKeyPoolSize() < kpSize) {
@@ -3302,7 +3302,7 @@ static UniValue bumpfee(const JSONRPCRequest& request)
     pwallet->BlockUntilSyncedToCurrentChain();
 
     LOCK2(cs_main, pwallet->cs_wallet);
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     // For colored token transfers that have no TPC change output (e.g. when BnB
     // covered the fee exactly), feebumper needs to add a fresh TPC input.
@@ -3880,7 +3880,7 @@ UniValue sethdseed(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_WALLET_ERROR, "Cannot set a HD seed on a non-HD wallet. Start with -upgradewallet in order to upgrade a non-HD wallet to HD");
     }
 
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     bool flush_key_pool = true;
     if (!request.params[0].isNull()) {
@@ -4632,7 +4632,7 @@ UniValue issuetoken(const JSONRPCRequest& request)
     // Make sure the results are valid at least up to the most recent block
     // the user could have gotten from another RPC command prior to now
     pwallet->BlockUntilSyncedToCurrentChain();
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     CCoinControl coin_control;
     coin_control.m_colorId = colorId;
@@ -4720,7 +4720,7 @@ UniValue reissuetoken(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_TYPE_ERROR, "Invalid token amount");
 
     pwallet->BlockUntilSyncedToCurrentChain();
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     LOCK2(cs_main, pwallet->cs_wallet);
 
@@ -4789,7 +4789,7 @@ UniValue burntoken(const JSONRPCRequest& request)
     // the user could have gotten from another RPC command prior to now
     pwallet->BlockUntilSyncedToCurrentChain();
 
-    EnsureWalletIsUnlocked(pwallet);
+    EnsureWalletIsUnlocked(*pwallet);
 
     LOCK2(cs_main, pwallet->cs_wallet);
     ColorIdentifier colorId;
