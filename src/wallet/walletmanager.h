@@ -54,6 +54,7 @@ public:
     //! Register wallet RPCs. Defined with them in rpcwallet.cpp, which uses this class.
     void RegisterRPC(CRPCTable& tableRPC) override;
 
+    bool VerifyWallets() override;
     bool StartWallets() override;
 
     //! Flush all wallets in preparation for shutdown.
@@ -90,10 +91,6 @@ public:
     bool UnloadWallet(const std::shared_ptr<CWallet>& wallet);
 
 private:
-    //! Responsible for reading and validating the -wallet arguments and verifying the wallet database.
-    //  This function will perform salvage on the wallet if requested, as long as only one wallet is
-    //  being loaded (NodeArgsManager::CheckParameters forbids -salvagewallet, -zapwallettxes or -upgradewallet with multiwallet).
-    bool Verify();
     //! Load wallet databases.
     bool Open();
     //! Complete startup of wallets.

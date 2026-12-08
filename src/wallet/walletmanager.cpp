@@ -83,19 +83,20 @@ WalletManager* WalletManager::FromContext(const NodeContext& node)
 
 bool WalletManager::StartWallets()
 {
-    if (!Verify()) return false;
+    // A node setting, so warned about once here rather than for each wallet.
+    if (g_policy_settings->minRelayTxFee.GetFeePerK() > HIGH_TX_FEE_PER_KB) {
+        m_chain->notifications().ReportFeeSettingHigh(WalletFeeSetting::MIN_RELAY_TX_FEE);
+    }
     if (!Open()) return false;
     Start();
     return true;
 }
 
-bool WalletManager::Verify()
+// Reads and validates the -wallet arguments and verifies the wallet databases. It salvages the wallet if
+// requested, as long as only one wallet is being loaded (NodeArgsManager::CheckParameters forbids
+// -salvagewallet, -zapwallettxes or -upgradewallet with multiwallet).
+bool WalletManager::VerifyWallets()
 {
-    // A node setting, so warned about once here rather than for each wallet.
-    if (g_policy_settings->minRelayTxFee.GetFeePerK() > HIGH_TX_FEE_PER_KB) {
-        m_chain->notifications().ReportFeeSettingHigh(WalletFeeSetting::MIN_RELAY_TX_FEE);
-    }
-
     // NodeArgsManager::CheckPaths() checked -walletdir before the node started.
     LogPrintf("Using wallet directory %s\n", FederationParams().Paths().WalletDir().string());
 

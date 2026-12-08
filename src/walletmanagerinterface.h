@@ -33,7 +33,12 @@ public:
 
     /** Register wallet RPC*/
     virtual void RegisterRPC(CRPCTable& table) = 0;
-    /** Verifies, opens and starts the -wallet wallets, once the node has started; false after reporting a failure. */
+    /**
+     * Verifies the -wallet wallet files, salvaging one when asked to. It needs no node component, so init runs it
+     * before any thread starts; false after reporting a failure.
+     */
+    virtual bool VerifyWallets() = 0;
+    /** Opens and starts the -wallet wallets once the node has started; false after reporting a failure. */
     virtual bool StartWallets() = 0;
     /** Flush Wallets*/
     virtual void Flush() = 0;
