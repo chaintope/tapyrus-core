@@ -18,7 +18,7 @@
 // httpserver.cpp (for URL decoding) -- none of it reachable from
 // ParsePsttInputEntries/decodepstt, none of it ever executed by these
 // harnesses. Defining the three functions here breaks that chain without
-// needing tapyrus_wallet, tapyrus_zmq, or their init-time glue at all.
+// needing tapyrus_wallet or its init-time glue at all.
 // sendrawtransaction's g_wallet_init_interface is a second route into
 // wallet/init.cpp, whose RPC registration pulls rpcwallet.cpp in too, so it
 // is defined here as well.
@@ -27,7 +27,6 @@
 #include <univalue.h>
 #include <wallet/rpcwallet.h>
 #include <walletinitinterface.h>
-#include <zmq/zmqnotificationinterface.h>
 
 #include <stdexcept>
 
@@ -41,9 +40,6 @@ UniValue signrawtransactionwithwallet(const JSONRPCRequest&)
 //! NodeContext's destructor deletes the HTTP server manager, whose real definition is in tapyrus_rpc, which
 //! these harnesses do not link. None creates one, so nothing has to stop.
 HTTPServerManager::~HTTPServerManager() = default;
-
-//! Likewise for the ZMQ interface, whose definition is in tapyrus_zmq; none creates one.
-CZMQNotificationInterface::~CZMQNotificationInterface() = default;
 
 //! Does nothing: the harnesses never start a node or load a wallet.
 class FuzzWalletInit : public WalletInitInterface
