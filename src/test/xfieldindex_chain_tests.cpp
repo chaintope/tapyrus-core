@@ -55,7 +55,7 @@ struct KeyChangeSetup : public TestChainSetup {
         {
             LOCK(cs_main);
             unsigned int extraNonce{0};
-            IncrementExtraNonce(&block, m_node.chainman->ActiveChain().Tip(), extraNonce);
+            IncrementExtraNonce(block, *m_node.chainman->ActiveChain().Tip(), extraNonce);
         }
         std::vector<unsigned char> proof;
         createSignedBlockProof(block, proof);
@@ -93,7 +93,7 @@ struct KeyChangeSetup : public TestChainSetup {
             coinbase.vin[0].prevout.n = pindexParent->nHeight + 1;
             block.vtx[0] = MakeTransactionRef(std::move(coinbase));
             unsigned int extraNonce{0};
-            IncrementExtraNonce(&block, pindexParent, extraNonce);
+            IncrementExtraNonce(block, *pindexParent, extraNonce);
         }
         std::vector<unsigned char> proof;
         BOOST_REQUIRE(key.Sign_Schnorr(block.GetHashForSign(), proof));

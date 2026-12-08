@@ -33,13 +33,13 @@
 // pool, we select by highest fee rate of a transaction combined with all
 // its ancestors.
 
-int64_t UpdateTime(CBlockHeader* pblock, const CBlockIndex* pindexPrev)
+int64_t UpdateTime(CBlockHeader& pblock, const CBlockIndex& pindexPrev)
 {
-    int64_t nOldTime = pblock->nTime;
-    int64_t nNewTime = std::max(pindexPrev->GetMedianTimePast()+1, GetAdjustedTime());
+    int64_t nOldTime = pblock.nTime;
+    int64_t nNewTime = std::max(pindexPrev.GetMedianTimePast()+1, GetAdjustedTime());
 
     if (nOldTime < nNewTime)
-        pblock->nTime = nNewTime;
+        pblock.nTime = nNewTime;
 
     return nNewTime - nOldTime;
 }
@@ -134,7 +134,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
 
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
-    UpdateTime(pblock, pindexPrev);
+    UpdateTime(*pblock, *pindexPrev);
     pblock->proof.clear();
     pblocktemplate->vTxSigOpsCost[0] = GetLegacySigOpCount(*pblock->vtx[0]);
 
@@ -400,22 +400,22 @@ void BlockAssembler::addPackageTxs(BlockAssemblerStats& newBlockStats, int &nPac
     }
 }
 
-void IncrementExtraNonce(CBlock* pblock, const CBlockIndex* pindexPrev, unsigned int& nExtraNonce)
+void IncrementExtraNonce(CBlock& pblock, const CBlockIndex& pindexPrev, unsigned int& nExtraNonce)
 {
     // Update nExtraNonce
     static uint256 hashPrevBlock;
-    if (hashPrevBlock != pblock->hashPrevBlock)
+    if (hashPrevBlock != pblock.hashPrevBlock)
     {
         nExtraNonce = 0;
-        hashPrevBlock = pblock->hashPrevBlock;
+        hashPrevBlock = pblock.hashPrevBlock;
     }
     ++nExtraNonce;
-    unsigned int nHeight = pindexPrev->nHeight+1; // Height first in coinbase required for block.version=2
-    CMutableTransaction txCoinbase(*pblock->vtx[0]);
+    unsigned int nHeight = pindexPrev.nHeight+1; // Height first in coinbase required for block.version=2
+    CMutableTransaction txCoinbase(*pblock.vtx[0]);
     txCoinbase.vin[0].scriptSig = CScript() << nHeight << CScriptNum(nExtraNonce);
     assert(txCoinbase.vin[0].scriptSig.size() <= 100);
 
-    pblock->vtx[0] = MakeTransactionRef(std::move(txCoinbase));
-    pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
-    pblock->hashImMerkleRoot = BlockMerkleRoot(*pblock, nullptr, true);
+    pblock.vtx[0] = MakeTransactionRef(std::move(txCoinbase));
+    pblock.hashMerkleRoot = BlockMerkleRoot(pblock);
+    pblock.hashImMerkleRoot = BlockMerkleRoot(pblock, nullptr, true);
 }
