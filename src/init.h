@@ -27,7 +27,7 @@ void InitLogging(const NodeArgsManager& args);
 /** The option checks, the paths given explicitly, every component's options (built once, so an invalid
  *  one is reported now), the genesis block's bytes, a probe of the data directory, and the signal handlers. */
 bool CheckBeforeStart(NodeContext& node, const NodeArgsManager& args, std::vector<unsigned char>& genesis_block);
-/** Holds the data directory's lock until exit, writes the pid file and opens debug.log; after daemonizing. */
+/** Holds the data directory's lock until exit, writes the pid file, opens debug.log and verifies the wallet files; after daemonizing. */
 bool TakeOverDataDirectory(NodeContext& node, const NodeArgsManager& args);
 
 /** Phase 3: builds and starts the node's components, then the wallets, then marks the node running. A failure,

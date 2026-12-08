@@ -8,10 +8,10 @@
 // they report errors, how they daemonize and which thread runs each phase. The node starts in five phases:
 //   1. CheckProcess(): sanity and security checks;
 //   2. the parameters: each front end parses its command line, then LoadConfiguration(), InitLogging(),
-//      CheckBeforeStart() and TakeOverDataDirectory(), before any thread starts (tapyrusd daemonizes
-//      between the last two);
+//      CheckBeforeStart() and TakeOverDataDirectory() (the lock, the log file and the wallet files'
+//      verification), before any thread starts (tapyrusd daemonizes between the last two);
 //   3. AppInitComponents(), on tapyrusd's init thread or tapyrus-qt's core thread: the node's components,
-//      then the wallets;
+//      then the wallets open and start;
 //   4. the main thread's event loop (tapyrus-qt's GUI loop): shutdown requests and its timers;
 //   5. Interrupt() and Shutdown().
 // The functions name no threads; each front end names its own, so a log line tells which process wrote it.
@@ -476,6 +476,27 @@ static bool OpenDebugLog(const NodeArgsManager& args)
     return true;
 }
 
+//! Builds the wallet manager, so its RPCs are registered with the others, and verifies its wallet files. The wallets
+//! open and start after the node. The data directory is locked and no thread has started.
+static bool VerifyWallets(NodeContext& node, const NodeArgsManager& args)
+{
+    try {
+        node.wallet = WalletManagerInterface::Make(interfaces::MakeChain(node), args);
+    } catch (const OptionsError& e) {
+        return InitError(e.what());
+    }
+    if (!node.wallet) {
+#if ENABLE_WALLET
+        LogPrintf("Wallet disabled!\n");
+#else
+        LogPrintf("No wallet support compiled in!\n");
+#endif
+        return true;
+    }
+    node.node_shutdown.Subscribe(*node.wallet);
+    return node.wallet->VerifyWallets();
+}
+
 bool CheckBeforeStart(NodeContext& node, const NodeArgsManager& args, std::vector<unsigned char>& genesis_block)
 {
     if (!CheckStartupParameters(args)) return false;
@@ -489,6 +510,7 @@ bool TakeOverDataDirectory(NodeContext& node, const NodeArgsManager& args)
 {
     if (!LockDataDirectory(node)) return false;
     if (!OpenDebugLog(args)) return false;
+    if (!VerifyWallets(node, args)) return false;
     return true;
 }
 
@@ -535,18 +557,6 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     node.mempool = std::make_unique<CTxMemPool>(args);
     node.notifications.InitOptions(args.BuildNotificationOptions());
     node.notifications.Subscribe(FatalErrorDialog::Instance());
-
-    // Built now so its RPCs are registered with the others; its wallets start after the node.
-    node.wallet = WalletManagerInterface::Make(interfaces::MakeChain(node), args);
-    if (node.wallet) {
-        node.node_shutdown.Subscribe(*node.wallet);
-    } else {
-#if ENABLE_WALLET
-        LogPrintf("Wallet disabled!\n");
-#else
-        LogPrintf("No wallet support compiled in!\n");
-#endif
-    }
 
     // The chain. It parses the genesis block now and validates it once it loads.
     node.chainman = std::make_unique<ChainstateManager>(args, FederationParams(), genesis_block, *node.mempool, node.notifications,
