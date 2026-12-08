@@ -896,7 +896,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
         } else {
             // Send block from disk
             std::shared_ptr<CBlock> pblockRead = std::make_shared<CBlock>();
-            if (!m_chainman.ReadBlock(*pblockRead, pindex))
+            if (!m_chainman.ReadBlock(*pblockRead, *pindex))
                 assert(!"cannot load block from disk");
             pblock = pblockRead;
         }
@@ -1917,7 +1917,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         }
 
         CBlock block;
-        bool ret = m_chainman.ReadBlock(block, pindex);
+        bool ret = m_chainman.ReadBlock(block, *pindex);
         assert(ret);
 
         SendBlockTransactions(block, req, pfrom);
@@ -3260,7 +3260,7 @@ bool PeerManager::SendMessages(CNode* pto)
                     }
                     if (!fGotBlockFromCache) {
                         CBlock block;
-                        bool ret = m_chainman.ReadBlock(block, pBestIndex);
+                        bool ret = m_chainman.ReadBlock(block, *pBestIndex);
                         assert(ret);
                         CBlockHeaderAndShortTxIDs cmpctblock(block);
                         m_connman.PushMessage(pto, msgMaker.Make(NetMsgType::CMPCTBLOCK, cmpctblock));

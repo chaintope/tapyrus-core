@@ -432,7 +432,7 @@ static UniValue getblockheader(const JSONRPCRequest& request)
     return blockheaderToJSON(chainman, pblockindex);
 }
 
-static CBlock GetBlockChecked(ChainstateManager& chainman, const CBlockIndex* pblockindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+static CBlock GetBlockChecked(ChainstateManager& chainman, const CBlockIndex& pblockindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
 {
     CBlock block;
     if (chainman.IsBlockPruned(pblockindex)) {
@@ -521,7 +521,7 @@ static UniValue getblock(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
     }
 
-    const CBlock block = GetBlockChecked(chainman, pblockindex);
+    const CBlock block = GetBlockChecked(chainman, *pblockindex);
 
     if (verbosity <= 0)
     {
@@ -1263,7 +1263,7 @@ static UniValue getblockstats(const JSONRPCRequest& request)
         }
     }
 
-    const CBlock block = GetBlockChecked(chainman, pindex);
+    const CBlock block = GetBlockChecked(chainman, *pindex);
 
     const bool do_all = stats.size() == 0; // Calculate everything if nothing selected (default)
     const bool do_mediantxsize = do_all || stats.count("mediantxsize") != 0;

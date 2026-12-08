@@ -664,7 +664,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
 
 #if ENABLE_ZMQ
     node.zmq = CZMQNotificationInterface::Create(args, node.signals->ValidationSignals(),
-        [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
+        [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, *pindex); });
     if (node.zmq) node.zmq->Start();
 #endif
 
