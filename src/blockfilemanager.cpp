@@ -360,25 +360,25 @@ bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos
     return true;
 }
 
-bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const BlockVerificationRules& consensusAtHeight) const
+bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex& pindex, const BlockVerificationRules& consensusAtHeight) const
 {
     CDiskBlockPos blockPos;
     {
         LOCK(cs_main);
-        blockPos = pindex->GetBlockPos();
+        blockPos = pindex.GetBlockPos();
     }
 
     if (!ReadBlockFromDisk(block, blockPos, consensusAtHeight))
         return false;
-    if (block.GetHash() != pindex->GetBlockHash())
+    if (block.GetHash() != pindex.GetBlockHash())
         return error("GetHash() doesn't match index for %s at %s while reading block",
-                pindex->ToString(), blockPos.ToString());
+                pindex.ToString(), blockPos.ToString());
     return true;
 }
 
-bool BlockFileManager::UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex *pindex, const CBlock& block) const
+bool BlockFileManager::UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex& pindex, const CBlock& block) const
 {
-    CDiskBlockPos pos = pindex->GetUndoPos();
+    CDiskBlockPos pos = pindex.GetUndoPos();
     if (pos.IsNull()) {
         return error("no undo data available for %s", pos.ToString());
     }
@@ -392,7 +392,7 @@ bool BlockFileManager::UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex
     try {
         // Read block
         CHashVerifier<BufferedReader<CAutoFile>> verifier(&filein); // Use CHashVerifier as reserializing may lose data, c.f. commit d342424301013ec47dc146a4beb49d5c9319d80a
-        verifier << pindex->pprev->GetBlockHash();
+        verifier << pindex.pprev->GetBlockHash();
         verifier >> BlockUndoDeserializer(&blockundo, block);
 
         uint256 hashChecksum;

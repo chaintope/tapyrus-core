@@ -225,7 +225,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
     bool fClean = true;
 
     CBlockUndo blockUndo;
-    if (!m_chainman.GetBlockFileManager().UndoReadFromDisk(blockUndo, pindex, block)) {
+    if (!m_chainman.GetBlockFileManager().UndoReadFromDisk(blockUndo, *pindex, block)) {
         error("DisconnectBlock(): failure reading undo data");
         return DISCONNECT_FAILED;
     }
@@ -754,7 +754,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
     // Read block from disk.
     std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
     CBlock& block = *pblock;
-    if (!m_chainman.ReadBlock(block, pindexDelete)) {
+    if (!m_chainman.ReadBlock(block, *pindexDelete)) {
         m_chainman.Notifications().ReportFatalError(FatalErrorReason::BLOCK_READ_FAILED, "");
         return state.Error("Failed to read block");
     }
@@ -813,7 +813,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
     std::shared_ptr<const CBlock> pthisBlock;
     if (!pblock) {
         std::shared_ptr<CBlock> pblockNew = std::make_shared<CBlock>();
-        if (!m_chainman.ReadBlock(*pblockNew, pindexNew)) {
+        if (!m_chainman.ReadBlock(*pblockNew, *pindexNew)) {
             m_chainman.Notifications().ReportFatalError(FatalErrorReason::BLOCK_READ_FAILED, "");
             return state.Error("Failed to read block");
         }
@@ -1453,13 +1453,13 @@ void Chainstate::LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorte
 
 
 /** Apply the effects of a block on the utxo cache, ignoring that it may already have been applied. */
-bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs)
+bool Chainstate::RollforwardBlock(const CBlockIndex& pindex, CCoinsViewCache& inputs)
 {
     AssertLockHeld(cs_main);
     // TODO: merge with ConnectBlock
     CBlock block;
     if (!m_chainman.ReadBlock(block, pindex)) {
-        return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
+        return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex.nHeight, pindex.GetBlockHash().ToString());
     }
 
     std::set<ColorIdentifier> allNewIssuances;
@@ -1493,7 +1493,7 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
             }
         }
         // Pass check = true as every addition may be an overwrite.
-        AddCoins(inputs, *tx, pindex->nHeight, true);
+        AddCoins(inputs, *tx, pindex.nHeight, true);
     }
 
     m_chainman.IssuedColorIds().Insert(allNewIssuances);
@@ -1537,7 +1537,7 @@ bool Chainstate::ReplayBlocks()
     while (pindexOld != pindexFork) {
         if (pindexOld->nHeight > 0) { // Never disconnect the genesis block.
             CBlock block;
-            if (!m_chainman.ReadBlock(block, pindexOld)) {
+            if (!m_chainman.ReadBlock(block, *pindexOld)) {
                 return error("RollbackBlock(): ReadBlockFromDisk() failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
             LogPrintf("Rolling back %s (%i)\n", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
@@ -1558,7 +1558,7 @@ bool Chainstate::ReplayBlocks()
     for (int nHeight = nForkHeight + 1; nHeight <= pindexNew->nHeight; ++nHeight) {
         const CBlockIndex* pindex = pindexNew->GetAncestor(nHeight);
         LogPrintf("Rolling forward %s (%i)\n", pindex->GetBlockHash().ToString(), nHeight);
-        if (!RollforwardBlock(pindex, cache)) return false;
+        if (!RollforwardBlock(*pindex, cache)) return false;
     }
 
     cache.SetBestBlock(pindexNew->GetBlockHash());

@@ -856,7 +856,7 @@ bool GetTransaction(ChainstateManager& chainman, TxIndex* txindex, const uint256
 
     if (pindexSlow) {
         CBlock block;
-        if (chainman.ReadBlock(block, pindexSlow)) {
+        if (chainman.ReadBlock(block, *pindexSlow)) {
             for (const auto& tx : block.vtx) {
                 if (tx->GetHashMalFix() == hash) {
                     txOut = tx;

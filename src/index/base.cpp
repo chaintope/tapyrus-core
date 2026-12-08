@@ -106,7 +106,7 @@ void BaseIndex::ThreadSync()
             }
 
             CBlock block;
-            if (!m_chainman.ReadBlock(block, pindex)) {
+            if (!m_chainman.ReadBlock(block, *pindex)) {
                 m_notifications.ReportFatalError(FatalErrorReason::INDEX_BLOCK_READ_FAILED, pindex->GetBlockHash().ToString());
                 return;
             }

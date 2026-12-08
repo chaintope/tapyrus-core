@@ -263,10 +263,10 @@ bool RESTHandler::rest_block(HTTPRequest* req,
             return RESTERR(req, HTTP_NOT_FOUND, hashStr + " not found");
         }
 
-        if (chainman.IsBlockPruned(pblockindex))
+        if (chainman.IsBlockPruned(*pblockindex))
             return RESTERR(req, HTTP_NOT_FOUND, hashStr + " not available (pruned data)");
 
-        if (!chainman.ReadBlock(block, pblockindex))
+        if (!chainman.ReadBlock(block, *pblockindex))
             return RESTERR(req, HTTP_NOT_FOUND, hashStr + " not found");
     }
 

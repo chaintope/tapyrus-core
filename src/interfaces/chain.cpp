@@ -373,7 +373,7 @@ private:
     //! never waits on the read; a block without data reads as null.
     void FillBlockData(const CBlockIndex* index, const FoundBlock& block) LOCKS_EXCLUDED(cs_main)
     {
-        if (index && block.m_data && !Chainman().ReadBlock(*block.m_data, index)) block.m_data->SetNull();
+        if (index && block.m_data && !Chainman().ReadBlock(*block.m_data, *index)) block.m_data->SetNull();
     }
 
     NodeContext& m_node;

@@ -243,9 +243,9 @@ public:
     /** True while blocks are imported or reindexed; incoming blocks are ignored then. */
     bool LoadingBlocks();
     /** Reads the block of this index entry, checking its header against the rules at its height. */
-    bool ReadBlock(CBlock& block, const CBlockIndex* pindex);
+    bool ReadBlock(CBlock& block, const CBlockIndex& pindex);
     /** Whether the block of this index entry has been pruned. */
-    bool IsBlockPruned(const CBlockIndex* pblockindex) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool IsBlockPruned(const CBlockIndex& pblockindex) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     bool HasChainstate() const { return m_active_chainstate != nullptr; }
 

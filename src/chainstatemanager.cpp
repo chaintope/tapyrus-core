@@ -145,14 +145,14 @@ bool ChainstateManager::LoadingBlocks()
     return m_block_file_manager->IsImporting() || m_reindexing;
 }
 
-bool ChainstateManager::ReadBlock(CBlock& block, const CBlockIndex* pindex)
+bool ChainstateManager::ReadBlock(CBlock& block, const CBlockIndex& pindex)
 {
-    return m_block_file_manager->ReadBlockFromDisk(block, pindex, RulesToVerifyBlockOn(pindex->pprev));
+    return m_block_file_manager->ReadBlockFromDisk(block, pindex, RulesToVerifyBlockOn(pindex.pprev));
 }
 
-bool ChainstateManager::IsBlockPruned(const CBlockIndex* pblockindex) const
+bool ChainstateManager::IsBlockPruned(const CBlockIndex& pblockindex) const
 {
-    return (m_have_pruned && !(pblockindex->nStatus & BLOCK_HAVE_DATA) && pblockindex->nTx > 0);
+    return (m_have_pruned && !(pblockindex.nStatus & BLOCK_HAVE_DATA) && pblockindex.nTx > 0);
 }
 
 void ChainstateManager::RecordPruned()
