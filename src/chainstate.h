@@ -220,7 +220,7 @@ public:
     /** Adds the loaded blocks that could become the tip to the candidates. */
     void LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    bool ActivateBestChain(CValidationState &state, std::shared_ptr<const CBlock> pblock);
+    bool ActivateBestChain(CValidationState &state, const std::shared_ptr<const CBlock>& pblock);
 
     /**
      * Update the on-disk chain state.

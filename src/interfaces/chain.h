@@ -176,7 +176,7 @@ public:
     //! Mines and signs num_blocks blocks on the tip with privkey, paying
     //! coinbase_script, which is kept once used. Returns the block hashes, and
     //! throws, as the RPCs do, if a block cannot be made or is not accepted.
-    virtual std::vector<uint256> generateBlocks(std::shared_ptr<CReserveScript> coinbase_script, int num_blocks, const CKey& privkey) = 0;
+    virtual std::vector<uint256> generateBlocks(const std::shared_ptr<CReserveScript>& coinbase_script, int num_blocks, const CKey& privkey) = 0;
 
     //! Fee rate to confirm within num_blocks, or CFeeRate(0) without enough data.
     virtual CFeeRate estimateSmartFee(int num_blocks, bool conservative, FeeCalculation* calc) const = 0;

@@ -1044,7 +1044,7 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
  * we avoid holding cs_main for an extended period of time; the length of this
  * call may be quite long during reindexing or a substantial reorg.
  */
-bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<const CBlock> pblock) {
+bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_ptr<const CBlock>& pblock) {
     // Note that while we're often called here from ProcessNewBlock, this is
     // far from a guarantee. Things in the P2P/RPC will often end up calling
     // us in the middle of ProcessNewBlock - do not assume pblock is set
