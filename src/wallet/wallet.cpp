@@ -442,10 +442,10 @@ void CWallet::SetMinVersion(int nVersion, WalletBatch* batch_in)
 
     nWalletVersion = nVersion;
 
-    WalletBatch* batch = batch_in ? batch_in : new WalletBatch(*database);
-    batch->WriteMinVersion(nWalletVersion);
-    if (!batch_in)
-        delete batch;
+    std::unique_ptr<WalletBatch> own_batch;
+    if (!batch_in) own_batch = std::make_unique<WalletBatch>(*database);
+    WalletBatch& batch = batch_in ? *batch_in : *own_batch;
+    batch.WriteMinVersion(nWalletVersion);
 }
 
 std::set<uint256> CWallet::GetConflicts(const uint256& txid) const
@@ -607,9 +607,10 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         LOCK(cs_wallet);
         mapMasterKeys[++nMasterKeyMaxID] = kMasterKey;
         assert(!encrypted_batch);
-        encrypted_batch = new WalletBatch(*database);
+        // Owned here for the duration of the encryption; the member only lets the key-adding code find it.
+        std::unique_ptr<WalletBatch> owned_batch = std::make_unique<WalletBatch>(*database);
+        encrypted_batch = owned_batch.get();
         if (!encrypted_batch->TxnBegin()) {
-            delete encrypted_batch;
             encrypted_batch = nullptr;
             return false;
         }
@@ -618,7 +619,6 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         if (!EncryptKeys(_vMasterKey))
         {
             encrypted_batch->TxnAbort();
-            delete encrypted_batch;
             // We now probably have half of our keys encrypted in memory, and half not...
             // die and let the user reload the unencrypted wallet.
             assert(false);
@@ -628,14 +628,13 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         SetMinVersion(FEATURE_BASE, encrypted_batch);
 
         if (!encrypted_batch->TxnCommit()) {
-            delete encrypted_batch;
             // We now have keys encrypted in memory, but not on disk...
             // die to avoid confusion and let the user reload the unencrypted wallet.
             assert(false);
         }
 
-        delete encrypted_batch;
         encrypted_batch = nullptr;
+        owned_batch.reset();
 
         Lock();
         Unlock(strWalletPassphrase);

@@ -438,10 +438,10 @@ static int CommandLineRPC(ArgsManager& argsman, int argc, char *argv[])
         std::unique_ptr<BaseRequestHandler> rh;
         std::string method;
         if (argsman.GetBoolArg("-getinfo", false)) {
-            rh.reset(new GetinfoRequestHandler());
+            rh = std::make_unique<GetinfoRequestHandler>();
             method = "";
         } else {
-            rh.reset(new DefaultRequestHandler(argsman.GetBoolArg("-named", DEFAULT_NAMED)));
+            rh = std::make_unique<DefaultRequestHandler>(argsman.GetBoolArg("-named", DEFAULT_NAMED));
             if (args.size() < 1) {
                 throw std::runtime_error("too few parameters (need at least command)");
             }
