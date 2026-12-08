@@ -309,8 +309,6 @@ private:
     void CheckBlockIndex();
 
     void InvalidBlockFound(CBlockIndex *pindex, const CValidationState &state) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    /** Whether a branch leaving the active chain at fork would disconnect a connected xfield change, which Tapyrus does not allow. */
-    bool ForksPastXFieldChange(const CBlockIndex& fork) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void InvalidChainFound(CBlockIndex* pindexNew) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Sets or clears the large-fork and invalid-chain warnings. */
     void CheckForkWarningConditions() EXCLUSIVE_LOCKS_REQUIRED(cs_main);

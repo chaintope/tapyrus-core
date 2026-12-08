@@ -751,19 +751,6 @@ class FederationManagementTest(BitcoinTestFramework):
         ]
         assert_equal(node.getblockchaininfo()["aggregatePubkeys"], expectedWithKey6At58)
 
-        # A fork block at height 57 (same parent B56), correctly signed with aggprivkey[5],
-        # the key after B56, is stored but invalid: its branch leaves the chain below the
-        # connected key change B57_rot (bad-fork-prior-to-xfield-change).
-        block_time += 1
-        b57_fork = create_block(int(tip56, 16), create_coinbase(57), block_time)
-        b57_fork.solve(self.aggprivkey[5])
-        result = node.submitblock(bytes_to_hex_str(b57_fork.serialize()))
-        assert_equal(result, "bad-fork-prior-to-xfield-change")
-        assert_equal(node.getbestblockhash(), b57_rot.hash)  # rotation block remains the tip
-        # The block is stored, with an invalid status.
-        assert_equal(node.getblock(b57_fork.hash)["hash"], b57_fork.hash)
-        assert {"height": 57, "hash": b57_fork.hash, "branchlen": 1, "status": "invalid"} in node.getchaintips()
-
         # Build the next block on B57_rot using the NEW key (aggprivkey[6]) as required by
         # Get(AGGPUBKEY, 58) = aggpubkeys[6].
         block_time += 1

@@ -958,17 +958,6 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
     const CBlockIndex *pindexOldTip = m_chain.Tip();
     const CBlockIndex *pindexFork = m_chain.FindFork(pindexMostWork);
 
-    // A reorg may not disconnect a connected xfield change; the branch that would need it is invalid.
-    if (pindexFork && ForksPastXFieldChange(*pindexFork)) {
-        CValidationState forkState;
-        // No penalty: two signed blocks at one height can reach peers in either order.
-        forkState.Invalid(error("%s: chain %s forks before the last xfield change", __func__, pindexMostWork->GetBlockHash().ToString()),
-                          REJECT_INVALID, "bad-fork-prior-to-xfield-change");
-        InvalidBlockFound(pindexMostWork->GetAncestor(pindexFork->nHeight + 1), forkState);
-        fInvalidFound = true;
-        return true;
-    }
-
     // Disconnect active blocks which are no longer in the best chain.
     bool fBlocksDisconnected = false;
     DisconnectedBlockTransactions disconnectpool;
@@ -1446,18 +1435,6 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
         return state.Error(std::string("System error: ") + e.what());
     }
 
-    // The block is kept, but a branch that leaves the active chain below its
-    // last connected xfield change can never become active.
-    if (m_chain.Tip() && !m_chain.Contains(pindex) && ForksPastXFieldChange(*m_chain.FindFork(pindex))) {
-        // No penalty: the peer may have seen this branch before the change connected.
-        state.Invalid(error("%s: block %s forks from the chain before its last xfield change", __func__, pindex->GetBlockHash().ToString()),
-                      REJECT_INVALID, "bad-fork-prior-to-xfield-change");
-        InvalidBlockFound(pindex, state);
-        CValidationState flushState;
-        FlushStateToDisk(flushState, FlushStateMode::NONE);
-        return false;
-    }
-
     FlushStateToDisk(state, FlushStateMode::NONE);
 
     CheckBlockIndex();
@@ -1465,19 +1442,6 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
     return true;
 }
 
-
-/**
- * An xfield change, such as a new aggregate key, is the federation's decision, and the key it replaces
- * must stay replaced. If a reorg past the change were allowed, the old key could sign a longer branch
- * from before it and nodes would move to that branch. Each branch is verified with its own values, so
- * this rule is not needed for correctness; it is a consensus choice. It applies only on nodes that
- * have connected the change: a node that has not, follows the longer branch.
- */
-bool Chainstate::ForksPastXFieldChange(const CBlockIndex& fork) const
-{
-    // Blocks above the fork are disconnected; the last change applies from its header's height + 1.
-    return fork.nHeight + 1 < m_chainman.XFieldIndex().GetReorgHeight();
-}
 
 void Chainstate::LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height)
 {
