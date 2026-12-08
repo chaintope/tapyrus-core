@@ -94,7 +94,7 @@ private:
  */
 class SingleThreadedSchedulerClient {
 private:
-    CScheduler *m_pscheduler;
+    CScheduler& m_scheduler;
 
     Mutex m_cs_callbacks_pending;
     std::list<std::function<void (void)>> m_callbacks_pending;
@@ -104,7 +104,7 @@ private:
     void ProcessQueue();
 
 public:
-    explicit SingleThreadedSchedulerClient(CScheduler *pschedulerIn) : m_pscheduler(pschedulerIn) {}
+    explicit SingleThreadedSchedulerClient(CScheduler& scheduler) : m_scheduler(scheduler) {}
 
     /**
      * Add a callback to be executed. Callbacks are executed serially
