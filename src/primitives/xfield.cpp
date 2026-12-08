@@ -57,11 +57,12 @@ std::string XFieldDataToString(const XFieldData &xfieldValue) {
 
 
 void BadXFieldException::constructMessage(TAPYRUS_XFIELDTYPES type, XFieldData xfieldValue) {
-    std::ostringstream oss;
+    // The types as numbers; a uint8_t would be written as a character.
+    const std::string typeNumber = std::to_string(static_cast<int>(type));
     if (unknown) {
-        oss << "Upgrade node. Unknown xfield found in block. Node cannot sync to the blockchain with xfieldType=" << (uint8_t)type << std::endl;
+        message = "Upgrade node. Unknown xfield found in block. Node cannot sync to the blockchain with xfieldType=" + typeNumber;
     } else {
-        oss << "Type and data mismatch in CXField. xfieldType=" << (uint8_t)type <<"  expected =" << (uint8_t)GetXFieldTypeFrom(xfieldValue) << std::endl;
+        message = "Type and data mismatch in CXField. xfieldType=" + typeNumber
+                + " expected=" + std::to_string(static_cast<int>(GetXFieldTypeFrom(xfieldValue)));
     }
-    message = oss.str();
 }
