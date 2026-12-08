@@ -956,6 +956,14 @@ void TapyrusGUI::message(const QString &title, const QString &message, unsigned 
         showNormalIfMinimized();
         QMessageBox mBox(static_cast<QMessageBox::Icon>(nMBoxIcon), strTitle, message, buttons, this);
         mBox.setTextFormat(Qt::PlainText);
+        // A question left open when the node is asked to shut down is closed without an answer.
+        QTimer shutdownCheck;
+        if (style & CClientUIInterface::BTN_MASK) {
+            connect(&shutdownCheck, &QTimer::timeout, &mBox, [this, &mBox] {
+                if (m_node.IsShutdownRequested()) mBox.done(QDialog::Rejected);
+            });
+            shutdownCheck.start(100);
+        }
         int r = mBox.exec();
         if (ret != nullptr)
             *ret = r == QMessageBox::Ok;

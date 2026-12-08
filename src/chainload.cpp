@@ -40,6 +40,11 @@ void ChainstateManager::LoadChain()
         }
         // Only a failure that a reindex may fix is worth a retry, and only if the node was not reindexing already.
         if (result.status != ChainstateLoadStatus::FAILURE || wipe_block_tree) break;
+        // A shutdown requested since the attempt failed needs no answer, and its error needs no report.
+        if (m_shutdown_status.IsShutdownRequested()) {
+            result = {ChainstateLoadStatus::INTERRUPTED, {}};
+            break;
+        }
         // The GUI asks; tapyrusd answers no.
         if (!uiInterface.ThreadSafeQuestion(
                 result.error + ".\n\n" + _("Do you want to rebuild the block database now?"),
