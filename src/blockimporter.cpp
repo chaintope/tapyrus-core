@@ -33,7 +33,14 @@ BlockImporter::ImportingNow::~ImportingNow()
 BlockImporter::BlockImporter(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications)
     : m_options(builder.BuildBlockImportOptions()), m_chainman(chainman), m_notifications(notifications) {}
 
-void BlockImporter::Import()
+bool BlockImporter::Interrupted() const
+{
+    if (!m_chainman.GetShutdownStatus().IsShutdownRequested()) return false;
+    LogPrintf("Shutdown requested. Exit\n");
+    return true;
+}
+
+bool BlockImporter::Import()
 {
     RenameThread("tapyrus-loadblk");
     ScheduleBatchPriority();
@@ -48,7 +55,7 @@ void BlockImporter::Import()
         m_chainman.ActiveChainstate().LoadGenesisBlock();
 
         int32_t nFile = 0;
-        while (true) {
+        while (!m_chainman.GetShutdownStatus().IsShutdownRequested()) {
             CDiskBlockPos pos(nFile, 0);
             if (!fs::exists(block_files.GetBlockPosFilename(pos, "blk")))
                 break; // No block files left to reindex
@@ -59,6 +66,8 @@ void BlockImporter::Import()
             m_chainman.LoadExternalBlockFile(file, &pos);
             nFile++;
         }
+        // An interrupted reindex stays flagged, so the next start continues it.
+        if (Interrupted()) return false;
         {
             LOCK(cs_main);
             m_chainman.BlockIndex().DB().WriteReindexing(false);
@@ -73,6 +82,8 @@ void BlockImporter::Import()
         if (file) {
             LogPrintf("Importing bootstrap.dat...\n");
             m_chainman.LoadExternalBlockFile(file);
+            // An interrupted import keeps the file, so the next start imports it again.
+            if (Interrupted()) return false;
             RenameOver(m_options.bootstrap_file, m_options.bootstrap_old_file);
         } else {
             LogPrintf("Warning: Could not open bootstrap file %s\n", m_options.bootstrap_file.string());
@@ -85,27 +96,31 @@ void BlockImporter::Import()
         if (file) {
             LogPrintf("Importing blocks file %s...\n", path.string());
             m_chainman.LoadExternalBlockFile(file);
+            if (Interrupted()) return false;
         } else {
             LogPrintf("Warning: Could not open blocks file %s\n", path.string());
         }
     }
 
     // scan for better chains in the block chain database, that are not yet connected in the active best chain
+    if (Interrupted()) return false;
     CValidationState state;
     if (!m_chainman.ActiveChainstate().ActivateBestChain(state, nullptr)) {
         // As in Core: the node cannot go on without its best chain, so it stops with a failure.
         m_notifications.ReportFatalError(FatalErrorReason::BEST_CHAIN_CONNECT_FAILED, FormatStateMessage(state));
-        return;
+        return false;
     }
 
     if (m_options.stop_after_import) {
         LogPrintf("Stopping after block import\n");
         m_notifications.ReportShutdownRequested();
-        return;
+        return false;
     }
     } // End scope of ImportingNow
+    if (Interrupted()) return false;
     if (m_options.persist_mempool) {
         m_chainman.ActiveChainstate().LoadMempool();
     }
     m_mempool_loaded = !m_chainman.GetShutdownStatus().IsShutdownRequested();
+    return m_mempool_loaded;
 }
