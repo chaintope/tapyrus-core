@@ -193,7 +193,7 @@ bool PeerManager::MarkBlockAsInFlight(NodeId nodeid, const uint256& hash, const 
     MarkBlockAsReceived(hash, nodeid);
 
     std::list<QueuedBlock>::iterator it = state->vBlocksInFlight.insert(state->vBlocksInFlight.end(),
-            {hash, pindex, pindex != nullptr, std::unique_ptr<PartiallyDownloadedBlock>(pit ? new PartiallyDownloadedBlock(&m_mempool) : nullptr)});
+            {hash, pindex, pindex != nullptr, pit ? std::make_unique<PartiallyDownloadedBlock>(&m_mempool) : std::unique_ptr<PartiallyDownloadedBlock>()});
     if (state->vBlocksInFlight.size() == 1) {
         // We're starting a block download (batch) from this peer.
         state->nDownloadingSince = GetTimeMicros();
@@ -582,7 +582,7 @@ PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, Chain
       m_next_extra_peer_check(std::chrono::steady_clock::now() + std::chrono::seconds{EXTRA_PEER_CHECK_INTERVAL}), m_outbound_time_offsets(notifications) {
 
     // The recent-rejects filter is 1.3 MB, so it is built here rather than at declaration.
-    recentRejects.reset(new CRollingBloomFilter(120000, 0.000001));
+    recentRejects = std::make_unique<CRollingBloomFilter>(120000, 0.000001);
 }
 
 PeerManager::~PeerManager()
@@ -2223,7 +2223,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                 std::list<QueuedBlock>::iterator* queuedBlockIt = nullptr;
                 if (!MarkBlockAsInFlight(pfrom->GetId(), pindex->GetBlockHash(), pindex, &queuedBlockIt)) {
                     if (!(*queuedBlockIt)->partialBlock)
-                        (*queuedBlockIt)->partialBlock.reset(new PartiallyDownloadedBlock(&m_mempool));
+                        (*queuedBlockIt)->partialBlock = std::make_unique<PartiallyDownloadedBlock>(&m_mempool);
                     else {
                         // The block was already in flight using compact blocks from the same peer
                         LogPrint(BCLog::NET, "Peer sent us compact block we were already syncing!\n");
@@ -2674,7 +2674,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         else
         {
             LOCK(pfrom->cs_filter);
-            pfrom->pfilter.reset(new CBloomFilter(filter));
+            pfrom->pfilter = std::make_unique<CBloomFilter>(filter);
             pfrom->pfilter->UpdateEmptyFull();
             pfrom->fRelayTxes = true;
         }
@@ -2710,7 +2710,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
     {
         LOCK(pfrom->cs_filter);
         if (pfrom->GetLocalServices() & NODE_BLOOM) {
-            pfrom->pfilter.reset(new CBloomFilter());
+            pfrom->pfilter = std::make_unique<CBloomFilter>();
         }
         pfrom->fRelayTxes = true;
     }
