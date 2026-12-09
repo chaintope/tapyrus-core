@@ -32,7 +32,7 @@ ChainstateLoadResult ChainstateManager::LoadChain()
     ChainstateLoadResult result{LoadChainOnce(IsReindexing())};
     if (result.status == ChainstateLoadStatus::SUCCESS) {
         LogInfo(" block index %15dms\n", GetTimeMillis() - start_time);
-        LogInfo("mapBlockIndex.size() = %u\n", m_block_index.Entries().size());
+        LogInfo("Block index size = %u\n", m_block_index.Entries().size());
     }
     return result;
 }

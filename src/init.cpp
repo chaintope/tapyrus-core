@@ -127,7 +127,7 @@ void WalletManagerInterface::RegisterOptions(ArgsManager& args)
 {
     // Rather than throwing std::bad-alloc if allocation fails, terminate
     // immediately to (try to) avoid chain corruption.
-    // Since LogPrintf may itself allocate memory, set the handler directly
+    // Since LogInfo may itself allocate memory, set the handler directly
     // to terminate first.
     std::set_new_handler(std::terminate);
     LogError("Error: Out of memory. Terminating.\n");
