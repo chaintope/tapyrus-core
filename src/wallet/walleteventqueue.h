@@ -6,6 +6,7 @@
 #define TAPYRUS_WALLET_WALLETEVENTQUEUE_H
 
 #include <consensusconstants.h>
+#include <interfaces/handler.h>
 #include <policy/policysettings.h>
 #include <validationinterface.h>
 #include <wallet/wallet.h>
@@ -14,6 +15,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -42,8 +44,8 @@ public:
     WalletEventQueue() = default;
     ~WalletEventQueue();
 
-    //! Starts the wallet thread and subscribes to the node's validation interface.
-    void Start();
+    //! Starts the wallet thread and subscribes to chain's validation events.
+    void Start(interfaces::Chain& chain);
     //! Unsubscribes, delivers the events already queued and joins the wallet thread.
     void Stop();
 
@@ -106,7 +108,8 @@ private:
     uint64_t m_tasks_done{0};
     bool m_delivering{false};
     bool m_task_running{false};
-    bool m_subscribed{false};
+    //! The subscription Start() made to the node's validation events; null while stopped.
+    std::unique_ptr<interfaces::Handler> m_handler;
     bool m_stop{false};
     bool m_running{false};
     //! Set by the wallet thread itself: m_thread is assigned only after the thread starts.

@@ -383,7 +383,7 @@ bool Chainstate::FlushStateToDisk(CValidationState& state, FlushStateMode mode, 
     }
     if (full_flush_completed) {
         // Update best block in wallet (so we can detect restored wallets).
-        GetMainSignals().ChainStateFlushed(m_chain.GetLocator());
+        m_chainman.ValidationSignals().ChainStateFlushed(m_chain.GetLocator());
     }
     } catch (const std::runtime_error& e) {
         m_chainman.Notifications().ReportFatalError(FatalErrorReason::FLUSH_SYSTEM_ERROR, e.what());

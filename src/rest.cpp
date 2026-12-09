@@ -398,13 +398,14 @@ bool RESTHandler::rest_tx(HTTPRequest* req, const std::string& strURIPart) const
     if (!ParseHashStr(hashStr, hash))
         return RESTERR(req, HTTP_BAD_REQUEST, "Invalid hash: " + hashStr);
 
-    if (g_txindex) {
-        g_txindex->BlockUntilSyncedToCurrentChain();
+    TxIndex* const txindex = m_node.GetTxIndex();
+    if (txindex) {
+        txindex->BlockUntilSyncedToCurrentChain();
     }
 
     CTransactionRef tx;
     uint256 hashBlock = uint256();
-    if (!GetTransaction(chainman, hash, tx, hashBlock, true))
+    if (!GetTransaction(chainman, txindex, hash, tx, hashBlock, true))
         return RESTERR(req, HTTP_NOT_FOUND, hashStr + " not found");
 
     CDataStream ssTx(SER_NETWORK, PROTOCOL_VERSION | RPCSerializationFlags());

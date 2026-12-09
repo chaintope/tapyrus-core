@@ -267,6 +267,8 @@ void TapyrusCore::initialize()
         qDebug() << __func__ << ": Running initialization in thread";
         bool rv = m_node.appInitMain();
         Q_EMIT initializeResult(rv);
+    } catch (const OptionsError& e) {
+        Q_EMIT initializeResult(InitError(e.what()));
     } catch (const std::exception& e) {
         handleRunawayException(&e);
     } catch (...) {
@@ -745,6 +747,10 @@ int main(int argc, char *argv[])
             // A dialog with detailed error will have been shown by InitError()
             rv = EXIT_FAILURE;
         }
+    } catch (const OptionsError& e) {
+        // An invalid option found while baseInitialize() builds the components, as it fails for other start-up errors.
+        InitError(e.what());
+        rv = EXIT_FAILURE;
     } catch (const std::exception& e) {
         PrintExceptionContinue(&e, "Runaway exception");
         app.handleRunawayException(QString::fromStdString(node->getWarnings("gui")));

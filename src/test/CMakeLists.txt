@@ -326,7 +326,7 @@ endfunction()
 #   dozens of CWallet methods, CConnman's full API, libevent's C interface
 #   -- none of it reachable from ParsePsttInputEntries/decodepstt either.
 #   fuzz/rpc_glue_stub.cpp defines just those three functions,
-#   which avoids tapyrus_wallet, tapyrus_zmq, and their start-up code
+#   which avoids tapyrus_wallet and its start-up code
 #   (wallet/init.cpp's g_wallet_init_interface = WalletInit() static
 #   initializer in particular) entirely.
 function(add_pstt_fuzz_target_with_rpc_glue name source)
@@ -347,8 +347,11 @@ function(add_pstt_fuzz_target_with_rpc_glue name source)
     target_link_libraries(${name}
         PRIVATE
             core_interface
-            tapyrus_rpc
+            # NodeContext's destructor, in tapyrus_peer, needs the HTTPServerManager and ZMQ
+            # interface destructors; tapyrus_peer first, so it is also linked after tapyrus_rpc.
             tapyrus_peer
+            tapyrus_rpc
+            $<TARGET_NAME_IF_EXISTS:tapyrus_zmq>
             tapyrus_chainstate
             tapyrus_codec
             tapyrus_scripting
@@ -399,8 +402,9 @@ function(add_fuzz_target_with_node_context name source)
             tapyrus_test_util
             tapyrus_fuzz_node_globals
             tapyrus_cli
-            tapyrus_rpc
             tapyrus_peer
+            tapyrus_rpc
+            $<TARGET_NAME_IF_EXISTS:tapyrus_zmq>
             tapyrus_chainstate
             tapyrus_codec
             tapyrus_scripting

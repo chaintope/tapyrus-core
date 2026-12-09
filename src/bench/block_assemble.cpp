@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <bench/bench.h>
+#include <bench/benchoptionsbuilder.h>
 #include <chainparams.h>
 #include <cachesettings.h>
 #include <chainstatemanager.h>
@@ -19,7 +20,7 @@
 #include <policy/fees.h>
 #include <policy/mempoolfeelistener.h>
 #include <policy/policy.h>
-#include <scheduler.h>
+#include <signalsmanager.h>
 #include <txdb.h>
 #include <txmempool.h>
 #include <utiltime.h>
@@ -92,7 +93,8 @@ static void AssembleBlock(benchmark::State& state)
     CBlockPolicyEstimator fee_estimator;
     CTxMemPool mempool;
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
-    ChainstateManager chainman;
+    SignalsManager signals_manager;
+    ChainstateManager chainman(signals_manager.ValidationSignals());
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
     chainman.InitXFieldHistory();
     // The default options start no script-check worker threads, so scripts are checked on the connecting thread.
@@ -117,11 +119,10 @@ static void AssembleBlock(benchmark::State& state)
 
     {
         LOCK(cs_main);
-        chainman.ValidationCaches().Resize(CacheSettings(CacheSettings::Options()).nValidationCacheBytes);
+        chainman.ValidationCaches().Resize(CacheSettings(BenchOptionsBuilder{}).nValidationCacheBytes);
     }
 
-    CScheduler scheduler;
-    std::thread thread(std::bind(&CScheduler::serviceQueue, &scheduler));
+    signals_manager.Start();
     {
         {
             LOCK(cs_main);
@@ -131,8 +132,7 @@ static void AssembleBlock(benchmark::State& state)
             chainstate.InitCoinsCache();
         }
 
-        GetMainSignals().RegisterBackgroundSignalScheduler(scheduler);
-        GetMainSignals().RegisterWithMempoolSignals(mempool);
+        signals_manager.ValidationSignals().RegisterWithMempoolSignals(mempool);
 
         chainman.ActiveChainstate().LoadGenesisBlock();
         CValidationState state;
@@ -171,12 +171,10 @@ static void AssembleBlock(benchmark::State& state)
         PrepareBlock(chainman, SCRIPT_PUB);
     }
 
-    scheduler.stop();
-    if(thread.joinable())
-        thread.join();
-    GetMainSignals().FlushBackgroundCallbacks();
-    GetMainSignals().UnregisterWithMempoolSignals(mempool);
-    GetMainSignals().UnregisterBackgroundSignalScheduler();
+    signals_manager.Stop();
+    signals_manager.ValidationSignals().FlushBackgroundCallbacks();
+    signals_manager.ValidationSignals().UnregisterWithMempoolSignals(mempool);
+    signals_manager.ValidationSignals().UnregisterBackgroundSignalScheduler();
 }
 
 BENCHMARK(AssembleBlock, 700);
