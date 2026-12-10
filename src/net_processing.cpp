@@ -578,8 +578,8 @@ bool PeerManager::BlockRequestAllowed(const CBlockIndex* pindex)
         (m_chainman.BestHeader()->GetBlockTime() - pindex->GetBlockTime() < STALE_RELAY_AGE_LIMIT);
 }
 
-PeerManager::PeerManager(const Options& options, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications)
-    : m_options(options), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0), m_outbound_time_offsets(notifications) {
+PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications)
+    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0), m_outbound_time_offsets(notifications) {
 
     // The recent-rejects filter is 1.3 MB, so it is built here rather than at declaration.
     recentRejects.reset(new CRollingBloomFilter(120000, 0.000001));

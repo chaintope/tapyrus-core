@@ -8,6 +8,7 @@
 
 #include <addrdb.h>
 #include <addrman.h>
+#include <mapport.h>
 #include <compat.h>
 #include <net.h>
 #include <netaddress.h>
@@ -18,6 +19,7 @@
 #include <random.h>
 #include <sync.h>
 #include <threadinterrupt.h>
+#include <torcontrol.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -58,8 +60,6 @@ public:
         int32_t nMaxOutbound = 0;
         int32_t nMaxAddnode = 0;
         int32_t nMaxFeeler = 0;
-        CClientUIInterface* uiInterface = nullptr;
-        NetEventsInterface* m_msgproc = nullptr;
         uint32_t nSendBufferMaxSize = 0;
         uint32_t nReceiveFloodSize = 0;
         uint64_t nMaxOutboundTimeframe = 0;
@@ -87,36 +87,30 @@ public:
         bool dns_seed = true;
         //! -forcednsseed: look them up even when the address manager has addresses.
         bool force_dns_seed = DEFAULT_FORCEDNSSEED;
+        //! -upnp: map the P2P port on the router.
+        bool upnp = false;
+        //! Set when -listenonion makes the node create an onion service through Tor's control port.
+        std::optional<TorControlOptions> tor_control;
     };
 
-    void Init(const Options& connOptions) {
-        nLocalServices = connOptions.nLocalServices;
-        nMaxConnections = connOptions.nMaxConnections;
-        nMaxOutbound = std::min(connOptions.nMaxOutbound, connOptions.nMaxConnections);
-        nMaxAddnode = connOptions.nMaxAddnode;
-        nMaxFeeler = connOptions.nMaxFeeler;
-        clientInterface = connOptions.uiInterface;
-        m_msgproc = connOptions.m_msgproc;
-        nSendBufferMaxSize = connOptions.nSendBufferMaxSize;
-        nReceiveFloodSize = connOptions.nReceiveFloodSize;
-        {
-            LOCK(cs_totalBytesSent);
-            nMaxOutboundTimeframe = connOptions.nMaxOutboundTimeframe;
-            nMaxOutboundLimit = connOptions.nMaxOutboundLimit;
-        }
-        vWhitelistedRange = connOptions.vWhitelistedRange;
-        m_default_ban_time = connOptions.default_ban_time;
-        m_dns_seed = connOptions.dns_seed;
-        m_force_dns_seed = connOptions.force_dns_seed;
-        {
-            LOCK(cs_vAddedNodes);
-            vAddedNodes = connOptions.m_added_nodes;
-        }
-    }
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        //! @throws OptionsError for an invalid bind, whitelist, port or onion service setup.
+        virtual Options BuildConnmanOptions() const = 0;
 
-    CConnman(uint64_t seed0, uint64_t seed1);
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
+    //! ui_interface hears about bans and network activity; null in tests.
+    CConnman(const OptionsBuilder& builder, uint64_t seed0, uint64_t seed1, CClientUIInterface* ui_interface = nullptr);
     ~CConnman();
-    bool Start(CScheduler& scheduler, const Options& options);
+    //! Also starts the UPnP port mapping and the Tor control connection the options ask for; msgproc handles the peers' messages.
+    bool Start(CScheduler& scheduler, NetEventsInterface* msgproc);
+    //! Starts or stops the UPnP port mapping, for the GUI's setting.
+    void MapPort(bool use_upnp);
     void Stop();
     void Interrupt();
     bool GetNetworkActive() const { return fNetworkActive; };
@@ -224,13 +218,10 @@ public:
 
     ServiceFlags GetLocalServices() const;
 
-    //!set the max outbound target in bytes
-    void SetMaxOutboundTarget(uint64_t limit);
-    uint64_t GetMaxOutboundTarget();
-
-    //!set the timeframe for the max outbound target
-    void SetMaxOutboundTimeframe(uint64_t timeframe);
-    uint64_t GetMaxOutboundTimeframe();
+    //! -maxuploadtarget, in bytes.
+    uint64_t GetMaxOutboundTarget() const;
+    //! The timeframe the max outbound target applies to, in seconds.
+    uint64_t GetMaxOutboundTimeframe() const;
 
     //!check if the outbound target is reached
     // if param historicalBlockServingLimit is set true, the function will
@@ -275,11 +266,11 @@ private:
 
     bool BindListenPort(const CService &bindAddr, std::string& strError, bool fWhitelisted = false, bool fOnion = false);
     bool Bind(const CService &addr, unsigned int flags);
-    bool InitBinds(const Options& options, bool& onion_target_bound);
+    bool InitBinds(bool& onion_target_bound);
     void ThreadOpenAddedConnections();
     void AddOneShot(const std::string& strDest);
     void ProcessOneShot();
-    void ThreadOpenConnections(std::vector<std::string> connect);
+    void ThreadOpenConnections();
     void ThreadMessageHandler();
     void AcceptConnection(const ListenSocket& hListenSocket);
     void ThreadSocketHandler();
@@ -294,7 +285,6 @@ private:
 
     bool AttemptToEvictConnection();
     CNode* ConnectNode(CAddress addrConnect, const char *pszDest, bool fCountFailure, bool manual_connection);
-    bool IsWhitelistedRange(const CNetAddr &addr);
 
     void DeleteNode(CNode* pnode);
 
@@ -327,16 +317,6 @@ private:
     // outbound limit & stats
     uint64_t nMaxOutboundTotalBytesSentInCycle GUARDED_BY(cs_totalBytesSent);
     uint64_t nMaxOutboundCycleStartTime GUARDED_BY(cs_totalBytesSent);
-    uint64_t nMaxOutboundLimit GUARDED_BY(cs_totalBytesSent);
-    uint64_t nMaxOutboundTimeframe GUARDED_BY(cs_totalBytesSent);
-
-    // Whitelisted ranges. Any node connecting from these is automatically
-    // whitelisted (as well as those connecting to whitelisted binds), unless
-    // it connects to an onion bind.
-    std::vector<CSubNet> vWhitelistedRange;
-
-    unsigned int nSendBufferMaxSize;
-    unsigned int nReceiveFloodSize;
 
     std::vector<ListenSocket> vhListenSocket;
     std::atomic<bool> fNetworkActive;
@@ -355,20 +335,14 @@ private:
     mutable RecursiveMutex cs_vNodes;
     std::atomic<NodeId> nLastNodeId;
 
-    /** Services this instance offers */
-    ServiceFlags nLocalServices;
-
     std::unique_ptr<CSemaphore> semOutbound;
     std::unique_ptr<CSemaphore> semAddnode;
-    int nMaxConnections;
-    int nMaxOutbound;
-    int nMaxAddnode;
-    int nMaxFeeler;
-    int64_t m_default_ban_time = DEFAULT_BANTIME;
-    bool m_dns_seed = true;
-    bool m_force_dns_seed = DEFAULT_FORCEDNSSEED;
+    const Options m_options;
+    PortMapper m_port_mapper;
+    //! Set when the options ask for an onion service. After m_options, whose Tor options it refers to, so destroyed first.
+    std::unique_ptr<TorControl> m_tor_control;
     CClientUIInterface* clientInterface;
-    NetEventsInterface* m_msgproc;
+    NetEventsInterface* m_msgproc{nullptr};
 
     /** SipHasher seeds for deterministic randomness */
     const uint64_t nSeed0, nSeed1;
