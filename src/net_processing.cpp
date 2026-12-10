@@ -39,6 +39,7 @@
 #include <blockfilemanager.h>
 
 #include <deque>
+#include <optional>
 #include <memory>
 #include <array>
 
@@ -874,7 +875,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
     const CNetMsgMaker msgMaker(pfrom->GetSendVersion());
     // disconnect node in case we have reached the outbound limit for serving historical blocks
     // never disconnect whitelisted nodes
-    if (send && m_connman.OutboundTargetReached(true, m_chainman.XFieldHistory().GetCurrentMaxBlockSize()) && ( ((m_chainman.BestHeader() != nullptr) && (m_chainman.BestHeader()->GetBlockTime() - pindex->GetBlockTime() > HISTORICAL_BLOCK_AGE)) || inv.type == MSG_FILTERED_BLOCK) && !pfrom->fWhitelisted)
+    if (send && m_connman.OutboundTargetReached(true, m_chainman.XFieldIndex().GetCurrentMaxBlockSize()) && ( ((m_chainman.BestHeader() != nullptr) && (m_chainman.BestHeader()->GetBlockTime() - pindex->GetBlockTime() > HISTORICAL_BLOCK_AGE)) || inv.type == MSG_FILTERED_BLOCK) && !pfrom->fWhitelisted)
     {
         LogPrint(BCLog::NET, "historical block serving limit reached, disconnect peer=%d\n", pfrom->GetId());
 
@@ -2053,7 +2054,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                     pfrom->AddInventoryKnown(_inv);
                     if (!AlreadyHave(_inv)) pfrom->AskFor(_inv);
                 }
-                if (m_orphan_tx_pool.AddOrphanTx(ptx, pfrom->GetId(), m_chainman.RulesLatest().MaxBlockSize())) AddToCompactExtraTransactions(ptx);
+                if (m_orphan_tx_pool.AddOrphanTx(ptx, pfrom->GetId(), m_chainman.XFieldIndex().GetCurrentMaxBlockSize())) AddToCompactExtraTransactions(ptx);
 
                 // DoS prevention: do not allow the orphan pool to grow unbounded
                 unsigned int nMaxOrphanTx = g_policy_settings->maxOrphanTx;
@@ -2238,7 +2239,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                 }
 
                 PartiallyDownloadedBlock& partialBlock = *(*queuedBlockIt)->partialBlock;
-                ReadStatus status = partialBlock.InitData(cmpctblock, vExtraTxnForCompact, m_chainman.XFieldHistory().GetCurrentMaxBlockSize());
+                ReadStatus status = partialBlock.InitData(cmpctblock, vExtraTxnForCompact, m_chainman.XFieldIndex().GetCurrentMaxBlockSize());
                 if (status == READ_STATUS_INVALID) {
                     MarkBlockAsReceived(pindex->GetBlockHash(), pfrom->GetId()); // Reset in-flight state in case of whitelist
                     Misbehaving(pfrom->GetId(), 100, strprintf("Peer %d sent us invalid compact block\n", pfrom->GetId()));
@@ -2288,7 +2289,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                 // Optimistically try to reconstruct anyway since we might be
                 // able to without any round trips.
                 PartiallyDownloadedBlock tempBlock(&m_mempool);
-                ReadStatus status = tempBlock.InitData(cmpctblock, vExtraTxnForCompact, m_chainman.XFieldHistory().GetCurrentMaxBlockSize());
+                ReadStatus status = tempBlock.InitData(cmpctblock, vExtraTxnForCompact, m_chainman.XFieldIndex().GetCurrentMaxBlockSize());
                 if (status == READ_STATUS_INVALID) {
                     MarkBlockAsReceived(pindex->GetBlockHash(), pfrom->GetId()); // Reset in-flight state in case of whitelist
                     Misbehaving(pfrom->GetId(), 100, strprintf("Peer %d sent us invalid compact block\n", pfrom->GetId()));
@@ -2307,7 +2308,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                     }
                 }
                 std::vector<CTransactionRef> dummy;
-                status = tempBlock.FillBlock(*pblock, dummy, m_chainman.RulesAt(*pindex));
+                status = tempBlock.FillBlock(*pblock, dummy, m_chainman.RulesToVerifyBlockOn(pindex->pprev));
                 if (status == READ_STATUS_OK) {
                     fBlockReconstructed = true;
                 }
@@ -2410,8 +2411,13 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
 
             PartiallyDownloadedBlock& partialBlock = *range_flight.first->second.second->partialBlock;
             const CBlockIndex* blkPindex = range_flight.first->second.second->pindex;
-            ReadStatus status = partialBlock.FillBlock(*pblock, resp.txn, blkPindex ? m_chainman.RulesAt(*blkPindex)
-                                                                                     : m_chainman.RulesLatest());
+            const std::optional<BlockVerificationRules> rules = blkPindex ? m_chainman.RulesToVerifyBlockOn(blkPindex->pprev)
+                                                                          : m_chainman.RulesToVerifyBlock(partialBlock.header.hashPrevBlock);
+            if (!rules) {
+                LogPrint(BCLog::NET, "Peer %d sent us block transactions for block %s whose parent is unknown\n", pfrom->GetId(), resp.blockhash.ToString());
+                return true;
+            }
+            ReadStatus status = partialBlock.FillBlock(*pblock, resp.txn, *rules);
             if (status == READ_STATUS_INVALID) {
                 MarkBlockAsReceived(resp.blockhash, pfrom->GetId()); // Reset in-flight state in case of whitelist
                 Misbehaving(pfrom->GetId(), 100, strprintf("Peer %d sent us invalid compact block/non-matching block transactions\n", pfrom->GetId()));
@@ -2573,7 +2579,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
             return true;
         }
 
-        if (m_connman.OutboundTargetReached(false, m_chainman.XFieldHistory().GetCurrentMaxBlockSize()) && !pfrom->fWhitelisted)
+        if (m_connman.OutboundTargetReached(false, m_chainman.XFieldIndex().GetCurrentMaxBlockSize()) && !pfrom->fWhitelisted)
         {
             LogPrint(BCLog::NET, "mempool request with bandwidth limit reached, disconnect peer=%d\n", pfrom->GetId());
             pfrom->fDisconnect = true;

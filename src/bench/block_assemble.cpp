@@ -32,7 +32,7 @@
 #include <script/sign.h>
 #include <script/signaturecreator.h>
 #include <script/signaturedata.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <list>
 #include <vector>
@@ -60,7 +60,7 @@ static std::shared_ptr<CBlock> PrepareBlock(ChainstateManager& chainman, const C
     privKey.Sign_Schnorr(blockHash, proof);
 
     XFieldAggPubKey aggpubkeyChange;
-    chainman.XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    chainman.XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
 
     block->AbsorbBlockProof(proof, aggpubkeyChange.getPubKey());
 
@@ -96,7 +96,7 @@ static void AssembleBlock(benchmark::State& state)
     SignalsManager signals_manager;
     ChainstateManager chainman(signals_manager.ValidationSignals());
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
-    chainman.InitXFieldHistory();
+    chainman.InitXFieldIndex();
     // The default options start no script-check worker threads, so scripts are checked on the connecting thread.
     ChainstateManager::Options chainstate_options;
     chainstate_options.nCoinCacheUsage = size_t{5000} * 300;

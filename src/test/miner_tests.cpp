@@ -11,7 +11,7 @@
 #include <consensus/merkle.h>
 #include <consensus/tx_check.h>
 #include <consensus/validation.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 #include <nodeargsmanager.h>
 #include <validation.h>
 #include <miner.h>
@@ -22,7 +22,7 @@
 #include <uint256.h>
 #include <util.h>
 #include <utilstrencodings.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 #include <test/test_tapyrus.h>
 #include <test/test_keys_helper.h>
@@ -67,7 +67,7 @@ static CFeeRate blockMinFeeRate = CFeeRate(DEFAULT_BLOCK_MIN_TX_FEE);
 BlockAssembler MinerTestingSetup::AssemblerForTest() {
     // The next block's full size limit, and the default -blockmintxfee (blockMinFeeRate above).
     NodeArgsManager args;
-    args.ForceSetArg("-blockmaxsize", std::to_string(m_node.chainman->RulesLatest().MaxBlockSize()));
+    args.ForceSetArg("-blockmaxsize", std::to_string(m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize()));
     const PolicySettings policy(args);
     return BlockAssembler(*m_node.chainman, policy);
 }
@@ -172,7 +172,7 @@ void MinerTestingSetup::CreateBlocks(const CChainParams &chainparams,
             
             //block proof
             XFieldAggPubKey aggpubkeyChange;
-            m_node.chainman->XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+            m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
             CPubKey aggpubkey(aggpubkeyChange.getPubKey());
             std::vector<unsigned char> blockProof;
             createSignedBlockProof(*pblock, blockProof);
@@ -192,7 +192,7 @@ void MinerTestingSetup::CreateBlocks(const CChainParams &chainparams,
     pblocktemplate = AssemblerForTest().CreateNewBlock(scriptPubKey);
     BOOST_CHECK(pblocktemplate != nullptr);
     XFieldAggPubKey aggpubkeyChange;
-    m_node.chainman->XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
     CPubKey aggpubkey(aggpubkeyChange.getPubKey());
     std::vector<unsigned char> blockProof;
     createSignedBlockProof(pblocktemplate->block, blockProof);
@@ -453,11 +453,10 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
 
     // subsidy changing
     int nHeight = m_node.chainman->ActiveChain().Height();
-    // Create an actual 209999-long block chain (without valid blocks).
+    // Create an actual 209999-long block chain (without valid blocks), in the block index like real ones.
     while (m_node.chainman->ActiveChain().Tip()->nHeight < 209999) {
         CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
-        CBlockIndex* next = new CBlockIndex();
-        next->phashBlock = new uint256(InsecureRand256());
+        CBlockIndex* next = InsertBlockIndexForTest(m_node.chainman->BlockIndex(), InsecureRand256());
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
         next->pprev = prev;
         next->nHeight = prev->nHeight + 1;
@@ -471,8 +470,7 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
     // Extend to a 210000-long block chain.
     while (m_node.chainman->ActiveChain().Tip()->nHeight < 210000) {
         CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
-        CBlockIndex* next = new CBlockIndex();
-        next->phashBlock = new uint256(InsecureRand256());
+        CBlockIndex* next = InsertBlockIndexForTest(m_node.chainman->BlockIndex(), InsecureRand256());
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
         next->pprev = prev;
         next->nHeight = prev->nHeight + 1;
@@ -507,8 +505,7 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
         CBlockIndex* del = m_node.chainman->ActiveChain().Tip();
         m_node.chainman->ActiveChain().SetTip(del->pprev);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(del->pprev->GetBlockHash());
-        delete del->phashBlock;
-        delete del;
+        EraseBlockIndexForTest(m_node.chainman->BlockIndex(), del->GetBlockHash());
     }
 
     // non-final txs in mempool
@@ -660,7 +657,7 @@ BOOST_AUTO_TEST_CASE(the_options_read_the_next_block_from_the_tip)
     BOOST_CHECK(options.pindexPrev == tip);
     BOOST_CHECK_EQUAL(options.nHeight, tip->nHeight + 1);
     BOOST_CHECK_EQUAL(options.nLockTimeCutoff, tip->GetMedianTimePast());
-    BOOST_CHECK_EQUAL(options.nBlockMaxSigops, m_node.chainman->RulesAfter(*tip).MaxBlockSigops());
+    BOOST_CHECK_EQUAL(options.nBlockMaxSigops, m_node.chainman->RulesToVerifyBlock(tip->GetBlockHash())->MaxBlockSigops());
     // Between the floor and the limit, -blockmaxsize is kept as it is.
     BOOST_CHECK_EQUAL(options.nBlockMaxSize, size_t{50000});
 }
@@ -670,7 +667,7 @@ BOOST_AUTO_TEST_CASE(the_options_keep_the_block_size_within_the_limits)
     size_t limit;
     {
         LOCK(cs_main);
-        limit = m_node.chainman->RulesAfter(*m_node.chainman->ActiveChain().Tip()).MaxBlockSize();
+        limit = m_node.chainman->RulesToVerifyBlock(m_node.chainman->ActiveChain().Tip()->GetBlockHash())->MaxBlockSize();
     }
     // Below the floor of 1000 bytes, and above the limit less 1000 bytes for the coinbase.
     BOOST_CHECK_EQUAL(OptionsWithMaxSize("500").nBlockMaxSize, size_t{1000});

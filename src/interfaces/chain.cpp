@@ -27,7 +27,7 @@
 #include <utilmemory.h>
 #include <validation.h>
 #include <validationinterface.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 
 namespace interfaces {
 namespace {
@@ -324,13 +324,13 @@ public:
 
     uint32_t getMaxBlockSize() override
     {
-        return Chainman().XFieldHistory().GetCurrentMaxBlockSize();
+        return Chainman().XFieldIndex().GetCurrentMaxBlockSize();
     }
 
     CPubKey getAggregatePubkey() override
     {
         XFieldAggPubKey aggpubkey;
-        Chainman().XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkey);
+        Chainman().XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkey);
         return aggpubkey.getPubKey();
     }
 

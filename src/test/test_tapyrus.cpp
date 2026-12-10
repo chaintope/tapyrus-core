@@ -30,7 +30,7 @@
 #include <rpc/register.h>
 #include <script/sigcache.h>
 #include <signalsmanager.h>
-#include <xfieldhistory.h>
+#include <xfieldindex.h>
 #include <util.h>
 #include <cachesettings.h>
 
@@ -65,7 +65,6 @@ std::ostream& operator<<(std::ostream& os, const uint256& num)
     return os;
 }
 
-CXFieldHistory* BasicTestingSetup::pxFieldHistory = nullptr;
 
 // Tracks whether this fixture has an outstanding ECC_Start() to match. A
 // prior test's fixture can die via an assert-triggered SIGABRT anywhere in
@@ -106,8 +105,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName)
         noui_connect();
         m_node.policy = std::make_unique<const PolicySettings>(m_args);
         g_policy_settings = m_node.policy.get();
-        chainman.InitXFieldHistory();
-        pxFieldHistory = &chainman.XFieldHistory();
+        chainman.InitXFieldIndex();
         chainman.InitOptions(ChainstateOptionsOverride::TestOptions({}));
         chainman.InitBlockFileManager(TestOptionsBuilder::BlockFiles(m_args, Params().PruneAfterHeight()));
         m_node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
@@ -136,7 +134,6 @@ BasicTestingSetup::~BasicTestingSetup()
         m_node.chainman->IssuedColorIds() = CIssuedColorIds();
     }
     m_node.chainman.reset();
-    pxFieldHistory = nullptr;
     fs::remove_all(m_path_root);
     ECC_Stop();
     g_ecc_started = false;
@@ -199,7 +196,7 @@ ChainstateOptionsOverride::~ChainstateOptionsOverride()
 
 uint32_t BasicTestingSetup::MaxBlockSize() const
 {
-    return m_node.chainman->RulesLatest().MaxBlockSize();
+    return m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize();
 }
 
 fs::path BasicTestingSetup::SetDataDir(const std::string& name)
@@ -287,6 +284,19 @@ TestingSetup::~TestingSetup()
         TearDown();
 }
 
+CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
+{
+    return block_index.InsertBlockIndex(hash);
+}
+
+void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
+{
+    const auto it{block_index.m_entries.find(hash)};
+    if (it == block_index.m_entries.end()) return;
+    delete it->second;
+    block_index.m_entries.erase(it);
+}
+
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof)
 {
     CKey privKey;
@@ -340,7 +350,7 @@ TestChainSetup::CreateAndProcessBlock(const std::vector<CMutableTransaction>& tx
         IncrementExtraNonce(&block, m_node.chainman->ActiveChain().Tip(), extraNonce);
     }
     XFieldAggPubKey aggpubkeyChange;
-    m_node.chainman->XFieldHistory().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
+    m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);
     CPubKey aggpubkey(aggpubkeyChange.getPubKey());
     std::vector<unsigned char> blockProof;
     createSignedBlockProof(pblocktemplate->block, blockProof);

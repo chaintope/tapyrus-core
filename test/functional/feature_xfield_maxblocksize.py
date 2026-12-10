@@ -20,7 +20,9 @@ Simulate Blockchain Reorg  - After the last federation block and Before the last
 
 Test the output of RPC Getblockchaininfo before reorg and after reorg. Verify block aggpubkey and maxblock size changes against block height
 
-Restart the node with -reindex, -reindex-chainstate, -reloadxfield and -loadblock options. This triggers a full rewind of block index. Verify that the tip reaches B51 at the end.
+Restart the node with -reindex, -reindex-chainstate and -loadblock options, and without options. This triggers a full rewind of block index. Verify that the tip reaches B51 at the end.
+
+Then, on node0 alone (#523): with the max block size lowered to 0.5MB, B58 raises it to 1MB and is sent as a header only; a 0.9MB block on it is stored, and both connect when B58's block arrives. B60 lowers it to 0.5MB again as a header only; a 0.9MB block on it is rejected, while a small one is stored and connects with B60's block.
 """
 import time
 import shutil, os
@@ -33,7 +35,7 @@ from test_framework.timeout_config import TAPYRUSD_MIN_TIMEOUT, TAPYRUSD_REORG_T
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, bytes_to_hex_str, hex_str_to_bytes, NetworkDirName, connect_nodes, assert_raises_rpc_error, wait_until, Node3SyncStallDetector
 from test_framework.script import CScript, OP_CHECKSIG, OP_TRUE, SignatureHash, SIGHASH_ALL, MAX_SCRIPT_SIZE
-from test_framework.messages import CTransaction, MAX_BLOCK_BASE_SIZE, CTxOut, CTxIn, COutPoint, uint256_from_str, ser_compact_size, msg_headers, CBlockHeader
+from test_framework.messages import CTransaction, MAX_BLOCK_BASE_SIZE, CTxOut, CTxIn, COutPoint, uint256_from_str, ser_compact_size, msg_block, msg_headers, CBlockHeader
 
 MAX_BLOCK_SIGOPS = int((100000 - 1000) / 50)
 
@@ -566,7 +568,7 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
         self.stop_node(0)
         self.stop_node(1)
 
-       # copy blocks directorry to other nodes to test -loadblock, -reindex and -reloadxfield
+       # copy blocks directorry to other nodes to test -loadblock and -reindex
         shutil.copyfile(os.path.join(self.nodes[0].datadir, NetworkDirName(), 'blocks', 'blk00000.dat'), os.path.join(self.nodes[0].datadir, 'blk00000.dat'))
         os.mkdir(os.path.join(self.nodes[1].datadir, 'blocks'))
         shutil.copyfile(os.path.join(self.nodes[0].datadir, NetworkDirName(), 'blocks', 'blk00000.dat'), os.path.join(self.nodes[1].datadir, 'blocks', 'blk00000.dat'))
@@ -596,8 +598,8 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
         assert_equal(blockchaininfo["aggregatePubkeys"], expectedAggPubKeys)
 
         self.stop_node(0)
-        self.log.info("Starting node0 with '-reloadxfield'")
-        self.start_node(0, ["-reloadxfield"], timeout=TAPYRUSD_REORG_TIMEOUT)
+        self.log.info("Restarting node0, which rebuilds its xfield index from the headers")
+        self.start_node(0, timeout=TAPYRUSD_REORG_TIMEOUT)
         self.reconnect_p2p(self.nodes[0])
         wait_until(lambda: self.nodes[0].getblockcount() >= 51, timeout=TAPYRUSD_REORG_TIMEOUT)
         blockchaininfo = self.nodes[0].getblockchaininfo()
@@ -630,6 +632,89 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
             assert_equal(blockchaininfo["aggregatePubkeys"], expectedAggPubKeys)
             assert_equal(blockchaininfo["maxBlockSizes"], expectedblockheights)
             assert_equal(blockchaininfo["blocks"], 51)
+
+        self.log.info("Blocks after a max block size change, before it connects (#523)")
+        self.stop_node(1)
+        self.stop_node(2)
+        self.stop_node(3)
+        self.reconnect_p2p(node)
+        self.tip = node.getbestblockhash()
+        self.unspent = self.unspent + generate_blocks(5, node, self.coinbase_pubkey, self.aggprivkey[1])
+        self.tip = node.getbestblockhash()
+        self.block_time = node.getblockheader(self.tip)["time"]
+        spend = self.unspent[-5:]
+
+        #B57 -- lower the max block size to 0.5MB -- connected
+        self.block_time += 1
+        lowered = self.new_block(57, spend=spend[0])
+        lowered.xfieldType = 2
+        lowered.xfield = int(MAX_BLOCK_BASE_SIZE/2)
+        lowered.solve(self.aggprivkey[1])
+        node.p2p.send_blocks_and_test([lowered], node, success=True)
+        self.tip = lowered.hash
+
+        #B58 -- raise it to 1MB -- sent as a header only for now
+        self.block_time += 1
+        raised = self.new_block(58, spend=spend[1])
+        raised.xfieldType = 2
+        raised.xfield = MAX_BLOCK_BASE_SIZE
+        raised.solve(self.aggprivkey[1])
+        node.p2p.send_message(msg_headers([CBlockHeader(raised)]))
+        node.p2p.sync_with_ping()
+        assert_equal(node.getblockheader(raised.hash)["hash"], raised.hash)
+
+        #B59 -- a block of 0.9MB on B58: over the connected 0.5MB limit, within B58's 1MB -- stored
+        self.tip = raised.hash
+        self.block_time += 1
+        big = self.new_block(59, spend=spend[2])
+        big = self.expand_block(big, int(MAX_BLOCK_BASE_SIZE * 9 / 10))
+        big.solve(self.aggprivkey[1])
+        node.p2p.send_message(msg_block(big))
+        node.p2p.sync_with_ping()
+        assert_equal(node.getblock(big.hash)["hash"], big.hash)
+        assert_equal(node.getbestblockhash(), lowered.hash)
+
+        # B58's block connects both.
+        node.p2p.send_message(msg_block(raised))
+        wait_until(lambda: node.getbestblockhash() == big.hash, timeout=TAPYRUSD_MIN_TIMEOUT)
+        self.tip = big.hash
+
+        #B60 -- lower the max block size to 0.5MB again -- a header only
+        self.block_time += 1
+        lowered_again = self.new_block(60, spend=spend[3])
+        lowered_again.xfieldType = 2
+        lowered_again.xfield = int(MAX_BLOCK_BASE_SIZE/2)
+        lowered_again.solve(self.aggprivkey[1])
+        node.p2p.send_message(msg_headers([CBlockHeader(lowered_again)]))
+        node.p2p.sync_with_ping()
+
+        #B -- a block of 0.9MB on B60 -- its block is rejected: over B60's limit
+        self.tip = lowered_again.hash
+        self.block_time += 1
+        too_big = self.new_block(61, spend=spend[4])
+        too_big = self.expand_block(too_big, int(MAX_BLOCK_BASE_SIZE * 9 / 10))
+        too_big.solve(self.aggprivkey[1])
+        node.p2p.send_blocks_and_test([too_big], node, success=False, request_block=False)
+        # Only its header is kept; the block is not stored.
+        too_big_tip = [t for t in node.getchaintips() if t["hash"] == too_big.hash]
+        assert_equal(too_big_tip, [{"height": 61, "hash": too_big.hash, "branchlen": 2, "status": "headers-only"}])
+
+        #B61 -- a small block on B60 -- stored, and connects with B60's block
+        self.reconnect_p2p(node)
+        self.block_time += 1
+        small = self.new_block(61)
+        small.solve(self.aggprivkey[1])
+        node.p2p.send_message(msg_block(small))
+        node.p2p.sync_with_ping()
+        assert_equal(node.getblock(small.hash)["hash"], small.hash)
+        node.p2p.send_message(msg_block(lowered_again))
+        wait_until(lambda: node.getbestblockhash() == small.hash, timeout=TAPYRUSD_MIN_TIMEOUT)
+
+        assert_equal(node.getblockchaininfo()["maxBlockSizes"], expectedblockheights + [
+            { '500000' : 58},
+            { '1000000' : 59},
+            { '500000' : 61},
+        ])
 
     def connectNodeAndCheck(self, n, expectedAggPubKeys, expectedblockheights):
         #this function tests HEADERS message processing in node 'n'

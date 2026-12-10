@@ -6,7 +6,7 @@
 #include <partiallydownloadedblock.h>
 
 #include <checkblock.h>
-#include <heightderivedconsensusrules.h>
+#include <blockverificationrules.h>
 
 #include <chainstatemanager.h>
 #include <consensusconstants.h>
@@ -151,7 +151,7 @@ bool PartiallyDownloadedBlock::IsTxAvailable(size_t index) const {
     return txn_available[index] != nullptr;
 }
 
-ReadStatus PartiallyDownloadedBlock::FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, const HeightDerivedConsensusRules& consensusAtHeight) {
+ReadStatus PartiallyDownloadedBlock::FillBlock(CBlock& block, const std::vector<CTransactionRef>& vtx_missing, const BlockVerificationRules& consensusAtHeight) {
     if (header.IsNull()) return READ_STATUS_INVALID;
 
     uint256 hash = header.GetHash();
