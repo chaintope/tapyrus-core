@@ -53,6 +53,9 @@ public:
     //! Waits for the delivery or task in progress to finish, so the wallet is not used once it returns.
     void Unregister(CWallet& wallet) override;
 
+    //! Delivers txs as if each had just entered the mempool.
+    void ReplayMempoolTransactions(const std::vector<CTransactionRef>& txs);
+
     //! Rebroadcasts the registered wallets' unconfirmed transactions; scheduled on the wallet thread.
     void ResendWalletTransactions();
 
@@ -60,6 +63,8 @@ public:
     void ScheduleEvery(std::function<void()> task, std::chrono::milliseconds interval);
     //! Drops the periodic tasks, waiting for one in progress to finish; events are still delivered.
     void CancelTasks();
+    //! Drops the periodic tasks without waiting; safe on any thread.
+    void InterruptTasks();
 
     //! Returns at once on the wallet thread, which cannot wait for itself.
     void Sync() override;

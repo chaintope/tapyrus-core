@@ -193,86 +193,51 @@ BOOST_AUTO_TEST_CASE(blockindex_raisevalidity_edge_cases)
 }
 
 /**
- * Test CBlockIndex GetBlockPos and GetUndoPos edge cases
+ * Test CBlockIndex GetBlockPos and GetUndoPos
  *
- * Tests the methods that retrieve disk positions for block data and undo data.
- * Tests various combinations of status flags and disk positions.
+ * The positions say whether the data is stored, without the status flags, so
+ * they can be read without cs_main. A position of 0 means "not stored".
  */
 BOOST_AUTO_TEST_CASE(blockindex_disk_pos_edge_cases)
 {
     CBlockIndex index;
 
-    // Case 1: No data available - should return null positions
-    index.nStatus = BLOCK_VALID_HEADER;
-    index.nFile = 5;
-    index.nDataPos = 1000;
-    index.nUndoPos = 2000;
+    // Nothing stored.
+    BOOST_CHECK(index.GetBlockPos().IsNull());
+    BOOST_CHECK(index.GetUndoPos().IsNull());
 
-    CDiskBlockPos blockPos = index.GetBlockPos();
-    BOOST_CHECK(blockPos.IsNull());
+    // The block's data stored, no undo data yet.
+    SetBlockStorageForTest(index, int32_t{10}, uint64_t{5000}, uint64_t{0});
+    BOOST_CHECK(index.GetBlockPos() == CDiskBlockPos(10, 5000));
+    BOOST_CHECK(index.GetUndoPos().IsNull());
 
-    CDiskBlockPos undoPos = index.GetUndoPos();
-    BOOST_CHECK(undoPos.IsNull());
+    // Both stored, in the same file number.
+    SetBlockStorageForTest(index, int32_t{15}, uint64_t{10000}, uint64_t{15000});
+    BOOST_CHECK(index.GetBlockPos() == CDiskBlockPos(15, 10000));
+    BOOST_CHECK(index.GetUndoPos() == CDiskBlockPos(15, 15000));
 
-    // Case 2: BLOCK_HAVE_DATA flag set - GetBlockPos should return position
-    index.nStatus = BLOCK_VALID_TRANSACTIONS | BLOCK_HAVE_DATA;
-    index.nFile = 10;
-    index.nDataPos = 5000;
+    // A copy, as CDiskBlockIndex makes, keeps them.
+    const CBlockIndex copy{index};
+    BOOST_CHECK(copy.GetBlockPos() == CDiskBlockPos(15, 10000));
+    BOOST_CHECK(copy.GetUndoPos() == CDiskBlockPos(15, 15000));
+}
 
-    blockPos = index.GetBlockPos();
-    BOOST_CHECK(!blockPos.IsNull());
-    BOOST_CHECK_EQUAL(blockPos.nFile, 10);
-    BOOST_CHECK_EQUAL(blockPos.nPos, 5000);
+BOOST_AUTO_TEST_CASE(blockindex_disk_pos_ignores_the_status_flags)
+{
+    CBlockIndex index;
 
-    // Undo still not available
-    undoPos = index.GetUndoPos();
-    BOOST_CHECK(undoPos.IsNull());
-
-    // Case 3: BLOCK_HAVE_UNDO flag set - GetUndoPos should return position
-    index.nStatus = BLOCK_VALID_CHAIN | BLOCK_HAVE_UNDO;
-    index.nFile = 12;
-    index.nUndoPos = 8000;
-
-    undoPos = index.GetUndoPos();
-    BOOST_CHECK(!undoPos.IsNull());
-    BOOST_CHECK_EQUAL(undoPos.nFile, 12);
-    BOOST_CHECK_EQUAL(undoPos.nPos, 8000);
-
-    // Block data not available in this case
-    blockPos = index.GetBlockPos();
-    BOOST_CHECK(blockPos.IsNull());
-
-    // Case 4: Both flags set - both positions available
+    // The flags alone store nothing.
     index.nStatus = BLOCK_VALID_SCRIPTS | BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO;
-    index.nFile = 15;
-    index.nDataPos = 10000;
-    index.nUndoPos = 15000;
+    BOOST_CHECK(index.GetBlockPos().IsNull());
+    BOOST_CHECK(index.GetUndoPos().IsNull());
 
-    blockPos = index.GetBlockPos();
-    BOOST_CHECK(!blockPos.IsNull());
-    BOOST_CHECK_EQUAL(blockPos.nFile, 15);
-    BOOST_CHECK_EQUAL(blockPos.nPos, 10000);
-
-    undoPos = index.GetUndoPos();
-    BOOST_CHECK(!undoPos.IsNull());
-    BOOST_CHECK_EQUAL(undoPos.nFile, 15);
-    BOOST_CHECK_EQUAL(undoPos.nPos, 15000);
-
-    // Case 5: Edge case - file position 0
-    index.nFile = 0;
-    index.nDataPos = 0;
-    index.nUndoPos = 0;
-    index.nStatus = BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO;
-
-    blockPos = index.GetBlockPos();
-    BOOST_CHECK(!blockPos.IsNull());
-    BOOST_CHECK_EQUAL(blockPos.nFile, 0);
-    BOOST_CHECK_EQUAL(blockPos.nPos, 0);
-
-    undoPos = index.GetUndoPos();
-    BOOST_CHECK(!undoPos.IsNull());
-    BOOST_CHECK_EQUAL(undoPos.nFile, 0);
-    BOOST_CHECK_EQUAL(undoPos.nPos, 0);
+    // A cleared position reads as not stored, whatever its file number.
+    SetBlockStorageForTest(index, int32_t{0}, uint64_t{0}, uint64_t{0});
+    BOOST_CHECK(index.GetBlockPos().IsNull());
+    BOOST_CHECK(index.GetUndoPos().IsNull());
+    SetBlockStorageForTest(index, int32_t{7}, uint64_t{0}, uint64_t{0});
+    BOOST_CHECK(index.GetBlockPos().IsNull());
+    BOOST_CHECK(index.GetUndoPos().IsNull());
 }
 
 /**
@@ -911,9 +876,8 @@ BOOST_AUTO_TEST_CASE(blockindex_initialization)
     BOOST_CHECK(index1.pprev == nullptr);
     BOOST_CHECK(index1.pskip == nullptr);
     BOOST_CHECK_EQUAL(index1.nHeight, 0);
-    BOOST_CHECK_EQUAL(index1.nFile, 0);
-    BOOST_CHECK_EQUAL(index1.nDataPos, 0);
-    BOOST_CHECK_EQUAL(index1.nUndoPos, 0);
+    BOOST_CHECK(index1.GetBlockPos().IsNull());
+    BOOST_CHECK(index1.GetUndoPos().IsNull());
     BOOST_CHECK_EQUAL(index1.nTx, 0);
     BOOST_CHECK_EQUAL(index1.nChainTx, 0);
     BOOST_CHECK_EQUAL(index1.nStatus, 0);
@@ -1720,15 +1684,12 @@ BOOST_AUTO_TEST_CASE(file_positions_above_4gib)
 
     CBlockIndex index;
     index.nStatus = BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO;
-    index.nFile = 3;
-    index.nDataPos = nAbove4GiB;
-    index.nUndoPos = nAbove4GiB + 2;
+    SetBlockStorageForTest(index, int32_t{3}, nAbove4GiB, nAbove4GiB + 2);
     CDataStream ssIndex(SER_DISK, CLIENT_VERSION);
     ssIndex << CDiskBlockIndex(&index);
     CDiskBlockIndex indexRead;
     ssIndex >> indexRead;
-    BOOST_CHECK_EQUAL(indexRead.nDataPos, nAbove4GiB);
-    BOOST_CHECK_EQUAL(indexRead.nUndoPos, nAbove4GiB + 2);
+    BOOST_CHECK(indexRead.GetBlockPos() == CDiskBlockPos(3, nAbove4GiB));
     BOOST_CHECK(indexRead.GetUndoPos() == CDiskBlockPos(3, nAbove4GiB + 2));
 }
 

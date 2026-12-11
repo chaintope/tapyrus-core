@@ -7,13 +7,14 @@
 
 #include <blockimporter.h>
 #include <cachesettings.h>
+#include <shutdownlistener.h>
 
 #include <cstdint>
 #include <memory>
 #include <thread>
 
+class ChainNotifications;
 class ChainstateManager;
-class IndexNotifications;
 class TxIndex;
 
 /**
@@ -21,7 +22,7 @@ class TxIndex;
  * import, which runs on its own thread. NodeContext owns it after the
  * ChainstateManager they read, and releases it before.
  */
-class ChainServicesManager
+class ChainServicesManager : public ShutdownListener
 {
 public:
     struct Options {
@@ -42,7 +43,7 @@ public:
     };
 
     //! Opens the transaction index the options ask for, wiped when the chain is reindexing.
-    ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, IndexNotifications& notifications);
+    ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications);
     ~ChainServicesManager();
     ChainServicesManager(const ChainServicesManager&) = delete;
     ChainServicesManager& operator=(const ChainServicesManager&) = delete;
@@ -50,16 +51,21 @@ public:
     //! Null without -txindex.
     TxIndex* GetTxIndex() const { return m_txindex.get(); }
 
-    //! Starts the transaction index syncing, and the block import on its own thread.
+    //! Starts the block import on its own thread; the transaction index starts syncing once the import has finished.
     void Start();
-    //! Asks the transaction index to stop syncing; the import stops on the shutdown request.
+    //! Asks the transaction index to stop syncing; the import stops once the node's status says a shutdown is requested.
     void Interrupt();
-    //! Stops the transaction index and waits for the import thread.
-    void Stop();
+    //! The shutdown broadcast interrupts them.
+    void OnShutdownRequested(const ShutdownCause& cause) override { Interrupt(); }
+    //! Waits for the import thread, then for the transaction index, which saves its position.
+    void Wait();
     //! Whether the import has loaded the saved mempool, or skipped it, so it may be saved.
     bool IsMempoolLoaded() const { return m_importer.IsMempoolLoaded(); }
 
 private:
+    //! The import thread: imports the blocks, then starts the index when the node goes on.
+    void ImportAndStartIndex();
+
     std::unique_ptr<TxIndex> m_txindex;
     BlockImporter m_importer;
     std::thread m_import_thread;

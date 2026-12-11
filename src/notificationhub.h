@@ -8,18 +8,24 @@
 #define TAPYRUS_NOTIFICATIONHUB_H
 
 #include <notifications.h>
+#include <shutdownlistener.h>
 #include <sync.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
+
+class NodeShutdownRequestManager;
+class ShutdownStatus;
 
 /**
  * What the components in this process publish to. It keeps the current message
  * of each warning for the GUI and RPC to read, and passes every publish on to
- * its subscribers, in the order they subscribed. NodeContext owns it; init
- * subscribes the error dialog and the shutdown.
+ * its subscribers, in the order they subscribed. NodeContext owns it and posts
+ * its shutdown requests to its NodeShutdownRequestManager; init subscribes the error dialog.
  */
 class NotificationHub : public Notifications
 {
@@ -37,9 +43,13 @@ public:
 
     void Subscribe(Notifications& subscriber);
     void Unsubscribe(Notifications& subscriber);
+    //! Where the shutdown requests go; null in tests that only check what is published.
+    void SetShutdownRequests(NodeShutdownRequestManager* requests) { m_shutdown_requests = requests; }
 
     /** Records the fatal error as a warning and logs it. */
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
+    /** Posts a user request to the shutdown requests, then passes it on to the subscribers. */
+    void ReportShutdownRequested() override;
     /** Sets the clock warning, telling the user how to fix their clock. */
     void ReportClockOutOfSync(std::chrono::minutes threshold) override;
     void ReportClockInSync() override;
@@ -51,6 +61,8 @@ public:
     void ReportStopHeightReached(int height) override;
     /** Shows the upgrade's progress in the GUI. */
     void ReportUpgradeProgress(int percent) override;
+    /** Records the tip, wakes the waiter below, then passes it on to the subscribers. */
+    void ReportBlockTip(const CBlockIndex& tip) override;
     /** Each of the four below shows its warning to the user as a start-up warning. */
     void ReportFeeSettingHigh(WalletFeeSetting setting) override;
     void ReportWalletFileSalvaged(const std::string& wallet_file, const std::string& backup_file, const std::string& wallet_dir) override;
@@ -70,6 +82,10 @@ public:
     /** What the log and the warnings say about the fatal error. */
     static std::string FatalErrorMessage(FatalErrorReason reason, const std::string& detail);
 
+    /** Waits until the chain has a tip, true, or a shutdown is requested, false: a fresh chain has one
+     *  once the block import connects the genesis block. */
+    bool WaitForTip(const ShutdownStatus& status);
+
 private:
     //! What a warning is about; each has at most one current message.
     enum class WarningId {
@@ -86,12 +102,24 @@ private:
     void AlertNotify(const std::string& message) const;
     //! Taken out of the lock before calling them, so a subscriber may publish in turn.
     std::vector<Notifications*> Subscribers() const;
+    //! Posts cause to the shutdown requests, if there are any.
+    void PostShutdown(const ShutdownCause& cause);
 
     Options m_options;
     mutable Mutex cs_warnings;
     //! The current message of each warning, in increasing statusbar priority.
     std::map<WarningId, std::string> m_messages GUARDED_BY(cs_warnings);
     std::vector<Notifications*> m_subscribers GUARDED_BY(cs_warnings);
+    NodeShutdownRequestManager* m_shutdown_requests{nullptr};
+
+    //! Waits until the predicate holds or a shutdown is requested; false for the latter.
+    template <typename Predicate>
+    bool WaitForChain(const ShutdownStatus& status, Predicate ready);
+
+    //! What start-up waits on: the chain's tip.
+    std::mutex m_chain_mutex;
+    std::condition_variable m_chain_cv;
+    const CBlockIndex* m_tip{nullptr};
 };
 
 /** Shows a fatal error to the user. */
@@ -100,15 +128,6 @@ class FatalErrorDialog : public Notifications
 public:
     static FatalErrorDialog& Instance();
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
-};
-
-/** Shuts the node down on a fatal error and at the stop height. */
-class NodeShutdown : public Notifications
-{
-public:
-    static NodeShutdown& Instance();
-    void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
-    void ReportStopHeightReached(int height) override;
 };
 
 #endif // TAPYRUS_NOTIFICATIONHUB_H

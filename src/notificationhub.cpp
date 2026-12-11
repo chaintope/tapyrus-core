@@ -7,7 +7,8 @@
 #include <notificationhub.h>
 
 #include <clientversion.h>
-#include <shutdown.h>
+#include <nodeshutdownrequestmanager.h>
+#include <shutdownstatus.h>
 #include <sync.h>
 #include <ui_interface.h>
 #include <util.h>
@@ -86,6 +87,18 @@ void NotificationHub::ReportFatalError(FatalErrorReason reason, const std::strin
     Store(WarningId::FATAL_ERROR, message);
     LogPrintf("*** %s\n", message);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportFatalError(reason, detail);
+    PostShutdown(ShutdownCause{ShutdownCause::Kind::FATAL_ERROR, reason});
+}
+
+void NotificationHub::PostShutdown(const ShutdownCause& cause)
+{
+    if (m_shutdown_requests) m_shutdown_requests->Post(cause);
+}
+
+void NotificationHub::ReportShutdownRequested()
+{
+    PostShutdown(ShutdownCause{ShutdownCause::Kind::USER_REQUEST, std::nullopt});
+    for (Notifications* subscriber : Subscribers()) subscriber->ReportShutdownRequested();
 }
 
 void NotificationHub::ReportClockOutOfSync(std::chrono::minutes threshold)
@@ -135,6 +148,7 @@ void NotificationHub::ReportStopHeightReached(int height)
 {
     LogPrintf("Stopping at height %d as -stopatheight asks\n", height);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportStopHeightReached(height);
+    PostShutdown(ShutdownCause{ShutdownCause::Kind::STOP_HEIGHT, std::nullopt});
 }
 
 void NotificationHub::ReportFeeSettingHigh(WalletFeeSetting setting)
@@ -170,6 +184,33 @@ void NotificationHub::ReportTransactionChanged(const std::string& wallet_name, c
         t.detach(); // thread runs free
     }
     for (Notifications* subscriber : Subscribers()) subscriber->ReportTransactionChanged(wallet_name, txid);
+}
+
+void NotificationHub::ReportBlockTip(const CBlockIndex& tip)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_chain_mutex);
+        m_tip = &tip;
+    }
+    m_chain_cv.notify_all();
+    for (Notifications* subscriber : Subscribers()) subscriber->ReportBlockTip(tip);
+}
+
+template <typename Predicate>
+bool NotificationHub::WaitForChain(const ShutdownStatus& status, Predicate ready)
+{
+    std::unique_lock<std::mutex> lock(m_chain_mutex);
+    // A signal handler only sets the status, so it is checked between short waits.
+    while (!ready()) {
+        if (status.IsShutdownRequested()) return false;
+        m_chain_cv.wait_for(lock, std::chrono::milliseconds{100});
+    }
+    return true;
+}
+
+bool NotificationHub::WaitForTip(const ShutdownStatus& status)
+{
+    return WaitForChain(status, [this] { return m_tip != nullptr; });
 }
 
 void NotificationHub::ReportUpgradeProgress(int percent)
@@ -227,6 +268,7 @@ std::string NotificationHub::FatalErrorMessage(FatalErrorReason reason, const st
     case FatalErrorReason::BLOCK_READ_FAILED: return "Failed to read block";
     case FatalErrorReason::SYSTEM_ERROR: return "System error: " + detail;
     case FatalErrorReason::FLUSH_SYSTEM_ERROR: return "System error while flushing: " + detail;
+    case FatalErrorReason::BEST_CHAIN_CONNECT_FAILED: return "Failed to connect the best chain: " + detail;
     case FatalErrorReason::INDEX_BLOCK_READ_FAILED: return "Failed to read block " + detail + " from disk";
     case FatalErrorReason::INDEX_BLOCK_WRITE_FAILED: return "Failed to write block " + detail + " to index database";
     case FatalErrorReason::INDEX_FIRST_BLOCK_NOT_GENESIS: return "First block connected is not the genesis block (height=" + detail + ")";
@@ -254,18 +296,3 @@ void FatalErrorDialog::ReportFatalError(FatalErrorReason reason, const std::stri
     uiInterface.ThreadSafeMessageBox(message, "", CClientUIInterface::MSG_ERROR);
 }
 
-NodeShutdown& NodeShutdown::Instance()
-{
-    static NodeShutdown instance;
-    return instance;
-}
-
-void NodeShutdown::ReportFatalError(FatalErrorReason reason, const std::string& detail)
-{
-    StartShutdown();
-}
-
-void NodeShutdown::ReportStopHeightReached(int height)
-{
-    StartShutdown();
-}

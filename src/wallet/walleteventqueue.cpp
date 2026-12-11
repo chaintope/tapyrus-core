@@ -107,6 +107,15 @@ void WalletEventQueue::CancelTasks()
     m_cond.wait(lock, [this] { return !m_task_running; });
 }
 
+void WalletEventQueue::InterruptTasks()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_tasks.clear();
+    }
+    m_cond.notify_all();
+}
+
 void WalletEventQueue::Sync()
 {
     AssertLockNotHeld(cs_main);
@@ -193,6 +202,11 @@ void WalletEventQueue::ThreadMain()
 void WalletEventQueue::UpdatedBlockTip(const CBlockIndex* pindexNew, const CBlockIndex* pindexFork, bool fInitialDownload)
 {
     Add([pindexNew, pindexFork, fInitialDownload](CWallet& wallet) { wallet.UpdatedBlockTip(pindexNew, pindexFork, fInitialDownload); }, false);
+}
+
+void WalletEventQueue::ReplayMempoolTransactions(const std::vector<CTransactionRef>& txs)
+{
+    for (const CTransactionRef& tx : txs) TransactionAddedToMempool(tx);
 }
 
 void WalletEventQueue::TransactionAddedToMempool(const CTransactionRef& ptx)

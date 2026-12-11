@@ -19,7 +19,7 @@
 #include <policy/policy.h>
 #include <policy/policyconstants.h>
 #include <precomputedcolordata.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <trace.h>
 #include <transactioncolorchecker.h>
 #include <txmempool.h>
@@ -1119,11 +1119,12 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
 
                 // Always notify the UI if a new block tip was connected
                 uiInterface.NotifyBlockTip(fInitialDownload, pindexNewTip, m_chainman.Progress().Guess(pindexNewTip));
+                m_chainman.Notifications().ReportBlockTip(*pindexNewTip);
             }
         }
         // When we reach this point, we switched to a new tip (stored in pindexNewTip).
 
-        if (nStopAtHeight && pindexNewTip && pindexNewTip->nHeight >= nStopAtHeight && !ShutdownRequested()) {
+        if (nStopAtHeight && pindexNewTip && pindexNewTip->nHeight >= nStopAtHeight && !m_chainman.GetShutdownStatus().IsShutdownRequested()) {
             m_chainman.Notifications().ReportStopHeightReached(nStopAtHeight);
         }
 
@@ -1131,7 +1132,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
         // never shutdown before connecting the genesis block during LoadChainTip(). Previously this
         // caused an assert() failure during shutdown in such cases as the UTXO DB flushing checks
         // that the best block hash is non-null.
-        if (ShutdownRequested())
+        if (m_chainman.GetShutdownStatus().IsShutdownRequested())
             break;
     } while (pindexNewTip != pindexMostWork);
     CheckBlockIndex();
@@ -1205,6 +1206,8 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
     // Only notify about a new block tip if the active chain was modified.
     if (pindex_was_in_chain) {
         uiInterface.NotifyBlockTip(IsInitialBlockDownload(), pindex->pprev, m_chainman.Progress().Guess(pindex->pprev));
+        // Invalidating genesis itself leaves no tip to report.
+        if (pindex->pprev) m_chainman.Notifications().ReportBlockTip(*pindex->pprev);
     }
     return true;
 }
@@ -1256,9 +1259,7 @@ void Chainstate::ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pin
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     pindexNew->nTx = block.vtx.size();
     pindexNew->nChainTx = 0;
-    pindexNew->nFile = pos.nFile;
-    pindexNew->nDataPos = pos.nPos;
-    pindexNew->nUndoPos = 0;
+    m_chainman.GetBlockFileManager().RecordBlockPos(*pindexNew, pos);
     pindexNew->nStatus |= BLOCK_HAVE_DATA;
     pindexNew->RaiseValidity(BLOCK_VALID_TRANSACTIONS);
     blockIndex.MarkDirty(pindexNew);

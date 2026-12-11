@@ -25,9 +25,18 @@ CBlockIndex* BlockIndexMap::LookupBlockIndex(const uint256& hash) const
     return it == m_entries.end() ? nullptr : it->second;
 }
 
+// Reads the map without cs_main, which the analysis cannot see m_map_mutex stand in for.
+const CBlockIndex* BlockIndexMap::LookupBlockIndexShared(const uint256& hash) const NO_THREAD_SAFETY_ANALYSIS
+{
+    std::shared_lock<std::shared_mutex> lock(m_map_mutex);
+    BlockMap::const_iterator it = m_entries.find(hash);
+    return it == m_entries.end() ? nullptr : it->second;
+}
+
 CBlockIndex* BlockIndexMap::AddToBlockIndex(const CBlockHeader& block)
 {
     AssertLockHeld(cs_main);
+    std::unique_lock<std::shared_mutex> map_lock(m_map_mutex);
 
     // Check for duplicate
     uint256 hash = block.GetHash();
@@ -81,6 +90,8 @@ CBlockIndex* BlockIndexMap::InsertBlockIndex(const uint256& hash)
 
 bool BlockIndexMap::LoadBlockIndex(std::vector<CBlockIndex*>& vSortedByHeight)
 {
+    // Held while the entries are created and their heights, times and pointers set.
+    std::unique_lock<std::shared_mutex> map_lock(m_map_mutex);
     if (!m_db->LoadBlockIndexGuts([this](const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return this->InsertBlockIndex(hash); }))
         return false;
 
@@ -202,6 +213,7 @@ void BlockIndexMap::RestoreXFieldChanges(std::vector<const CBlockIndex*> indexes
 
 void BlockIndexMap::Unload()
 {
+    std::unique_lock<std::shared_mutex> map_lock(m_map_mutex);
     // Before the entries it points to are deleted.
     m_xfield_index.Clear();
     m_unlinked.clear();

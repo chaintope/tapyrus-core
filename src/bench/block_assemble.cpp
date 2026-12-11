@@ -8,6 +8,7 @@
 #include <chainparams.h>
 #include <cachesettings.h>
 #include <chainstatemanager.h>
+#include <shutdownstatus.h>
 #include <coinsviewcache.h>
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
@@ -94,14 +95,11 @@ static void AssembleBlock(benchmark::State& state)
     CBlockPolicyEstimator fee_estimator;
     CTxMemPool mempool{builder};
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
+    ShutdownStatus shutdown_status;
     SignalsManager signals_manager;
-    ChainstateManager chainman(builder, signals_manager.ValidationSignals());
-    chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
-    chainman.InitXFieldIndex();
-    chainman.SetNotifications(&notifications);
-    chainman.InitBlockFileManager(builder);
+    ChainstateManager chainman(builder, FederationParams(), ReadGenesisBlock(FederationParams().Paths().GenesisFile()), mempool,
+                               notifications, shutdown_status, signals_manager.ValidationSignals());
     BlockIndexMap& blockIndex = chainman.BlockIndex();
-    chainman.InitializeChainstate(mempool);
 
     const CKey privKey(DecodeSecret(SIGN_BLOCK_PRIVKEY));
     const CPubKey pubkey(privKey.GetPubKey());
@@ -109,11 +107,6 @@ static void AssembleBlock(benchmark::State& state)
     const CScript SCRIPT_PUB { CScript() << OP_DUP << OP_HASH160 << ToByteVector(keyId) << OP_EQUALVERIFY << OP_CHECKSIG};
     CBasicKeyStore tempKeystore;
     tempKeystore.AddKey(privKey);
-
-    {
-        LOCK(cs_main);
-        chainman.ValidationCaches().Resize(CacheSettings(builder).nValidationCacheBytes);
-    }
 
     signals_manager.Start();
     {

@@ -11,7 +11,7 @@
 #include <chainnotifications.h>
 #include <mempoolaccept.h>
 #include <policy/policy.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <trace.h>
 #include <validation.h>
 #include <xfieldindex.h>
@@ -79,7 +79,7 @@ bool Chainstate::LoadMempool()
             } else {
                 ++expired;
             }
-            if (ShutdownRequested())
+            if (m_chainman.GetShutdownStatus().IsShutdownRequested())
                 return false;
         }
         std::map<uint256, CAmount> mapDeltas;

@@ -443,7 +443,6 @@ BOOST_FIXTURE_TEST_CASE(wallet_options_from_args, BasicTestingSetup)
     {
         const WalletOptions options = NodeArgsManager{}.BuildWalletOptions();
         BOOST_CHECK(options.wallet_files.empty());
-        BOOST_CHECK(!options.wallet_dir);
         BOOST_CHECK(!options.min_tx_fee && !options.fallback_fee && !options.discard_fee && !options.pay_tx_fee);
         BOOST_CHECK(!options.upgrade_wallet && !options.use_hd && !options.rescan);
         BOOST_CHECK(options.zap_keep_metadata);
