@@ -322,6 +322,10 @@ class TestNode():
             except (FailedToStartError, JSONRPCException) as e:
                 self.log.debug('tapyrusd failed to start: %s', e)
                 self.running = False
+                # A start-up error must end in a clean exit, never a crash (a signal gives a negative status).
+                if self.process is not None and self.process.poll() is not None and self.process.returncode != 1:
+                    self._raise_assertion_error(
+                        'tapyrusd exited with status {} instead of 1 on a start-up error'.format(self.process.returncode))
                 if self.process is not None:
                     # The process may still be alive (e.g. slow start that timed out,
                     # or RPC timeout on getblockcount). Kill it and wait so it releases

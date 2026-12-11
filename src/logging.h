@@ -141,20 +141,13 @@ namespace BCLog {
         std::unordered_map<SourceLocation, Stats, SourceLocationHasher, SourceLocationEqual> m_source_locations;
         //! Whether any log locations are suppressed. Cached view on m_source_locations for performance reasons.
         std::atomic<bool> m_suppression_active{false};
-        LogRateLimiter(uint64_t max_bytes, std::chrono::seconds reset_window);
 
     public:
-        using SchedulerFunction = std::function<void(std::function<void()>, std::chrono::milliseconds)>;
         /**
-         * @param scheduler_func    Schedules the window reset: called once with the reset
-         *                          function and the reset_window interval.
          * @param max_bytes         Maximum number of bytes that can be logged for each source location.
-         * @param reset_window      Time window after which the stats are reset.
+         * @param reset_window      Time window after which the stats are reset; the main thread calls Reset() this often.
          */
-        static std::shared_ptr<LogRateLimiter> Create(
-            SchedulerFunction&& scheduler_func,
-            uint64_t max_bytes,
-            std::chrono::seconds reset_window);
+        LogRateLimiter(uint64_t max_bytes, std::chrono::seconds reset_window);
         //! Maximum number of bytes logged per location per window.
         const uint64_t m_max_bytes;
         //! Interval after which the window is reset.
@@ -167,7 +160,7 @@ namespace BCLog {
         };
         //! Consumes `source_loc`'s available bytes for the (formatted) `str` and returns its status.
         [[nodiscard]] Status Consume(const SourceLocation& source_loc, const std::string& str);
-        //! Resets all usage to zero. Called periodically by the scheduler.
+        //! Resets all usage to zero. Called every m_reset_window by the main thread, through Logger::ResetRateLimiting().
         void Reset();
         //! Returns true if any log locations are currently being suppressed.
         bool SuppressionsActive() const { return m_suppression_active; }
@@ -258,6 +251,8 @@ namespace BCLog {
         virtual bool Enabled() const { return m_print_to_console; }
 
         void SetRateLimiting(std::shared_ptr<LogRateLimiter> limiter);
+        //! Starts a new rate-limiting window; does nothing when rate limiting is off.
+        void ResetRateLimiting();
 
         Level LogLevel() const { return m_log_level.load(); }
         void SetLogLevel(Level level) { m_log_level = level; }

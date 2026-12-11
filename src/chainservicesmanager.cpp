@@ -7,8 +7,8 @@
 #include <chainstatemanager.h>
 #include <index/txindex.h>
 
-ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, IndexNotifications& notifications)
-    : m_importer(builder, chainman)
+ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications)
+    : m_importer(builder, chainman, notifications)
 {
     // Only the index's construction reads them.
     const Options options = builder.BuildChainServicesOptions();
@@ -19,7 +19,8 @@ ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, Chains
 
 ChainServicesManager::~ChainServicesManager()
 {
-    Stop();
+    Interrupt();
+    Wait();
 }
 
 void ChainServicesManager::Start()
@@ -33,7 +34,7 @@ void ChainServicesManager::Interrupt()
     if (m_txindex) m_txindex->Interrupt();
 }
 
-void ChainServicesManager::Stop()
+void ChainServicesManager::Wait()
 {
     if (m_txindex) m_txindex->Stop();
     if (m_import_thread.joinable()) m_import_thread.join();

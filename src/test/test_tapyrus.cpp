@@ -91,7 +91,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName, const Chainst
         m_node.signals = std::make_unique<SignalsManager>();
         // Before the manager, whose options read the chain's defaults.
         SelectParams(TAPYRUS_OP_MODE::PROD);
-        m_node.chainman = std::make_unique<ChainstateManager>(TestChainstateArgs(chainstate_args, coin_cache_usage), m_node.signals->ValidationSignals());
+        m_node.chainman = std::make_unique<ChainstateManager>(TestChainstateArgs(chainstate_args, coin_cache_usage), m_node.shutdown_status, m_node.signals->ValidationSignals());
         ChainstateManager& chainman = *m_node.chainman;
         {
             LOCK(cs_main);
@@ -234,7 +234,7 @@ TestingSetup::TestingSetup(const std::string& chainName, const ChainstateArgs& c
                 }
             }
             m_node.connman = std::unique_ptr<CConnman>(new CConnman(m_args, 0x1337, 0x1337)); // Deterministic randomness for tests.
-            m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
+            m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.notifications));
         } catch (...) {
             // ~TestingSetup() never runs for a throwing constructor, so the
             // scheduler thread started above must be stopped here. Left

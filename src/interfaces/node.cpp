@@ -31,7 +31,7 @@
 #include <rpc/rpctable.h>
 #include <rpc/rpctimerinterface.h>
 #include <scheduler.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <sync.h>
 #include <txmempool.h>
 #include <ui_interface.h>
@@ -81,7 +81,7 @@ public:
     uint32_t getLogCategories() override { return LogInstance().GetCategoryMask(); }
     bool baseInitialize() override
     {
-        return AppInitBasicSetup(m_args) && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
+        return AppInitBasicSetup(m_context, m_args) && AppInitParameterInteraction(m_context, m_args) && AppInitSanityChecks() &&
                AppInitLockDataDirectory();
     }
     bool appInitMain() override { return AppInitMain(m_context, m_args); }
@@ -90,8 +90,9 @@ public:
         Interrupt(m_context);
         Shutdown(m_context);
     }
-    void startShutdown() override { StartShutdown(); }
-    bool shutdownRequested() override { return ShutdownRequested(); }
+    void RequestShutdown() override { m_context.notifications.ReportShutdownRequested(); }
+    bool IsShutdownRequested() override { return m_context.shutdown_status.IsShutdownRequested(); }
+    void ProcessShutdownRequests() override { m_context.node_shutdown.Process(); }
     void mapPort(bool use_upnp) override
     {
         if (m_context.connman) m_context.connman->MapPort(use_upnp);

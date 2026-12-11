@@ -9,6 +9,8 @@
 #include <tapyrus-config.h>
 
 #include <notificationhub.h>
+#include <nodeshutdownrequestmanager.h>
+#include <shutdownstatus.h>
 
 #include <memory>
 
@@ -34,8 +36,13 @@ class CZMQNotificationInterface;
  *  RPC reaches it through the request context and the interfaces hold a
  *  reference. The pointer members are null until init creates them. */
 struct NodeContext {
+    //! Where the node is in its life; the work loops read it, and only node_shutdown changes it.
+    ShutdownStatus shutdown_status;
     //! The scheduler and the validation signals; first, as the components below subscribe to the signals.
     std::unique_ptr<SignalsManager> signals;
+    //! Changes shutdown_status: the hub posts the shutdown requests to it, and the main thread tells the components; set on the hub by the constructor.
+    //! Declared before notifications, so it outlives the hub that refers to it.
+    NodeShutdownRequestManager node_shutdown{shutdown_status};
     //! First, so the objects below that read it are destroyed before it.
     std::unique_ptr<const PolicySettings> policy;
     //! What the components publish to; keeps the warnings the GUI and RPC read.
@@ -59,6 +66,8 @@ struct NodeContext {
     //! Publishes the chain's events; reads blocks through chainman, so comes after it. Null when nothing is published.
     std::unique_ptr<CZMQNotificationInterface> zmq;
 #endif
+    //! Set once init has written the pid file, so Shutdown() removes only this process's own.
+    bool pid_file_created{false};
     std::unique_ptr<CConnman> connman;
     std::unique_ptr<PeerManager> peerman;
     //! The loaded wallets; null without wallet support or with -disablewallet. Its chain
@@ -70,6 +79,7 @@ struct NodeContext {
 
     //! Declared here and defined in the .cpp, so this header needs only
     //! forward declarations of the pointer members' types.
+    //! Throws if node_shutdown cannot set up its wake-up pipe.
     NodeContext();
     ~NodeContext();
 

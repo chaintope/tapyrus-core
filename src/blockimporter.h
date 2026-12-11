@@ -12,6 +12,7 @@
 #include <vector>
 
 class BlockFileManager;
+class ChainNotifications;
 class ChainstateManager;
 
 /**
@@ -48,7 +49,8 @@ public:
         ~OptionsBuilder() = default;
     };
 
-    BlockImporter(const OptionsBuilder& builder, ChainstateManager& chainman);
+    //! Requests a shutdown through notifications when the import fails or -stopafterblockimport is set.
+    BlockImporter(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications);
     BlockImporter(const BlockImporter&) = delete;
     BlockImporter& operator=(const BlockImporter&) = delete;
 
@@ -73,6 +75,7 @@ private:
 
     const Options m_options;
     ChainstateManager& m_chainman;
+    ChainNotifications& m_notifications;
     std::atomic<bool> m_mempool_loaded{false};
 };
 

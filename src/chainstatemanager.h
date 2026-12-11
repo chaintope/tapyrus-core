@@ -38,6 +38,7 @@ class CCoinsViewCache;
 class CMainSignals;
 class Chainstate;
 class ChainNotifications;
+class ShutdownStatus;
 class CTxMemPool;
 class CValidationState;
 
@@ -107,9 +108,11 @@ public:
     //! forward declaration of Chainstate.
     //! signals delivers what the chain does to its subscribers.
     //! The built options are fixed for the manager's life.
-    ChainstateManager(const OptionsBuilder& builder, CMainSignals& signals);
+    ChainstateManager(const OptionsBuilder& builder, const ShutdownStatus& shutdown_status, CMainSignals& signals);
     ~ChainstateManager();
 
+    //! Long chain loops (block activation, mempool loading, block verification) stop once it says a shutdown is requested.
+    const ShutdownStatus& GetShutdownStatus() const { return m_shutdown_status; }
     //! What validation tells its subscribers through: blocks connected, transactions accepted.
     CMainSignals& ValidationSignals() const { return m_signals; }
 
@@ -281,6 +284,7 @@ private:
     //! Declared before the block file manager, which keeps a reference to it.
     BlockIndexMap m_block_index;
     ChainNotifications* m_notifications{nullptr};
+    const ShutdownStatus& m_shutdown_status;
     CMainSignals& m_signals;
     //! Built from the start-up options, so it cannot be a plain member.
     std::unique_ptr<BlockFileManager> m_block_file_manager;

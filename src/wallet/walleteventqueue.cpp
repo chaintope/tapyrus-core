@@ -107,6 +107,15 @@ void WalletEventQueue::CancelTasks()
     m_cond.wait(lock, [this] { return !m_task_running; });
 }
 
+void WalletEventQueue::InterruptTasks()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_tasks.clear();
+    }
+    m_cond.notify_all();
+}
+
 void WalletEventQueue::Sync()
 {
     AssertLockNotHeld(cs_main);

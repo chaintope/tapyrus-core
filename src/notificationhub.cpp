@@ -7,7 +7,7 @@
 #include <notificationhub.h>
 
 #include <clientversion.h>
-#include <shutdown.h>
+#include <nodeshutdownrequestmanager.h>
 #include <sync.h>
 #include <ui_interface.h>
 #include <util.h>
@@ -86,6 +86,18 @@ void NotificationHub::ReportFatalError(FatalErrorReason reason, const std::strin
     Store(WarningId::FATAL_ERROR, message);
     LogPrintf("*** %s\n", message);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportFatalError(reason, detail);
+    PostShutdown(ShutdownCause{ShutdownCause::Kind::FATAL_ERROR, reason});
+}
+
+void NotificationHub::PostShutdown(const ShutdownCause& cause)
+{
+    if (m_shutdown_requests) m_shutdown_requests->Post(cause);
+}
+
+void NotificationHub::ReportShutdownRequested()
+{
+    PostShutdown(ShutdownCause{ShutdownCause::Kind::USER_REQUEST, std::nullopt});
+    for (Notifications* subscriber : Subscribers()) subscriber->ReportShutdownRequested();
 }
 
 void NotificationHub::ReportClockOutOfSync(std::chrono::minutes threshold)
@@ -135,6 +147,7 @@ void NotificationHub::ReportStopHeightReached(int height)
 {
     LogPrintf("Stopping at height %d as -stopatheight asks\n", height);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportStopHeightReached(height);
+    PostShutdown(ShutdownCause{ShutdownCause::Kind::STOP_HEIGHT, std::nullopt});
 }
 
 void NotificationHub::ReportFeeSettingHigh(WalletFeeSetting setting)
@@ -254,18 +267,3 @@ void FatalErrorDialog::ReportFatalError(FatalErrorReason reason, const std::stri
     uiInterface.ThreadSafeMessageBox(message, "", CClientUIInterface::MSG_ERROR);
 }
 
-NodeShutdown& NodeShutdown::Instance()
-{
-    static NodeShutdown instance;
-    return instance;
-}
-
-void NodeShutdown::ReportFatalError(FatalErrorReason reason, const std::string& detail)
-{
-    StartShutdown();
-}
-
-void NodeShutdown::ReportStopHeightReached(int height)
-{
-    StartShutdown();
-}

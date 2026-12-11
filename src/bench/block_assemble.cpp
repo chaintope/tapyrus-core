@@ -8,6 +8,7 @@
 #include <chainparams.h>
 #include <cachesettings.h>
 #include <chainstatemanager.h>
+#include <shutdownstatus.h>
 #include <coinsviewcache.h>
 #include <consensus/merkle.h>
 #include <consensus/validation.h>
@@ -94,8 +95,9 @@ static void AssembleBlock(benchmark::State& state)
     CBlockPolicyEstimator fee_estimator;
     CTxMemPool mempool{builder};
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
+    ShutdownStatus shutdown_status;
     SignalsManager signals_manager;
-    ChainstateManager chainman(builder, signals_manager.ValidationSignals());
+    ChainstateManager chainman(builder, shutdown_status, signals_manager.ValidationSignals());
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
     chainman.InitXFieldIndex();
     chainman.SetNotifications(&notifications);

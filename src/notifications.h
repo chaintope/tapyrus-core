@@ -6,7 +6,6 @@
 #define TAPYRUS_NOTIFICATIONS_H
 
 #include <chainnotifications.h>
-#include <index/indexnotifications.h>
 #include <peernotifications.h>
 #include <wallet/walletnotifications.h>
 
@@ -15,10 +14,11 @@
 
 /** Everything the components publish, each call doing nothing unless overridden:
  *  what the node's NotificationHub and its subscribers implement. */
-class Notifications : public ChainNotifications, public PeerNotifications, public IndexNotifications, public WalletNotifications
+class Notifications : public ChainNotifications, public PeerNotifications, public WalletNotifications
 {
 public:
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override {}
+    void ReportShutdownRequested() override {}
     void ReportClockOutOfSync(std::chrono::minutes threshold) override {}
     void ReportClockInSync() override {}
     void ReportLargeWorkFork(const uint256& fork_base) override {}
