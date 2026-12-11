@@ -29,7 +29,6 @@
 #endif
 
 #include <init.h>
-#include <interfaces/chain.h>
 #include <interfaces/handler.h>
 #include <interfaces/node.h>
 #include <nodecontext.h>
@@ -38,7 +37,7 @@
 #include <threadnames.h>
 #include <util.h>
 
-#include <walletinitinterface.h>
+#include <walletmanagerinterface.h>
 
 #include <memory>
 #include <thread>
@@ -602,8 +601,6 @@ int main(int argc, char *argv[])
     SetupEnvironment();
 
     NodeContext node_context;
-    std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(node_context);
-    g_wallet_init_interface.SetChainInterface(chain.get());
     NodeArgsManager args;
     std::unique_ptr<interfaces::Node> node = interfaces::MakeNode(node_context, args);
 
@@ -632,7 +629,8 @@ int main(int argc, char *argv[])
     /// 2. Parse command-line options. We do this after qt in order to show an error if there are problems parsing these
     // Command-line options take precedence:
     std::string error;
-    args.RegisterOptions(g_wallet_init_interface);
+    args.RegisterOptions();
+    WalletManagerInterface::RegisterOptions(args);
     SetupUIArgs(args);
     if (!node->parseParameters(argc, argv, error)) {
         QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),

@@ -22,6 +22,7 @@
 #include <test/test_tapyrus.h>
 #include <validation.h>
 #include <wallet/wallet.h>
+#include <wallet/walletmanager.h>
 #include <qt/overviewpage.h>
 #include <qt/receivecoinsdialog.h>
 #include <qt/recentrequeststablemodel.h>
@@ -148,11 +149,12 @@ void TestGUI()
 {
     // Set up wallet and chain with 105 blocks (5 mature blocks for spending).
     TestChainSetup test;
+    const WalletOptions wallet_options = test.m_args.BuildWalletOptions();
     for (int i = 0; i < 5; ++i) {
         test.CreateAndProcessBlock({}, GetScriptForRawPubKey(test.coinbaseKey.GetPubKey()));
     }
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(test.m_node);
-    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), "mock", WalletDatabase::CreateMock());
+    std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(chain.get(), wallet_options, "mock", WalletDatabase::CreateMock());
     {
         LOCK(wallet->cs_wallet);
         wallet->SetLastBlockProcessed(test.m_node.chainman->ActiveChain().Height(), test.m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -179,9 +181,9 @@ void TestGUI()
     NodeArgsManager node_args;
     auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
-    AddWallet(wallet);
+    test.m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(test.m_node), test.m_args);
+    WalletManager::FromContext(test.m_node)->AddWallet(wallet);
     WalletModel walletModel(std::move(node->getWallets().back()), *node, platformStyle.get(), &optionsModel);
-    RemoveWallet(wallet);
     sendCoinsDialog.setModel(&walletModel);
     transactionView.setModel(&walletModel);
 
@@ -272,12 +274,13 @@ void TestGUI_coloredCoin()
     // Set up wallet and chain. TestChainSetup creates 100 initial blocks;
     // we add 5 more so the test coinbaseKey's outputs are mature.
     TestChainSetup test;
+    const WalletOptions wallet_options = test.m_args.BuildWalletOptions();
     for (int i = 0; i < 5; ++i)
         test.CreateAndProcessBlock({}, GetScriptForRawPubKey(test.coinbaseKey.GetPubKey()));
 
     std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(test.m_node);
     std::shared_ptr<CWallet> wallet =
-        std::make_shared<CWallet>(chain.get(), "mock", WalletDatabase::CreateMock());
+        std::make_shared<CWallet>(chain.get(), wallet_options, "mock", WalletDatabase::CreateMock());
     {
         LOCK(wallet->cs_wallet);
         wallet->SetLastBlockProcessed(test.m_node.chainman->ActiveChain().Height(), test.m_node.chainman->ActiveChain().Tip()->GetBlockHash());
@@ -304,10 +307,10 @@ void TestGUI_coloredCoin()
     NodeArgsManager node_args;
     auto node = interfaces::MakeNode(test.m_node, node_args);
     OptionsModel optionsModel(*node);
-    AddWallet(wallet);
+    test.m_node.wallet = std::make_unique<WalletManager>(interfaces::MakeChain(test.m_node), test.m_args);
+    WalletManager::FromContext(test.m_node)->AddWallet(wallet);
     WalletModel walletModel(std::move(node->getWallets().back()), *node,
                             platformStyle.get(), &optionsModel);
-    RemoveWallet(wallet);
 
     OverviewPage       overviewPage(platformStyle.get());
     IssueTokenDialog   issueTokenDialog(platformStyle.get());
@@ -698,7 +701,8 @@ static SendCoinsRecipient handleRequest(PaymentServer* server, std::vector<unsig
 
     // Write data to a temp file:
     QTemporaryFile f;
-    f.open();
+    // An empty recipient fails the caller's checks.
+    if (!f.open()) return SendCoinsRecipient();
     f.write((const char*)data.data(), data.size());
     f.close();
 

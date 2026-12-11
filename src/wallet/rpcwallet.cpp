@@ -40,9 +40,9 @@
 #include <wallet/rpcwallet.h>
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
+#include <wallet/walletmanager.h>
 #include <wallet/walletmessages.h>
 #include <federationparams.h>
-#include <walletinitinterface.h>
 
 #include <stdexcept>
 #include <stdint.h>
@@ -65,14 +65,15 @@ bool GetWalletNameFromJSONRPCRequest(const JSONRPCRequest& request, std::string&
 
 std::shared_ptr<CWallet> GetWalletForJSONRPCRequest(const JSONRPCRequest& request)
 {
+    const WalletManager* const manager = WalletManager::FromContext(request.context);
     std::string wallet_name;
     if (GetWalletNameFromJSONRPCRequest(request, wallet_name)) {
-        std::shared_ptr<CWallet> pwallet = GetWallet(wallet_name);
+        std::shared_ptr<CWallet> pwallet = manager ? manager->GetWallet(wallet_name) : nullptr;
         if (!pwallet) throw JSONRPCError(RPC_WALLET_NOT_FOUND, "Requested wallet does not exist or is not loaded");
         return pwallet;
     }
 
-    std::vector<std::shared_ptr<CWallet>> wallets = GetWallets();
+    std::vector<std::shared_ptr<CWallet>> wallets = manager ? manager->GetWallets() : std::vector<std::shared_ptr<CWallet>>{};
     return wallets.size() == 1 || (request.fHelp && wallets.size() > 0) ? wallets[0] : nullptr;
 }
 
@@ -83,11 +84,12 @@ std::string HelpRequiringPassphrase(CWallet * const pwallet)
         : "";
 }
 
-bool EnsureWalletIsAvailable(CWallet * const pwallet, bool avoidException)
+bool EnsureWalletIsAvailable(const JSONRPCRequest& request, CWallet* const pwallet)
 {
     if (pwallet) return true;
-    if (avoidException) return false;
-    if (!HasWallets()) {
+    if (request.fHelp) return false;
+    const WalletManager* const manager = WalletManager::FromContext(request.context);
+    if (!manager || !manager->HasWallets()) {
         throw JSONRPCError(
             RPC_METHOD_NOT_FOUND, "Method not found (wallet method is disabled because no wallet is loaded)");
     }
@@ -189,7 +191,7 @@ static UniValue getnewaddress(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -264,7 +266,7 @@ static UniValue getrawchangeaddress(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -319,7 +321,7 @@ static UniValue setlabel(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -411,7 +413,7 @@ static UniValue sendtoaddress(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -519,7 +521,7 @@ static UniValue listaddressgroupings(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -583,7 +585,7 @@ static UniValue signmessage(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -646,7 +648,7 @@ static UniValue getreceivedbyaddress(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -716,7 +718,7 @@ static UniValue getreceivedbylabel(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -793,7 +795,7 @@ static UniValue getbalance(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -845,7 +847,7 @@ static UniValue getunconfirmedbalance(const JSONRPCRequest &request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -869,7 +871,7 @@ static UniValue sendmany(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1014,7 +1016,7 @@ static UniValue addmultisigaddress(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1248,7 +1250,7 @@ static UniValue listreceivedbyaddress(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1298,7 +1300,7 @@ static UniValue listreceivedbylabel(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1493,7 +1495,7 @@ UniValue listtransactions(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1623,7 +1625,7 @@ static UniValue listsinceblock(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1761,7 +1763,7 @@ static UniValue gettransaction(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1845,7 +1847,7 @@ static UniValue abandontransaction(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1891,7 +1893,7 @@ static UniValue backupwallet(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1926,7 +1928,7 @@ static UniValue keypoolrefill(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -1972,7 +1974,7 @@ static UniValue walletpassphrase(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2058,7 +2060,7 @@ static UniValue walletpassphrasechange(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2109,7 +2111,7 @@ static UniValue walletlock(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2149,7 +2151,7 @@ static UniValue encryptwallet(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2211,7 +2213,7 @@ static UniValue lockunspent(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2340,7 +2342,7 @@ static UniValue listlockunspent(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2393,7 +2395,7 @@ static UniValue settxfee(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2424,7 +2426,7 @@ static UniValue getwalletinfo(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2522,8 +2524,9 @@ static UniValue listwallets(const JSONRPCRequest& request)
 
     UniValue obj(UniValue::VARR);
 
-    for (const std::shared_ptr<CWallet>& wallet : GetWallets()) {
-        if (!EnsureWalletIsAvailable(wallet.get(), request.fHelp)) {
+    const WalletManager* const manager = WalletManager::FromContext(request.context);
+    for (const std::shared_ptr<CWallet>& wallet : manager ? manager->GetWallets() : std::vector<std::shared_ptr<CWallet>>{}) {
+        if (!EnsureWalletIsAvailable(request, wallet.get())) {
             return NullUniValue;
         }
 
@@ -2554,10 +2557,11 @@ static UniValue loadwallet(const JSONRPCRequest& request)
             + HelpExampleCli("loadwallet", "\"test.dat\"")
             + HelpExampleRpc("loadwallet", "\"test.dat\"")
         );
+    WalletManager& manager = WalletManager::EnsureFromContext(request.context);
     std::string wallet_file = request.params[0].get_str();
     std::string error;
 
-    fs::path wallet_path = fs::path(wallet_file).is_absolute() ? fs::path(wallet_file) : FederationParams().Paths().WalletDir() / fs::path(wallet_file);
+    fs::path wallet_path = manager.WalletPath(wallet_file);
 
     if (fs::symlink_status(wallet_path).type() == std::filesystem::file_type::not_found) {
         throw JSONRPCError(RPC_WALLET_NOT_FOUND, "Wallet " + wallet_file + " not found.");
@@ -2570,15 +2574,16 @@ static UniValue loadwallet(const JSONRPCRequest& request)
     }
 
     std::optional<SalvagedWalletFile> salvaged;
-    if (!CWallet::Verify(wallet_file, false, error, salvaged)) {
+    // Kept until the wallet is added, so a concurrent load of the same file is refused.
+    const std::unique_ptr<WalletManager::LoadReservation> reservation = manager.VerifyWalletFile(wallet_file, false, error, salvaged);
+    if (!reservation) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet file verification failed: " + error);
     }
 
-    std::shared_ptr<CWallet> const wallet = CWallet::CreateWalletFromFile(g_wallet_init_interface.GetChainInterface(), *g_wallet_init_interface.GetWalletEvents(), wallet_file, wallet_path, g_wallet_init_interface.GetOptions());
+    std::shared_ptr<CWallet> const wallet = manager.OpenWallet(wallet_file);
     if (!wallet) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet loading failed.");
     }
-    AddWallet(wallet);
 
     wallet->postInitProcess();
 
@@ -2608,6 +2613,7 @@ static UniValue createwallet(const JSONRPCRequest& request)
             + HelpExampleRpc("createwallet", "\"testwallet\"")
         );
     }
+    WalletManager& manager = WalletManager::EnsureFromContext(request.context);
     std::string wallet_name = request.params[0].get_str();
     std::string error;
     std::optional<SalvagedWalletFile> salvaged;
@@ -2617,22 +2623,22 @@ static UniValue createwallet(const JSONRPCRequest& request)
         disable_privatekeys = request.params[1].get_bool();
     }
 
-    fs::path wallet_path = fs::path(wallet_name).is_absolute() ? fs::path(wallet_name) : FederationParams().Paths().WalletDir() / fs::path(wallet_name);
+    fs::path wallet_path = manager.WalletPath(wallet_name);
 
     if (fs::symlink_status(wallet_path).type() != std::filesystem::file_type::not_found) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet " + wallet_name + " already exists.");
     }
 
-    // Wallet::Verify will check if we're trying to create a wallet with a duplication name.
-    if (!CWallet::Verify(wallet_name, false, error, salvaged)) {
+    // Refuses a duplicate name, and is kept until the wallet is added, so a concurrent create of the same name is refused.
+    const std::unique_ptr<WalletManager::LoadReservation> reservation = manager.VerifyWalletFile(wallet_name, false, error, salvaged);
+    if (!reservation) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet file verification failed: " + error);
     }
 
-    std::shared_ptr<CWallet> const wallet = CWallet::CreateWalletFromFile(g_wallet_init_interface.GetChainInterface(), *g_wallet_init_interface.GetWalletEvents(), wallet_name, wallet_path, g_wallet_init_interface.GetOptions(), (disable_privatekeys ? (uint64_t)WALLET_FLAG_DISABLE_PRIVATE_KEYS : 0));
+    std::shared_ptr<CWallet> const wallet = manager.OpenWallet(wallet_name, (disable_privatekeys ? (uint64_t)WALLET_FLAG_DISABLE_PRIVATE_KEYS : 0));
     if (!wallet) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Wallet creation failed.");
     }
-    AddWallet(wallet);
 
     wallet->postInitProcess();
 
@@ -2667,7 +2673,8 @@ static UniValue unloadwallet(const JSONRPCRequest& request)
         wallet_name = request.params[0].get_str();
     }
 
-    std::shared_ptr<CWallet> wallet = GetWallet(wallet_name);
+    WalletManager& manager = WalletManager::EnsureFromContext(request.context);
+    std::shared_ptr<CWallet> wallet = manager.GetWallet(wallet_name);
     if (!wallet) {
         throw JSONRPCError(RPC_WALLET_NOT_FOUND, "Requested wallet does not exist or is not loaded");
     }
@@ -2675,10 +2682,9 @@ static UniValue unloadwallet(const JSONRPCRequest& request)
     // Release the "main" shared pointer and prevent further notifications.
     // Note that any attempt to load the same wallet would fail until the wallet
     // is destroyed (see CheckUniqueFileid).
-    if (!RemoveWallet(wallet)) {
+    if (!manager.UnloadWallet(wallet)) {
         throw JSONRPCError(RPC_MISC_ERROR, "Requested wallet already unloaded");
     }
-    g_wallet_init_interface.GetWalletEvents()->Unregister(*wallet);
 
     // The wallet can be in use so it's not possible to explicitly unload here.
     // Just notify the unload intent so that all shared pointers are released.
@@ -2697,7 +2703,7 @@ static UniValue resendwallettransactions(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -2731,7 +2737,7 @@ static UniValue listunspent(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3035,7 +3041,7 @@ static UniValue fundrawtransaction(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3118,7 +3124,7 @@ UniValue signrawtransactionwithwallet(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3203,7 +3209,7 @@ static UniValue bumpfee(const JSONRPCRequest& request)
     CWallet* const pwallet = wallet.get();
 
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp))
+    if (!EnsureWalletIsAvailable(request, pwallet))
         return NullUniValue;
 
     if (request.fHelp || request.params.size() < 1 || request.params.size() > 2) {
@@ -3384,7 +3390,7 @@ UniValue generate(const JSONRPCRequest& request)
     CWallet* const pwallet = wallet.get();
 
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3442,7 +3448,7 @@ UniValue rescanblockchain(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3619,7 +3625,7 @@ UniValue getaddressinfo(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3739,7 +3745,7 @@ static UniValue getaddressesbylabel(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3784,7 +3790,7 @@ static UniValue listlabels(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3838,7 +3844,7 @@ UniValue sethdseed(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -3979,7 +3985,7 @@ UniValue walletupdatepstt(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4025,7 +4031,7 @@ UniValue walletsignpstt(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4117,7 +4123,7 @@ UniValue walletprocesspstt(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4176,7 +4182,7 @@ UniValue walletcreatefundedpstt(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4317,7 +4323,7 @@ UniValue walletfundpsttfee(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4574,7 +4580,7 @@ UniValue issuetoken(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4677,7 +4683,7 @@ UniValue reissuetoken(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4733,7 +4739,7 @@ UniValue transfertoken(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4762,7 +4768,7 @@ UniValue burntoken(const JSONRPCRequest& request)
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     CWallet* const pwallet = wallet.get();
 
-    if (!EnsureWalletIsAvailable(pwallet, request.fHelp)) {
+    if (!EnsureWalletIsAvailable(request, pwallet)) {
         return NullUniValue;
     }
 
@@ -4894,4 +4900,16 @@ void RegisterWalletRPCCommands(CRPCTable &t)
 {
     for (unsigned int vcidx = 0; vcidx < ARRAYLEN(commands); vcidx++)
         t.appendCommand(commands[vcidx].name, &commands[vcidx]);
+}
+
+WalletManager& WalletManager::EnsureFromContext(const NodeContext& node)
+{
+    WalletManager* const manager = FromContext(node);
+    if (!manager) throw JSONRPCError(RPC_WALLET_ERROR, "The node has no wallet manager");
+    return *manager;
+}
+
+void WalletManager::RegisterRPC(CRPCTable& t)
+{
+    RegisterWalletRPCCommands(t);
 }

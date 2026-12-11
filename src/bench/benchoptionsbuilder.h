@@ -7,14 +7,18 @@
 
 #include <cachesettings.h>
 #include <policy/policysettings.h>
+#include <wallet/walletoptions.h>
 
 /** The components' default options, for benchmarks, which run without NodeArgsManager. */
 class BenchOptionsBuilder : public PolicySettings::OptionsBuilder,
-                            public CacheSettings::OptionsBuilder
+                            public CacheSettings::OptionsBuilder,
+                            public WalletOptionsBuilder
 {
 public:
     PolicySettings::Options BuildPolicyOptions() const override { return {}; }
     CacheSettings::Options BuildCacheOptions() const override { return {}; }
+    bool IsWalletDisabled() const override { return false; }
+    WalletOptions BuildWalletOptions() const override { return {}; }
 };
 
 #endif // TAPYRUS_BENCH_BENCHOPTIONSBUILDER_H
