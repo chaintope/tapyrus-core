@@ -45,20 +45,11 @@ ChainstateManager::ChainstateManager(const OptionsBuilder& builder, const CFeder
     }
 }
 
-ChainstateManager::~ChainstateManager()
-{
-    Stop();
-}
+ChainstateManager::~ChainstateManager() = default;
 
 void ChainstateManager::Start()
 {
     if (ScriptCheckThreads()) StartScriptCheckWorkerThreads();
-    m_load_thread = std::thread(&ChainstateManager::LoadChain, this);
-}
-
-void ChainstateManager::Stop()
-{
-    if (m_load_thread.joinable()) m_load_thread.join();
 }
 
 void ChainstateManager::AllowPruning()

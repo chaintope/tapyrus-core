@@ -676,12 +676,45 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     LogPrintf("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
     LogPrintf("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", cache.nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
 
-    // The chain loads on ChainstateManager's own thread; init waits for its tip, or for a shutdown request.
+    // The chain loads on this thread, as in Core, and once more with a reindex if the load fails and the user agrees.
     chainman.Start();
-    const CBlockIndex* loaded_tip{nullptr};
-    if (!node.notifications.WaitForChainLoaded(node.shutdown_status, loaded_tip)) {
+    ChainstateLoadResult load{ChainstateLoadStatus::INTERRUPTED, {}};
+    while (!node.shutdown_status.IsShutdownRequested()) {
+        // Read before the load, which can switch reindexing on to resume an interrupted reindex.
+        const bool was_reindexing{chainman.IsReindexing()};
+        load = chainman.LoadChain();
+        // Only a failure that a reindex may fix is worth a retry, and only if the node was not reindexing already.
+        if (load.status != ChainstateLoadStatus::FAILURE || was_reindexing) break;
+        // A shutdown requested since the attempt failed needs no answer, and its error needs no report.
+        if (node.shutdown_status.IsShutdownRequested()) {
+            load = {ChainstateLoadStatus::INTERRUPTED, {}};
+            break;
+        }
+        // The GUI asks; tapyrusd answers no.
+        if (!uiInterface.ThreadSafeQuestion(
+                load.error + ".\n\n" + _("Do you want to rebuild the block database now?"),
+                load.error + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
+                "", CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT)) {
+            LogPrintf("Aborted block database rebuild. Exiting.\n");
+            return false;
+        }
+        chainman.SetReindexing(true);
+    }
+    switch (load.status) {
+    case ChainstateLoadStatus::SUCCESS:
+        break;
+    case ChainstateLoadStatus::INTERRUPTED:
+        // As in Core, a shutdown requested during the load is a clean stop.
         LogInfo("Exiting before start-up finished.\n");
-        return false;
+        return true;
+    case ChainstateLoadStatus::FAILURE:
+    case ChainstateLoadStatus::FAILURE_INCOMPATIBLE_DB:
+        return InitError(load.error);
+    } // no default case, so the compiler can warn about missing cases
+    const CBlockIndex* loaded_tip;
+    {
+        LOCK(cs_main);
+        loaded_tip = chainman.ActiveChain().Tip();
     }
     if (loaded_tip) RPCNotifyBlockChange(true, loaded_tip);
 
@@ -712,8 +745,9 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     node.chain_services->Start();
 
     // A chain that loaded with a tip has one already; a fresh one gets it once the import connects genesis.
-    if (!node.notifications.WaitForTip(node.shutdown_status)) {
-        return false;
+    // A shutdown requested before then is a clean stop, as in Core; a fatal error of the import fails the node through its request.
+    if (!loaded_tip && !node.notifications.WaitForTip(node.shutdown_status)) {
+        return true;
     }
 
     // Start the node. The height the chain loaded at is the one the version message starts from.
@@ -745,6 +779,8 @@ bool AppInitComponents(NodeContext& node, const NodeArgsManager& args, const std
 {
     try {
         if (!StartNodeComponents(node, args, genesis_block)) return false;
+        // As in Core, a shutdown requested during start-up is a clean stop: the rest of start-up is skipped.
+        if (node.shutdown_status.IsShutdownRequested()) return true;
         // The wallets start only after the node has started.
         if (node.wallet) {
             if (!node.wallet->StartWallets()) return false;
@@ -809,8 +845,6 @@ void Shutdown(NodeContext& node)
         // Joins the block import before the scheduler it may wait on stops.
         node.chain_services->Wait();
     }
-    // A start-up stopped during the chain load: its thread ends at its next check of the status.
-    if (node.chainman) node.chainman->Stop();
     if (node.peerman) node.peerman->Stop();
     // Stopped explicitly, after the services that wait on it; its last events are delivered below.
     if (node.signals) node.signals->Stop();

@@ -25,7 +25,6 @@ public:
     void ReportInvalidChainAhead() override {}
     void ReportForkResolved() override {}
     void ReportStopHeightReached(int height) override {}
-    void ReportChainLoaded(const CBlockIndex* tip) override {}
     void ReportBlockTip(const CBlockIndex& tip) override {}
     void ReportUpgradeProgress(int percent) override {}
     void ReportFeeSettingHigh(WalletFeeSetting setting) override {}

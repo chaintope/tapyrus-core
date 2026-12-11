@@ -61,8 +61,7 @@ public:
     void ReportStopHeightReached(int height) override;
     /** Shows the upgrade's progress in the GUI. */
     void ReportUpgradeProgress(int percent) override;
-    /** Each of the two below records the tip, wakes the waiters below, then passes it on to the subscribers. */
-    void ReportChainLoaded(const CBlockIndex* tip) override;
+    /** Records the tip, wakes the waiter below, then passes it on to the subscribers. */
     void ReportBlockTip(const CBlockIndex& tip) override;
     /** Each of the four below shows its warning to the user as a start-up warning. */
     void ReportFeeSettingHigh(WalletFeeSetting setting) override;
@@ -83,8 +82,6 @@ public:
     /** What the log and the warnings say about the fatal error. */
     static std::string FatalErrorMessage(FatalErrorReason reason, const std::string& detail);
 
-    /** Waits until the chain is loaded, true, or a shutdown is requested, false. tip is the loaded tip. */
-    bool WaitForChainLoaded(const ShutdownStatus& status, const CBlockIndex*& tip);
     /** Waits until the chain has a tip, true, or a shutdown is requested, false: a fresh chain has one
      *  once the block import connects the genesis block. */
     bool WaitForTip(const ShutdownStatus& status);
@@ -119,11 +116,9 @@ private:
     template <typename Predicate>
     bool WaitForChain(const ShutdownStatus& status, Predicate ready);
 
-    //! What start-up waits on: whether the chain is loaded, and its tip.
+    //! What start-up waits on: the chain's tip.
     std::mutex m_chain_mutex;
     std::condition_variable m_chain_cv;
-    bool m_chain_loaded{false};
-    const CBlockIndex* m_loaded_tip{nullptr};
     const CBlockIndex* m_tip{nullptr};
 };
 

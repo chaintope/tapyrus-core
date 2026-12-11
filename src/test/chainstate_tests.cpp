@@ -1365,47 +1365,38 @@ BOOST_AUTO_TEST_CASE(connectblock_premature_coinbase_dos_score_is_zero)
     BOOST_CHECK_EQUAL(nDoS, 0);
 }
 
-// Start() on a fresh data directory, with the basic fixture, whose chain is not loaded yet.
+// LoadChain() on a fresh data directory, with the basic fixture, whose chain is not loaded yet.
 
-BOOST_FIXTURE_TEST_CASE(start_loads_the_chain_and_reports_it, BasicTestingSetup)
+BOOST_FIXTURE_TEST_CASE(a_fresh_chain_loads_without_a_tip, BasicTestingSetup)
 {
     FederationParams().Paths().CreateDirectories();
     ChainstateManager& chainman = *m_node.chainman;
-    chainman.Start();
-    const CBlockIndex* tip{nullptr};
-    BOOST_REQUIRE(m_node.notifications.WaitForChainLoaded(m_node.shutdown_status, tip));
-    chainman.Stop();
-    // A fresh chain has only the genesis block on disk; the block import activates it.
-    BOOST_CHECK(!tip);
+    const ChainstateLoadResult result{chainman.LoadChain()};
+    BOOST_CHECK(result.status == ChainstateLoadStatus::SUCCESS);
+    BOOST_CHECK(result.error.empty());
     LOCK(cs_main);
+    // A fresh chain has only the genesis block on disk; the block import activates it.
+    BOOST_CHECK(!chainman.ActiveChain().Tip());
     BOOST_CHECK(chainman.BlockIndex().LookupBlockIndex(chainman.Settings().GenesisBlock().GetHash()));
     BOOST_CHECK(!m_node.shutdown_status.IsShutdownRequested());
 }
 
-BOOST_FIXTURE_TEST_CASE(a_shutdown_request_stops_the_chain_load_unreported, BasicTestingSetup)
+BOOST_FIXTURE_TEST_CASE(a_shutdown_request_interrupts_the_chain_load, BasicTestingSetup)
 {
     FederationParams().Paths().CreateDirectories();
     m_node.notifications.ReportShutdownRequested();
-    m_node.chainman->Start();
-    const CBlockIndex* tip{nullptr};
-    BOOST_CHECK(!m_node.notifications.WaitForChainLoaded(m_node.shutdown_status, tip));
-    m_node.chainman->Stop();
+    const ChainstateLoadResult result{m_node.chainman->LoadChain()};
+    BOOST_CHECK(result.status == ChainstateLoadStatus::INTERRUPTED);
+    BOOST_CHECK(result.error.empty());
 }
 
 BOOST_FIXTURE_TEST_CASE(another_networks_chain_is_refused, BasicTestingSetup)
 {
     FederationParams().Paths().CreateDirectories();
-    noui_test_redirect();
-    std::vector<std::string> errors;
-    const boost::signals2::scoped_connection box{uiInterface.ThreadSafeMessageBox.connect(
-        [&errors](const std::string& message, const std::string&, unsigned int) { errors.push_back(message); return false; })};
 
     // Store this network's chain, then close its databases for the next manager.
     ChainstateManager& chainman = *m_node.chainman;
-    chainman.Start();
-    const CBlockIndex* tip{nullptr};
-    BOOST_REQUIRE(m_node.notifications.WaitForChainLoaded(m_node.shutdown_status, tip));
-    chainman.Stop();
+    BOOST_REQUIRE(chainman.LoadChain().status == ChainstateLoadStatus::SUCCESS);
     // Written out as at a shutdown, so the next load finds this network's genesis block.
     chainman.ActiveChainstate().ForceFlushStateToDisk();
     {
@@ -1421,16 +1412,13 @@ BOOST_FIXTURE_TEST_CASE(another_networks_chain_is_refused, BasicTestingSetup)
     stream << createGenesisBlock(key.GetPubKey(), key);
     const std::vector<unsigned char> other_genesis(stream.begin(), stream.end());
     NodeContext other;
-    {
-        ChainstateManager other_chainman(TestChainstateArgs({}, TEST_COIN_CACHE_USAGE), FederationParams(), other_genesis, *m_node.mempool,
-                                         other.notifications, other.shutdown_status, m_node.signals->ValidationSignals());
-        other_chainman.Start();
-        BOOST_CHECK(!other.notifications.WaitForChainLoaded(other.shutdown_status, tip));
-        other_chainman.Stop();
-    }
-    noui_reconnect();
-    BOOST_CHECK(other.shutdown_status.IsShutdownRequested());
-    BOOST_CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& error) { return error.find("Incorrect or no genesis block found") != std::string::npos; }));
+    ChainstateManager other_chainman(TestChainstateArgs({}, TEST_COIN_CACHE_USAGE), FederationParams(), other_genesis, *m_node.mempool,
+                                     other.notifications, other.shutdown_status, m_node.signals->ValidationSignals());
+    const ChainstateLoadResult result{other_chainman.LoadChain()};
+    BOOST_CHECK(result.status == ChainstateLoadStatus::FAILURE_INCOMPATIBLE_DB);
+    BOOST_CHECK(result.error.find("Incorrect or no genesis block found") != std::string::npos);
+    // Reporting the failure and stopping is init's to do.
+    BOOST_CHECK(!other.shutdown_status.IsShutdownRequested());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
