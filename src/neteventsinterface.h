@@ -22,6 +22,8 @@ public:
     virtual bool SendMessages(CNode* pnode) = 0;
     virtual void InitializeNode(CNode* pnode) = 0;
     virtual void FinalizeNode(NodeId id, bool& update_connection_time) = 0;
+    //! Called by the message handler thread on every loop, at least every 100 ms, so the handler runs its own timers there.
+    virtual void RunPeriodicTasks() = 0;
 
 protected:
     /**

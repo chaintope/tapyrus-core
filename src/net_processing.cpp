@@ -25,8 +25,8 @@
 #include <policy/policy.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
+#include <primitives/xfieldvalues.h>
 #include <random.h>
-#include <scheduler.h>
 #include <timeoffsets.h>
 #include <tinyformat.h>
 #include <txmempool.h>
@@ -194,7 +194,7 @@ bool PeerManager::MarkBlockAsInFlight(NodeId nodeid, const uint256& hash, const 
     MarkBlockAsReceived(hash, nodeid);
 
     std::list<QueuedBlock>::iterator it = state->vBlocksInFlight.insert(state->vBlocksInFlight.end(),
-            {hash, pindex, pindex != nullptr, std::unique_ptr<PartiallyDownloadedBlock>(pit ? new PartiallyDownloadedBlock(&m_mempool) : nullptr)});
+            {hash, pindex, pindex != nullptr, pit ? std::make_unique<PartiallyDownloadedBlock>(&m_mempool) : std::unique_ptr<PartiallyDownloadedBlock>()});
     if (state->vBlocksInFlight.size() == 1) {
         // We're starting a block download (batch) from this peer.
         state->nDownloadingSince = GetTimeMicros();
@@ -257,11 +257,11 @@ bool PeerManager::CanDirectFetch()
     return m_chainman.ActiveChain().Tip()->GetBlockTime() > GetAdjustedTime() - CAN_DIRECT_FETCH_TIME;
 }
 
-bool PeerManager::PeerHasHeader(CNodeState *state, const CBlockIndex *pindex)
+bool PeerManager::PeerHasHeader(const CNodeState& state, const CBlockIndex* pindex)
 {
-    if (state->pindexBestKnownBlock && pindex == state->pindexBestKnownBlock->GetAncestor(pindex->nHeight))
+    if (state.pindexBestKnownBlock && pindex == state.pindexBestKnownBlock->GetAncestor(pindex->nHeight))
         return true;
-    if (state->pindexBestHeaderSent && pindex == state->pindexBestHeaderSent->GetAncestor(pindex->nHeight))
+    if (state.pindexBestHeaderSent && pindex == state.pindexBestHeaderSent->GetAncestor(pindex->nHeight))
         return true;
     return false;
 }
@@ -578,18 +578,12 @@ bool PeerManager::BlockRequestAllowed(const CBlockIndex* pindex)
         (m_chainman.BestHeader()->GetBlockTime() - pindex->GetBlockTime() < STALE_RELAY_AGE_LIMIT);
 }
 
-PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications)
-    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0), m_outbound_time_offsets(notifications) {
+PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, PeerNotifications& notifications)
+    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0),
+      m_next_extra_peer_check(std::chrono::steady_clock::now() + std::chrono::seconds{EXTRA_PEER_CHECK_INTERVAL}), m_outbound_time_offsets(notifications) {
 
     // The recent-rejects filter is 1.3 MB, so it is built here rather than at declaration.
-    recentRejects.reset(new CRollingBloomFilter(120000, 0.000001));
-
-    // Stale tip checking and peer eviction are on two different timers, but we
-    // don't want them to get out of sync due to drift in the scheduler, so we
-    // combine them in one function and schedule at the quicker (peer-eviction)
-    // timer.
-    static_assert(EXTRA_PEER_CHECK_INTERVAL < STALE_CHECK_INTERVAL, "peer eviction timer should be less than stale tip check timer");
-    scheduler.scheduleEvery(std::bind(&PeerManager::CheckForStaleTipAndEvictPeers, this), EXTRA_PEER_CHECK_INTERVAL * 1000);
+    recentRejects = std::make_unique<CRollingBloomFilter>(120000, 0.000001);
 }
 
 PeerManager::~PeerManager()
@@ -658,7 +652,7 @@ void PeerManager::NewValidBlock(const CBlockIndex *pindex, const std::shared_ptr
         // If the peer has, or we announced to them the previous block already,
         // but we don't think they have this one, go ahead and announce it
         if (state.fPreferHeaderAndIDs &&
-                !PeerHasHeader(&state, pindex) && PeerHasHeader(&state, pindex->pprev)) {
+                !PeerHasHeader(state, pindex) && PeerHasHeader(state, pindex->pprev)) {
 
             LogPrint(BCLog::NET, "%s sending header-and-ids %s to peer=%d\n", "PeerManager::NewValidBlock",
                     hashBlock.ToString(), pnode->GetId());
@@ -903,7 +897,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
         } else {
             // Send block from disk
             std::shared_ptr<CBlock> pblockRead = std::make_shared<CBlock>();
-            if (!m_chainman.ReadBlock(*pblockRead, pindex))
+            if (!m_chainman.ReadBlock(*pblockRead, *pindex))
                 assert(!"cannot load block from disk");
             pblock = pblockRead;
         }
@@ -966,7 +960,7 @@ void PeerManager::ProcessGetBlockData(CNode* pfrom, const CInv& inv)
 }
 
 //! Determine whether or not a peer can request a transaction, and return it (or nullptr if not found or not allowed).
-CTransactionRef PeerManager::FindTxForGetData(const CNode* peer, const uint256& txid, const std::chrono::seconds mempool_req, const std::chrono::seconds now)
+CTransactionRef PeerManager::FindTxForGetData(const CNode& peer, const uint256& txid, const std::chrono::seconds mempool_req, const std::chrono::seconds now)
 {
     auto txinfo = m_mempool.info(txid);
     if (txinfo.tx) {
@@ -982,7 +976,7 @@ CTransactionRef PeerManager::FindTxForGetData(const CNode* peer, const uint256& 
         LOCK(cs_main);
 
         // Otherwise, the transaction must have been announced recently.
-        if (State(peer->GetId())->m_recently_announced_invs.contains(txid)) {
+        if (State(peer.GetId())->m_recently_announced_invs.contains(txid)) {
             // If it was, it can be relayed from either the mempool...
             if (txinfo.tx) return std::move(txinfo.tx);
             // ... or the relay pool.
@@ -1024,7 +1018,7 @@ void PeerManager::ProcessGetData(CNode* pfrom, const std::atomic<bool>& interrup
             continue;
         }
 
-        CTransactionRef tx = FindTxForGetData(pfrom, inv.hash, mempool_req, now);
+        CTransactionRef tx = FindTxForGetData(*pfrom, inv.hash, mempool_req, now);
 
         if (tx) {
             m_connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::TX, *tx));
@@ -1924,7 +1918,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         }
 
         CBlock block;
-        bool ret = m_chainman.ReadBlock(block, pindex);
+        bool ret = m_chainman.ReadBlock(block, *pindex);
         assert(ret);
 
         SendBlockTransactions(block, req, pfrom);
@@ -2230,7 +2224,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
                 std::list<QueuedBlock>::iterator* queuedBlockIt = nullptr;
                 if (!MarkBlockAsInFlight(pfrom->GetId(), pindex->GetBlockHash(), pindex, &queuedBlockIt)) {
                     if (!(*queuedBlockIt)->partialBlock)
-                        (*queuedBlockIt)->partialBlock.reset(new PartiallyDownloadedBlock(&m_mempool));
+                        (*queuedBlockIt)->partialBlock = std::make_unique<PartiallyDownloadedBlock>(&m_mempool);
                     else {
                         // The block was already in flight using compact blocks from the same peer
                         LogPrint(BCLog::NET, "Peer sent us compact block we were already syncing!\n");
@@ -2681,7 +2675,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         else
         {
             LOCK(pfrom->cs_filter);
-            pfrom->pfilter.reset(new CBloomFilter(filter));
+            pfrom->pfilter = std::make_unique<CBloomFilter>(filter);
             pfrom->pfilter->UpdateEmptyFull();
             pfrom->fRelayTxes = true;
         }
@@ -2717,7 +2711,7 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
     {
         LOCK(pfrom->cs_filter);
         if (pfrom->GetLocalServices() & NODE_BLOOM) {
-            pfrom->pfilter.reset(new CBloomFilter());
+            pfrom->pfilter = std::make_unique<CBloomFilter>();
         }
         pfrom->fRelayTxes = true;
     }
@@ -2901,6 +2895,21 @@ bool PeerManager::ProcessMessages(CNode* pfrom, std::atomic<bool>& interruptMsgP
             PrintExceptionContinue(&e, "ProcessMessages()");
         }
     }
+    catch (const BadXFieldException& e)
+    {
+        // A header or block whose xfield this node cannot read, such as a type added by a
+        // later version: rejected with a warning, without penalising the peer.
+        m_connman.PushMessage(pfrom, CNetMsgMaker(INIT_PROTO_VERSION).Make(NetMsgType::REJECT, strCommand, REJECT_MALFORMED, std::string("error parsing message")));
+        // Warned about once per peer, so a peer repeating it cannot fill the log.
+        LOCK(cs_main);
+        CNodeState* nodestate = State(pfrom->GetId());
+        if (nodestate && !nodestate->m_warned_unreadable_xfield) {
+            nodestate->m_warned_unreadable_xfield = true;
+            LogPrintf("Warning: %s message from peer=%d has an xfield this node cannot read: %s\n", SanitizeString(strCommand), pfrom->GetId(), e.what());
+        } else {
+            LogPrint(BCLog::NET, "%s message from peer=%d has an xfield this node cannot read: %s\n", SanitizeString(strCommand), pfrom->GetId(), e.what());
+        }
+    }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, "ProcessMessages()");
     } catch (...) {
@@ -3027,6 +3036,18 @@ void PeerManager::EvictExtraOutboundPeers(int64_t time_in_seconds)
             }
         }
     }
+}
+
+void PeerManager::RunPeriodicTasks()
+{
+    // Stale tip checking and peer eviction are on two different timers, but we
+    // don't want them to get out of sync, so we combine them in one function
+    // and run it at the quicker (peer-eviction) interval.
+    static_assert(EXTRA_PEER_CHECK_INTERVAL < STALE_CHECK_INTERVAL, "peer eviction timer should be less than stale tip check timer");
+    const std::chrono::steady_clock::time_point now{std::chrono::steady_clock::now()};
+    if (now < m_next_extra_peer_check) return;
+    CheckForStaleTipAndEvictPeers();
+    m_next_extra_peer_check = now + std::chrono::seconds{EXTRA_PEER_CHECK_INTERVAL};
 }
 
 void PeerManager::CheckForStaleTipAndEvictPeers()
@@ -3222,9 +3243,9 @@ bool PeerManager::SendMessages(CNode* pto)
                     if (fFoundStartingHeader) {
                         // add this to the headers message
                         vHeaders.push_back(pindex->GetBlockHeader());
-                    } else if (PeerHasHeader(&state, pindex)) {
+                    } else if (PeerHasHeader(state, pindex)) {
                         continue; // keep looking for the first new block
-                    } else if (pindex->pprev == nullptr || PeerHasHeader(&state, pindex->pprev)) {
+                    } else if (pindex->pprev == nullptr || PeerHasHeader(state, pindex->pprev)) {
                         // Peer doesn't have this header but they do have the prior one.
                         // Start sending headers.
                         fFoundStartingHeader = true;
@@ -3255,7 +3276,7 @@ bool PeerManager::SendMessages(CNode* pto)
                     }
                     if (!fGotBlockFromCache) {
                         CBlock block;
-                        bool ret = m_chainman.ReadBlock(block, pBestIndex);
+                        bool ret = m_chainman.ReadBlock(block, *pBestIndex);
                         assert(ret);
                         CBlockHeaderAndShortTxIDs cmpctblock(block);
                         m_connman.PushMessage(pto, msgMaker.Make(NetMsgType::CMPCTBLOCK, cmpctblock));
@@ -3294,7 +3315,7 @@ bool PeerManager::SendMessages(CNode* pto)
                     }
 
                     // If the peer's chain has this block, don't inv it back.
-                    if (!PeerHasHeader(&state, pindex)) {
+                    if (!PeerHasHeader(state, pindex)) {
                         pto->PushInventory(CInv(MSG_BLOCK, hashToAnnounce));
                         LogPrint(BCLog::NET, "%s: sending inv peer=%d hash=%s\n", __func__,
                             pto->GetId(), hashToAnnounce.ToString());

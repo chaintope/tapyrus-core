@@ -15,6 +15,7 @@
 #include <uint256.h>
 #include <utilstrencodings.h>
 
+#include <atomic>
 #include <stdint.h>
 #include <string>
 
@@ -61,6 +62,46 @@ enum BlockStatus: uint32_t {
  * candidates to be the next block. A blockindex may have multiple pprev pointing
  * to it, but at most one of them can be part of the currently active branch.
  */
+class CBlockIndex;
+
+/**
+ * Where a block's data and its undo data are stored. BlockFileManager writes them
+ * when it stores or prunes the block; anyone may read them without cs_main. A
+ * position of 0 means "not stored", as a stored one always follows a record header.
+ */
+class BlockStoragePositions
+{
+public:
+    BlockStoragePositions() = default;
+    //! Copies the values, so CBlockIndex stays copyable.
+    BlockStoragePositions(const BlockStoragePositions& other);
+    BlockStoragePositions& operator=(const BlockStoragePositions& other);
+
+    //! Null when the block's data is not stored.
+    CDiskBlockPos BlockPos() const;
+    //! Null when the block's undo data is not stored.
+    CDiskBlockPos UndoPos() const;
+
+private:
+    friend class BlockFileManager;
+    friend class CDiskBlockIndex;
+    //! Test only, defined by the tests that use it.
+    friend void SetBlockStorageForTest(CBlockIndex& index, int32_t file, uint64_t data_pos, uint64_t undo_pos);
+
+    int32_t File() const { return m_file.load(); }
+    //! Stores the file before the position, so a reader that sees the position sees its file. No undo data yet.
+    void SetBlockPos(const CDiskBlockPos& pos);
+    void SetUndoPos(uint64_t pos) { m_undo_pos.store(pos); }
+    //! Prune: the positions only. The file is kept, so a reader racing the prune never pairs a position with another file.
+    void Clear();
+    //! As the block tree database holds them.
+    void Load(int32_t file, uint64_t data_pos, uint64_t undo_pos);
+
+    std::atomic<int32_t> m_file{0};
+    std::atomic<uint64_t> m_data_pos{0};
+    std::atomic<uint64_t> m_undo_pos{0};
+};
+
 class CBlockIndex
 {
 public:
@@ -76,14 +117,8 @@ public:
     //! height of the entry in the chain. The genesis block has height 0
     int nHeight;
 
-    //! Which # file this block is stored in (blk?????.dat)
-    int nFile;
-
-    //! Byte offset within blk?????.dat where this block's data is stored
-    uint64_t nDataPos;
-
-    //! Byte offset within rev?????.dat where this block's undo data is stored
-    uint64_t nUndoPos;
+    //! Where the block and its undo data are stored, in blk?????.dat and rev?????.dat; read without cs_main.
+    BlockStoragePositions m_storage;
 
     //! Number of transactions in this block.
     //! Note: in a potential headers-first mode, this number cannot be relied upon
@@ -117,9 +152,7 @@ public:
         pprev = nullptr;
         pskip = nullptr;
         nHeight = 0;
-        nFile = 0;
-        nDataPos = 0;
-        nUndoPos = 0;
+        m_storage = BlockStoragePositions();
         nTx = 0;
         nChainTx = 0;
         nStatus = 0;
@@ -150,23 +183,11 @@ public:
         xfield.operator=(block.xfield);
     }
 
-    CDiskBlockPos GetBlockPos() const {
-        CDiskBlockPos ret;
-        if (nStatus & BLOCK_HAVE_DATA) {
-            ret.nFile = nFile;
-            ret.nPos  = nDataPos;
-        }
-        return ret;
-    }
+    //! Null when the block's data is not stored. Needs no cs_main.
+    CDiskBlockPos GetBlockPos() const { return m_storage.BlockPos(); }
 
-    CDiskBlockPos GetUndoPos() const {
-        CDiskBlockPos ret;
-        if (nStatus & BLOCK_HAVE_UNDO) {
-            ret.nFile = nFile;
-            ret.nPos  = nUndoPos;
-        }
-        return ret;
-    }
+    //! Null when the block's undo data is not stored. Needs no cs_main.
+    CDiskBlockPos GetUndoPos() const { return m_storage.UndoPos(); }
 
     CBlockHeader GetBlockHeader() const
     {
@@ -283,12 +304,17 @@ public:
         READWRITE(VARINT_MODE(nHeight, VarIntMode::NONNEGATIVE_SIGNED));
         READWRITE(VARINT(nStatus));
         READWRITE(VARINT(nTx));
+        // The positions are atomic, so they go through plain values; the format is unchanged.
+        int32_t file{m_storage.m_file.load()};
+        uint64_t data_pos{m_storage.m_data_pos.load()};
+        uint64_t undo_pos{m_storage.m_undo_pos.load()};
         if (nStatus & (BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO))
-            READWRITE(VARINT_MODE(nFile, VarIntMode::NONNEGATIVE_SIGNED));
+            READWRITE(VARINT_MODE(file, VarIntMode::NONNEGATIVE_SIGNED));
         if (nStatus & BLOCK_HAVE_DATA)
-            READWRITE(VARINT(nDataPos));
+            READWRITE(VARINT(data_pos));
         if (nStatus & BLOCK_HAVE_UNDO)
-            READWRITE(VARINT(nUndoPos));
+            READWRITE(VARINT(undo_pos));
+        if (ser_action.ForRead()) m_storage.Load(file, data_pos, undo_pos);
 
         // block header
         READWRITE(this->nFeatures);

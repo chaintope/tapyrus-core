@@ -31,9 +31,7 @@
 #include <primitives/transaction.h>
 #include <script/script.h>
 #include <script/sigcache.h>
-#include <shutdown.h>
 #include <tinyformat.h>
-#include <transactioncolorchecker.h>
 //#include <timedata.h>
 #include <trace.h>
 #include <ui_interface.h>
@@ -387,8 +385,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
         // Read once here; the balance check below reuses it after the view
         // is switched away from the mempool.
         PrecomputedColorData colorData(tx, view, m_chainman.Settings(), m_chain.Tip()->nHeight + 1, m_chainman.IssuedColorIds());
-        const TransactionColorChecker colorChecker(colorData);
-        if (!colorChecker.CheckOutputColorIds(state))
+        if (!colorData.CheckOutputColorIds(state))
             return false;
 
         // Bring the best block into scope
@@ -629,7 +626,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
                     __func__, hash.ToString(), FormatStateMessage(state));
         }
 
-        if (!colorChecker.CheckTokenBalances(state, g_policy_settings->minRelayTxFee.GetFee(nSize)))
+        if (!colorData.CheckTokenBalances(state, g_policy_settings->minRelayTxFee.GetFee(nSize)))
             return false;
 
         if (options.test_only) {
@@ -857,7 +854,7 @@ bool GetTransaction(ChainstateManager& chainman, TxIndex* txindex, const uint256
 
     if (pindexSlow) {
         CBlock block;
-        if (chainman.ReadBlock(block, pindexSlow)) {
+        if (chainman.ReadBlock(block, *pindexSlow)) {
             for (const auto& tx : block.vtx) {
                 if (tx->GetHashMalFix() == hash) {
                     txOut = tx;
@@ -1038,7 +1035,7 @@ bool ChainstateManager::ProcessNewBlockHeaders(const std::vector<CBlockHeader>& 
     return true;
 }
 
-bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock> pblock, bool fForceProcessing, bool *fNewBlock)
+bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& pblock, bool fForceProcessing, bool *fNewBlock)
 {
     AssertLockNotHeld(cs_main);
 

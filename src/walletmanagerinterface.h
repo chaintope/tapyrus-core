@@ -6,6 +6,8 @@
 #ifndef TAPYRUS_WALLETMANAGERINTERFACE_H
 #define TAPYRUS_WALLETMANAGERINTERFACE_H
 
+#include <shutdownlistener.h>
+
 #include <memory>
 #include <vector>
 
@@ -19,7 +21,7 @@ class Chain;
 } // namespace interfaces
 
 /** What the node calls on the wallets, so it needs no wallet headers. */
-class WalletManagerInterface {
+class WalletManagerInterface : public ShutdownListener {
 public:
     //! The manager, owning chain and building its options with builder, or null without wallet support or with -disablewallet.
     //! @throws OptionsError for an invalid wallet option.
@@ -31,12 +33,13 @@ public:
 
     /** Register wallet RPC*/
     virtual void RegisterRPC(CRPCTable& table) = 0;
-    /** Verify wallets */
-    virtual bool Verify() = 0;
-    /** Open wallets*/
-    virtual bool Open() = 0;
-    /** Start wallets*/
-    virtual void Start() = 0;
+    /**
+     * Verifies the -wallet wallet files, salvaging one when asked to. It needs no node component, so init runs it
+     * before any thread starts; false after reporting a failure.
+     */
+    virtual bool VerifyWallets() = 0;
+    /** Opens and starts the -wallet wallets once the node has started; false after reporting a failure. */
+    virtual bool StartWallets() = 0;
     /** Flush Wallets*/
     virtual void Flush() = 0;
     /** Stop Wallets*/

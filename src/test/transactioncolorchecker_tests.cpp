@@ -19,7 +19,6 @@
 #include <script/script.h>
 #include <script/standard.h>
 #include <test/test_tapyrus.h>
-#include <transactioncolorchecker.h>
 #include <validation.h>
 
 #include <cstdint>
@@ -32,7 +31,7 @@
 
 namespace {
 
-// The colour checks as they were before TransactionColorChecker, kept
+// The colour checks as they were before PrecomputedColorData carried them, kept
 // unchanged as the reference for the differential test below.
 bool LegacyCheckColorIdentifierValidity(ChainstateManager& chainman, const CTransaction& tx, CValidationState& state, CCoinsViewCache &inputs, int32_t blockHeight) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 bool LegacyVerifyTokenBalances(ChainstateManager& chainman, const CTransaction& tx, CValidationState& state, const CCoinsViewCache& inputs, CAmount minrelayFee, std::set<ColorIdentifier>* newIssuances, int32_t blockHeight);
@@ -307,7 +306,7 @@ BOOST_FIXTURE_TEST_SUITE(transactioncolorchecker_tests, BasicTestingSetup)
 
 // Random transactions over TPC, colored, non-standard, spent and missing
 // coins must get the same result, reject reason, code, DoS score and new
-// issuances from TransactionColorChecker as from the old functions.
+// issuances from PrecomputedColorData as from the old functions.
 BOOST_AUTO_TEST_CASE(checker_matches_legacy_functions)
 {
     const uint32_t iterations{4000};
@@ -383,11 +382,10 @@ BOOST_AUTO_TEST_CASE(checker_matches_legacy_functions)
 
         LOCK(cs_main);
         PrecomputedColorData data(tx, view, m_node.chainman->Settings(), height, m_node.chainman->IssuedColorIds());
-        const TransactionColorChecker checker(data);
 
         CValidationState legacyOutputState, checkerOutputState;
         const bool legacyOutputOk = LegacyCheckColorIdentifierValidity(*m_node.chainman, tx, legacyOutputState, view, height);
-        const bool checkerOutputOk = checker.CheckOutputColorIds(checkerOutputState);
+        const bool checkerOutputOk = data.CheckOutputColorIds(checkerOutputState);
         CheckSame(Capture(legacyOutputOk, legacyOutputState), Capture(checkerOutputOk, checkerOutputState));
         if (checkerOutputOk)
             ++outputChecksPassed;
@@ -395,9 +393,9 @@ BOOST_AUTO_TEST_CASE(checker_matches_legacy_functions)
         CValidationState legacyBalanceState, checkerBalanceState;
         std::set<ColorIdentifier> legacyIssuances, checkerIssuances;
         const bool legacyBalanceOk = LegacyVerifyTokenBalances(*m_node.chainman, tx, legacyBalanceState, view, minFee, &legacyIssuances, height);
-        const bool checkerBalanceOk = checker.CheckTokenBalances(checkerBalanceState, minFee);
+        const bool checkerBalanceOk = data.CheckTokenBalances(checkerBalanceState, minFee);
         if (checkerBalanceOk) {
-            checker.GetNewIssuances(checkerIssuances);
+            data.GetNewIssuances(checkerIssuances);
             ++balanceChecksPassed;
         }
         CheckSame(Capture(legacyBalanceOk, legacyBalanceState, legacyIssuances),

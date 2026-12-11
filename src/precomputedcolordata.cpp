@@ -6,9 +6,16 @@
 
 #include <chainstatemanager.h>
 #include <coinsviewcache.h>
+#include <consensus/validation.h>
 #include <issuedcolorids.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <vector>
 
 
 PrecomputedColorData::PrecomputedColorData(const CTransaction& tx, const CCoinsViewCache& inputs, const ConsensusSettings& settings, int32_t blockHeight, const CIssuedColorIds& issued)
@@ -74,4 +81,130 @@ CAmount PrecomputedColorData::TpcOut() const
 {
     const auto it = m_output_balances.find(ColorIdentifier());
     return it == m_output_balances.end() ? CAmount{0} : it->second;
+}
+
+bool PrecomputedColorData::CheckOutputColorIds(CValidationState& state) const
+{
+    // Each NFT colorid must appear on exactly one output.
+    std::map<ColorIdentifier, uint32_t> nftOutputCount;
+
+    for (const PrecomputedColorData::Output& out : m_outputs) {
+        if (!out.colored)
+            continue;
+
+        if (out.colorId.type == TokenTypes::NONE) {
+            if (m_cp2sh_colored_active)
+                return state.DoS(100, false, REJECT_INVALID, "bad-txns-nonstandard-opcolor");
+            continue;
+        }
+
+        if (out.value <= 0)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-token-value");
+
+        if (out.colorId.type == TokenTypes::NFT)
+            nftOutputCount[out.colorId]++;
+
+        // The first unspent input the colorid derives from: issued from a TPC
+        // input, or transferred from an input of the same colorid.
+        bool matchFound = false;
+        bool isIssuance = false;
+        for (const PrecomputedColorData::Input& in : m_inputs) {
+            if (in.nonstandardColored) {
+                if (m_cp2sh_colored_active)
+                    return state.DoS(100, false, REJECT_INVALID, "bad-txns-nonstandard-opcolor");
+                continue;
+            }
+
+            ColorIdentifier inColorId;
+            switch (in.colorId.type) {
+                case TokenTypes::NONE:
+                    if (out.colorId.type == TokenTypes::REISSUABLE) {
+                        inColorId = in.scriptColorId;
+                    } else {
+                        inColorId = in.outpointColorId;
+                        inColorId.type = out.colorId.type;
+                    }
+                    break;
+                case TokenTypes::REISSUABLE:
+                case TokenTypes::NON_REISSUABLE:
+                case TokenTypes::NFT:
+                    inColorId = in.colorId;
+                    break;
+                default:
+                    continue;
+            }
+
+            if (inColorId == out.colorId && !in.spent) {
+                matchFound = true;
+                isIssuance = in.colorId.type == TokenTypes::NONE;
+                break;
+            }
+        }
+
+        if (!matchFound)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-token-noinput");
+
+        if (out.colorId.type == TokenTypes::NFT && out.value != 1)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-nft-amount");
+
+        // A non-reissuable or NFT colorid is issued once; several outputs of one
+        // non-reissuable issuance split its supply.
+        if (isIssuance && out.issued)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-colorid-already-issued");
+    }
+
+    for (const auto& entry : nftOutputCount) {
+        if (entry.second != 1)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-nft-output-count");
+    }
+    return true;
+}
+
+bool PrecomputedColorData::CheckTokenBalances(CValidationState& state, CAmount minFee) const
+{
+    const std::vector<PrecomputedColorData::Input>& inputs = m_inputs;
+    const std::optional<size_t> outOfRange = m_first_out_of_range_input;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        // Before the softfork a non-standard OP_COLOR input counts as TPC.
+        if (inputs[i].nonstandardColored && m_cp2sh_colored_active)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-nonstandard-opcolor");
+        if (outOfRange == i)
+            return state.DoS(100, false, REJECT_INVALID, "bad-txns-inputvalues-outofrange");
+    }
+
+    const CAmount tpcIn = TpcIn();
+    const CAmount tpcOut = TpcOut();
+    if (tpcIn <= 0)
+        return state.Invalid(false, REJECT_INSUFFICIENTFEE, "bad-txns-token-without-fee");
+
+    const TxColoredCoinBalancesMap& inBalances = m_input_balances;
+    for (const auto& out : m_output_balances) {
+        const auto in = inBalances.find(out.first);
+        if (in == inBalances.end()) {
+            // A colorid with no input is an issuance, paid for in TPC.
+            if (tpcIn < 0 || tpcIn - tpcOut - minFee < 0)
+                return state.Invalid(false, REJECT_INSUFFICIENTFEE, "bad-txns-token-insufficient");
+        } else if (out.second > in->second) {
+            return state.Invalid(false, REJECT_INVALID, "bad-txns-token-balance");
+        }
+    }
+    return true;
+}
+
+void PrecomputedColorData::GetNewIssuances(std::set<ColorIdentifier>& issuances) const
+{
+    for (const PrecomputedColorData::Output& out : m_outputs) {
+        if (out.colorId.type != TokenTypes::NON_REISSUABLE && out.colorId.type != TokenTypes::NFT)
+            continue;
+        for (const PrecomputedColorData::Input& in : m_inputs) {
+            if (in.colorId.type != TokenTypes::NONE)
+                continue;
+            ColorIdentifier inColorId = in.outpointColorId;
+            inColorId.type = out.colorId.type;
+            if (inColorId == out.colorId) {
+                issuances.insert(out.colorId);
+                break;
+            }
+        }
+    }
 }

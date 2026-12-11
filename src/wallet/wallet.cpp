@@ -29,7 +29,6 @@
 #include <script/sign.h>
 #include <script/signaturecreator.h>
 #include <script/signaturedata.h>
-#include <shutdown.h>
 #include <utilmoneystr.h>
 #include <wallet/fees.h>
 #include <wallet/walletnotifications.h>
@@ -443,10 +442,10 @@ void CWallet::SetMinVersion(int nVersion, WalletBatch* batch_in)
 
     nWalletVersion = nVersion;
 
-    WalletBatch* batch = batch_in ? batch_in : new WalletBatch(*database);
-    batch->WriteMinVersion(nWalletVersion);
-    if (!batch_in)
-        delete batch;
+    std::unique_ptr<WalletBatch> own_batch;
+    if (!batch_in) own_batch = std::make_unique<WalletBatch>(*database);
+    WalletBatch& batch = batch_in ? *batch_in : *own_batch;
+    batch.WriteMinVersion(nWalletVersion);
 }
 
 std::set<uint256> CWallet::GetConflicts(const uint256& txid) const
@@ -608,9 +607,10 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         LOCK(cs_wallet);
         mapMasterKeys[++nMasterKeyMaxID] = kMasterKey;
         assert(!encrypted_batch);
-        encrypted_batch = new WalletBatch(*database);
+        // Owned here for the duration of the encryption; the member only lets the key-adding code find it.
+        std::unique_ptr<WalletBatch> owned_batch = std::make_unique<WalletBatch>(*database);
+        encrypted_batch = owned_batch.get();
         if (!encrypted_batch->TxnBegin()) {
-            delete encrypted_batch;
             encrypted_batch = nullptr;
             return false;
         }
@@ -619,7 +619,6 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         if (!EncryptKeys(_vMasterKey))
         {
             encrypted_batch->TxnAbort();
-            delete encrypted_batch;
             // We now probably have half of our keys encrypted in memory, and half not...
             // die and let the user reload the unencrypted wallet.
             assert(false);
@@ -629,14 +628,13 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         SetMinVersion(FEATURE_BASE, encrypted_batch);
 
         if (!encrypted_batch->TxnCommit()) {
-            delete encrypted_batch;
             // We now have keys encrypted in memory, but not on disk...
             // die to avoid confusion and let the user reload the unencrypted wallet.
             assert(false);
         }
 
-        delete encrypted_batch;
         encrypted_batch = nullptr;
+        owned_batch.reset();
 
         Lock();
         Unlock(strWalletPassphrase);
@@ -1707,7 +1705,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     double progress_end = chain().guessVerificationProgress(end_hash);
     double progress_current = progress_begin;
     int block_height = start_height;
-    while (!fAbortRescan && !ShutdownRequested()) {
+    while (!fAbortRescan && !chain().IsShutdownRequested()) {
         if (block_height % 100 == 0 && progress_end - progress_begin > 0.0) {
             ShowProgress(strprintf("%s " + _("Rescanning..."), GetDisplayName()), std::max(1, std::min(99, (int)((progress_current - progress_begin) / (progress_end - progress_begin) * 100))));
         }
@@ -1772,7 +1770,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     if (block_height && fAbortRescan) {
         WalletLogPrintf("Rescan aborted at block %d. Progress=%f\n", block_height, progress_current);
         result.status = ScanResult::USER_ABORT;
-    } else if (block_height && ShutdownRequested()) {
+    } else if (block_height && chain().IsShutdownRequested()) {
         WalletLogPrintf("Rescan interrupted by shutdown request at block %d. Progress=%f\n", block_height, progress_current);
         result.status = ScanResult::USER_ABORT;
     } else {
@@ -2517,11 +2515,11 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
         // explicitly shuffling the outputs before processing
         std::shuffle(vCoins.begin(), vCoins.end(), FastRandomContext());
     }
-    std::vector<OutputGroup> groups = GroupOutputs(vCoins, !avoid_partial_spends);
+    const std::vector<OutputGroup> groups = GroupOutputs(vCoins, !avoid_partial_spends);
 
     size_t max_ancestors = (size_t)std::max<int64_t>(1, g_policy_settings->ancestorLimit);
     size_t max_descendants = (size_t)std::max<int64_t>(1, g_policy_settings->descendantLimit);
-    bool fRejectLongChains = m_options.reject_long_chains;
+    const bool fRejectLongChains = m_options.reject_long_chains;
 
     bool res = nTargetValue <= nValueFromPresetInputs ||
         SelectCoinsMinConf(nTargetValue - nValueFromPresetInputs, CoinEligibilityFilter(1, 6, 0), groups, setCoinsRet, nValueRet, coin_selection_params, bnb_used, colorId) ||
@@ -4044,7 +4042,7 @@ void CWallet::MarkPreSplitKeys()
     }
 }
 
-bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged)
+bool CWallet::Verify(const std::string& wallet_file, bool salvage_wallet, const WalletOptions& options, std::string& error_string, std::optional<SalvagedWalletFile>& salvaged)
 {
     // Do some checking on wallet path. It should be either a:
     //
@@ -4052,7 +4050,7 @@ bool CWallet::Verify(std::string wallet_file, bool salvage_wallet, const WalletO
     // 2. Path to an existing directory.
     // 3. Path to a symlink to a directory.
     // 4. For backwards compatibility, the name of a data file in -walletdir.
-    fs::path wallet_path = fs::path(FederationParams().Paths().WalletDir() / fs::path(wallet_file));
+    const fs::path wallet_path = fs::path(FederationParams().Paths().WalletDir() / fs::path(wallet_file));
     fs::file_type path_type = fs::symlink_status(wallet_path).type();
     if (!(path_type == std::filesystem::file_type::not_found ||
           path_type == std::filesystem::file_type::directory ||
@@ -4227,7 +4225,7 @@ std::shared_ptr<CWallet> CWallet::CreateWalletFromFile(interfaces::Chain* chain,
             if (notifications) notifications->ReportPrivateKeysInDisabledWallet(walletFile);
         }
     } else if (options.use_hd) {
-        bool useHD = *options.use_hd;
+        const bool useHD = *options.use_hd;
         if (walletInstance->IsHDEnabled() && !useHD) {
             InitError(strprintf(_("Error loading %s: You can't disable HD on an already existing HD wallet"), walletFile));
             return nullptr;

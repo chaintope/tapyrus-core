@@ -220,7 +220,7 @@ public:
     /** Adds the loaded blocks that could become the tip to the candidates. */
     void LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    bool ActivateBestChain(CValidationState &state, std::shared_ptr<const CBlock> pblock);
+    bool ActivateBestChain(CValidationState &state, const std::shared_ptr<const CBlock>& pblock);
 
     /**
      * Update the on-disk chain state.
@@ -243,7 +243,7 @@ public:
     // Block (dis)connection on a given view and issued colorIds:
     DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view, CIssuedColorIds& issuedColorIds, bool fDryRun = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex,
-                    CCoinsViewCache& view, CIssuedColorIds& issuedColorIds, bool fJustCheck = false);
+                    CCoinsViewCache& view, CIssuedColorIds& issuedColorIds, bool fJustCheck = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     //! As above, on the manager's live issued colorIds.
     DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex, CCoinsViewCache& view, bool fJustCheck = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
@@ -317,7 +317,7 @@ private:
     void ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pindexNew, const CDiskBlockPos& pos) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 
-    bool RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool RollforwardBlock(const CBlockIndex& pindex, CCoinsViewCache& inputs) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 } ;
 
 #endif //BITCOIN_CHAINSTATE_H

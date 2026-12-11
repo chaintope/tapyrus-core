@@ -956,6 +956,14 @@ void TapyrusGUI::message(const QString &title, const QString &message, unsigned 
         showNormalIfMinimized();
         QMessageBox mBox(static_cast<QMessageBox::Icon>(nMBoxIcon), strTitle, message, buttons, this);
         mBox.setTextFormat(Qt::PlainText);
+        // A question left open when the node is asked to shut down is closed without an answer.
+        QTimer shutdownCheck;
+        if (style & CClientUIInterface::BTN_MASK) {
+            connect(&shutdownCheck, &QTimer::timeout, &mBox, [this, &mBox] {
+                if (m_node.IsShutdownRequested()) mBox.done(QDialog::Rejected);
+            });
+            shutdownCheck.start(100);
+        }
         int r = mBox.exec();
         if (ret != nullptr)
             *ret = r == QMessageBox::Ok;
@@ -1189,12 +1197,19 @@ void TapyrusGUI::toggleHidden()
 
 void TapyrusGUI::detectShutdown()
 {
-    if (m_node.shutdownRequested())
-    {
-        if(rpcConsole)
-            rpcConsole->hide();
-        qApp->quit();
-    }
+    // A signal only sets the node's status. Posting it makes it a request like any other,
+    // which a request posted before it makes no new one of.
+    if (m_node.IsShutdownRequested()) m_node.RequestShutdown();
+    // The GUI thread handles the posted requests until it waits on them itself;
+    // the application is told of each one and shuts the GUI down.
+    m_node.ProcessShutdownRequests();
+}
+
+void TapyrusGUI::hideForShutdown()
+{
+    if (rpcConsole)
+        rpcConsole->hide();
+    hide();
 }
 
 void TapyrusGUI::showProgress(const QString &title, int nProgress)

@@ -23,6 +23,8 @@ Test the output of RPC Getblockchaininfo before reorg and after reorg. Verify bl
 Restart the node with -reindex, -reindex-chainstate and -loadblock options, and without options. This triggers a full rewind of block index. Verify that the tip reaches B51 at the end.
 
 Then, on node0 alone (#523): with the max block size lowered to 0.5MB, B58 raises it to 1MB and is sent as a header only; a 0.9MB block on it is stored, and both connect when B58's block arrives. B60 lowers it to 0.5MB again as a header only; a 0.9MB block on it is rejected, while a small one is stored and connects with B60's block.
+
+Finally, stray headers, blocks and compact blocks with unknown xfield types (3 and 0xff) are rejected, with a warning for the peer's first one only, and the peer stays connected, also when a valid header comes first in the message and when they are sent again and again; headers with a 20-byte aggregate key or a cut-off max block size are rejected without a disconnect; submitblock cannot decode such a block; and the chain is unchanged and still takes a valid block.
 """
 import time
 import shutil, os
@@ -35,11 +37,21 @@ from test_framework.timeout_config import TAPYRUSD_MIN_TIMEOUT, TAPYRUSD_REORG_T
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, bytes_to_hex_str, hex_str_to_bytes, NetworkDirName, connect_nodes, assert_raises_rpc_error, wait_until, Node3SyncStallDetector
 from test_framework.script import CScript, OP_CHECKSIG, OP_TRUE, SignatureHash, SIGHASH_ALL, MAX_SCRIPT_SIZE
-from test_framework.messages import CTransaction, MAX_BLOCK_BASE_SIZE, CTxOut, CTxIn, COutPoint, uint256_from_str, ser_compact_size, msg_block, msg_headers, CBlockHeader
+from test_framework.messages import CTransaction, MAX_BLOCK_BASE_SIZE, CTxOut, CTxIn, COutPoint, uint256_from_str, ser_compact_size, msg_block, msg_cmpctblock, msg_headers, CBlockHeader, HeaderAndShortIDs
 
 MAX_BLOCK_SIGOPS = int((100000 - 1000) / 50)
 
 reverse_bytes = (lambda txid  : txid[-1: -len(txid)-1: -1])
+
+# A headers message with a payload built by hand.
+class msg_raw_headers():
+    command = b"headers"
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def serialize(self):
+        return self.payload
 
 # TestP2PConn: A peer we use to send messages to bitcoind, and store responses.
 class TestP2PConn(P2PDataStore):
@@ -715,6 +727,78 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
             { '1000000' : 59},
             { '500000' : 61},
         ])
+
+        self.log.info("Stray headers and blocks with xfields the node cannot read")
+        self.tip = small.hash
+        tip_before = node.getbestblockhash()
+        max_block_sizes_before = node.getblockchaininfo()["maxBlockSizes"]
+        self.block_time += 1
+        valid = self.new_block(62)
+        valid.solve(self.aggprivkey[1])
+        unknown_types = []
+        for xfield_type in [3, 0xff]:
+            stray = self.new_block(62)
+            stray.xfieldType = xfield_type
+            stray.solve(self.aggprivkey[1])
+            unknown_types.append(stray)
+
+        # Each is rejected, with a warning for the peer's first; the peer is not penalised, and nothing is stored.
+        self.reconnect_p2p(node)
+        self.warned_unreadable_xfield = False
+        for stray in unknown_types:
+            self.send_and_expect_warning(node, msg_headers([CBlockHeader(stray)]))
+            self.send_and_expect_warning(node, msg_block(stray))
+            compact = HeaderAndShortIDs()
+            compact.initialize_from_block(stray)
+            self.send_and_expect_warning(node, msg_cmpctblock(compact.to_p2p()))
+            assert_raises_rpc_error(-5, "Block not found", node.getblockheader, stray.hash)
+        # A valid header in the same headers message is not processed either.
+        unknown_types[1].hashPrevBlock = valid.sha256
+        self.send_and_expect_warning(node, msg_headers([CBlockHeader(valid), CBlockHeader(unknown_types[1])]))
+        assert_raises_rpc_error(-5, "Block not found", node.getblockheader, valid.hash)
+        # Sent over and over on the same connection.
+        for _ in range(5):
+            self.send_and_expect_warning(node, msg_headers([CBlockHeader(unknown_types[0])]))
+
+        # Known types with broken values: rejected, the peer stays connected.
+        short_key = self.new_block(62)
+        short_key.xfieldType = 1
+        short_key.xfield = bytes(20)
+        short_key.solve(self.aggprivkey[1])
+        node.p2p.send_message(msg_headers([CBlockHeader(short_key)]))
+        node.p2p.sync_with_ping()
+        assert_raises_rpc_error(-5, "Block not found", node.getblockheader, short_key.hash)
+        cut_size = self.new_block(62)
+        cut_size.xfieldType = 2
+        cut_size.xfield = MAX_BLOCK_BASE_SIZE
+        # The header up to and including its xfield type, then two of the size's four bytes.
+        node.p2p.send_message(msg_raw_headers(ser_compact_size(1) + CBlockHeader(cut_size).serialize()[:107]))
+        node.p2p.sync_with_ping()
+        assert node.p2p.is_connected
+
+        # submitblock cannot decode such a block.
+        assert_raises_rpc_error(-22, "Block decode failed", node.submitblock, bytes_to_hex_str(unknown_types[0].serialize()))
+
+        # The chain is unchanged and still takes a valid block.
+        assert_equal(node.getbestblockhash(), tip_before)
+        assert_equal(node.getblockchaininfo()["maxBlockSizes"], max_block_sizes_before)
+        node.p2p.send_blocks_and_test([valid], node, success=True)
+        assert_equal(node.getbestblockhash(), valid.hash)
+
+    def send_and_expect_warning(self, node, message):
+        """Sends the message and checks that the node logs it, with a warning only for the
+        peer's first such message, and keeps the peer."""
+        debug_log = os.path.join(node.datadir, NetworkDirName(), "debug.log")
+        log_size = os.path.getsize(debug_log)
+        node.p2p.send_message(message)
+        node.p2p.sync_with_ping()
+        with open(debug_log, encoding="utf-8", errors="replace") as log:
+            log.seek(log_size)
+            new_lines = [line for line in log.read().splitlines() if "has an xfield this node cannot read" in line]
+        assert_equal(len(new_lines), 1)
+        assert_equal("Warning:" in new_lines[0], not self.warned_unreadable_xfield)
+        self.warned_unreadable_xfield = True
+        assert node.p2p.is_connected
 
     def connectNodeAndCheck(self, n, expectedAggPubKeys, expectedblockheights):
         #this function tests HEADERS message processing in node 'n'

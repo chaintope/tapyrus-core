@@ -7,8 +7,8 @@
 #include <util.h>
 #include <validation.h>
 #include <blockfilemanager.h>
+#include <chainnotifications.h>
 #include <chainstatemanager.h>
-#include <index/indexnotifications.h>
 
 constexpr char DB_BEST_BLOCK = 'B';
 
@@ -106,7 +106,7 @@ void BaseIndex::ThreadSync()
             }
 
             CBlock block;
-            if (!m_chainman.ReadBlock(block, pindex)) {
+            if (!m_chainman.ReadBlock(block, *pindex)) {
                 m_notifications.ReportFatalError(FatalErrorReason::INDEX_BLOCK_READ_FAILED, pindex->GetBlockHash().ToString());
                 return;
             }

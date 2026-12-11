@@ -10,6 +10,7 @@
 #include <crypto/common.h>
 #include <uint256.h>
 
+#include <chrono>
 #include <stdint.h>
 #include <limits>
 
@@ -88,6 +89,9 @@ void GetStrongRandBytes(unsigned char* buf, int num) noexcept;
  * Thread-safe.
  */
 void RandAddPeriodic() noexcept;
+
+//! How often the main thread calls RandAddPeriodic().
+static constexpr std::chrono::seconds RAND_ADD_PERIODIC_INTERVAL{60};
 
 /**
  * Gathers entropy from the low bits of the time at which events occur. Should
