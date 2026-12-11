@@ -93,18 +93,48 @@ public:
         CoinsViewOptions coins_view_options;
     };
 
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        virtual Options BuildChainstateOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
     //! Declared here and defined in the .cpp, so this header needs only a
     //! forward declaration of Chainstate.
     //! signals delivers what the chain does to its subscribers.
-    explicit ChainstateManager(CMainSignals& signals);
+    //! The built options are fixed for the manager's life.
+    ChainstateManager(const OptionsBuilder& builder, CMainSignals& signals);
     ~ChainstateManager();
 
     //! What validation tells its subscribers through: blocks connected, transactions accepted.
     CMainSignals& ValidationSignals() const { return m_signals; }
-    /** Sets the options once at start-up; tests set them again for each fixture. */
-    void InitOptions(const Options& options);
 
-    const Options& GetOptions() const { assert(m_options); return *m_options; }
+    /** -reindex-chainstate: the coins database is rebuilt from the block files. */
+    bool IsReindexingChainState() const { return m_options.fReindexChainState; }
+    /** -checkblockindex: the block index is checked for consistency after every change. */
+    bool ChecksBlockIndex() const { return m_options.fCheckBlockIndex; }
+    /** The block whose ancestors' scripts are assumed valid; null for none. */
+    const uint256& AssumeValidBlock() const { return m_options.hashAssumeValid; }
+    /** A tip older than this, in seconds, keeps the node in initial block download. */
+    int64_t MaxTipAge() const { return m_options.nMaxTipAge; }
+    /** Script-check worker threads; 0 checks scripts on the connecting thread. */
+    int32_t ScriptCheckThreads() const { return m_options.nScriptCheckThreads; }
+    /** Bytes the in-memory coins cache may use. */
+    uint64_t CoinCacheUsage() const { return m_options.nCoinCacheUsage; }
+    /** -stopatheight: the node shuts down once the chain reaches it; 0 never. */
+    int32_t StopAtHeight() const { return m_options.nStopAtHeight; }
+    /** -checkblocks: blocks verified at start-up and by default in verifychain; 0 all. */
+    int32_t CheckBlocks() const { return m_options.nCheckBlocks; }
+    /** -checklevel: how thoroughly they are verified (0-4). */
+    int32_t CheckLevel() const { return m_options.nCheckLevel; }
+    /** What the coins, block index and index databases are opened with. */
+    const DBOptions& DatabaseOptions() const { return m_options.db_options; }
+    /** How the coins database writes its changes. */
+    const CoinsViewOptions& CoinsDBWriteOptions() const { return m_options.coins_view_options; }
 
     /** Sets the xfield values that apply before any change, from the network's genesis block. */
     void InitXFieldIndex();
@@ -159,9 +189,10 @@ public:
     void SetNotifications(ChainNotifications* notifications) { m_notifications = notifications; }
     ChainNotifications& Notifications() const { assert(m_notifications); return *m_notifications; }
 
-    /** Creates the block file manager once -prune is known; replaces any earlier one, keeping the block index.
-     *  Requires SetNotifications first; the block file manager reports its fatal file errors through them. */
-    void InitBlockFileManager(const BlockFileManager::Options& options);
+    /** Creates the block file manager once the federation's paths are known; replaces any earlier one, keeping
+     *  the block index. Requires SetNotifications first; the block file manager reports its fatal file errors
+     *  through them. @throws OptionsError for an invalid -prune. */
+    void InitBlockFileManager(const BlockFileManager::OptionsBuilder& builder);
 
     BlockFileManager& GetBlockFileManager() { assert(m_block_file_manager); return *m_block_file_manager; }
     /** Destroys the block file manager before the notifications it reports to. */
@@ -240,7 +271,7 @@ private:
     /** Tells the GUI when the best header changes. */
     void NotifyHeaderTip() LOCKS_EXCLUDED(cs_main);
 
-    std::unique_ptr<const Options> m_options;
+    const Options m_options;
     CIssuedColorIds m_issued_colorids GUARDED_BY(cs_main);
     CBlockIndex* m_best_header GUARDED_BY(cs_main){nullptr};
     CBlockIndex* m_best_invalid GUARDED_BY(cs_main){nullptr};

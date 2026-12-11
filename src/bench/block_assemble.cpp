@@ -88,25 +88,18 @@ static void AssembleBlock(benchmark::State& state)
     SelectFederationParams(TAPYRUS_OP_MODE::DEV, TAPYRUS_MODES::GetDefaultNetworkId(TAPYRUS_OP_MODE::DEV), {}, paths);
     FederationParams().Paths().CreateDirectories();
     writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
+    const BenchOptionsBuilder builder;
     // Before the manager, which refers to them, so they are destroyed after it.
     NotificationHub notifications;
     CBlockPolicyEstimator fee_estimator;
-    CTxMemPool mempool;
+    CTxMemPool mempool{builder};
     const MempoolFeeListener fee_listener(mempool, fee_estimator);
     SignalsManager signals_manager;
-    ChainstateManager chainman(signals_manager.ValidationSignals());
+    ChainstateManager chainman(builder, signals_manager.ValidationSignals());
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::DEV, FederationParams().NetworkId()));
     chainman.InitXFieldIndex();
-    // The default options start no script-check worker threads, so scripts are checked on the connecting thread.
-    ChainstateManager::Options chainstate_options;
-    chainstate_options.nCoinCacheUsage = size_t{5000} * 300;
-    chainman.InitOptions(chainstate_options);
     chainman.SetNotifications(&notifications);
-    BlockFileManager::Options block_file_options;
-    block_file_options.nPruneAfterHeight = Params().PruneAfterHeight();
-    block_file_options.blocksDir = FederationParams().Paths().BlocksDir();
-    block_file_options.dataDir = FederationParams().Paths().NetDataDir();
-    chainman.InitBlockFileManager(block_file_options);
+    chainman.InitBlockFileManager(builder);
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     chainman.InitializeChainstate(mempool);
 
@@ -119,14 +112,14 @@ static void AssembleBlock(benchmark::State& state)
 
     {
         LOCK(cs_main);
-        chainman.ValidationCaches().Resize(CacheSettings(BenchOptionsBuilder{}).nValidationCacheBytes);
+        chainman.ValidationCaches().Resize(CacheSettings(builder).nValidationCacheBytes);
     }
 
     signals_manager.Start();
     {
         {
             LOCK(cs_main);
-            blockIndex.OpenDB(1 << 20, true, false, chainman.GetOptions().db_options);
+            blockIndex.OpenDB(1 << 20, true, false, chainman.DatabaseOptions());
             Chainstate& chainstate = chainman.ActiveChainstate();
             chainstate.InitCoinsDB(1 << 23, true, false);
             chainstate.InitCoinsCache();

@@ -36,6 +36,7 @@
 namespace miner_tests {
 /** Mines the test's blocks from its own mempool. */
 struct MinerTestingSetup : public TestingSetup {
+    explicit MinerTestingSetup(const ChainstateArgs& chainstate_args = {}) : TestingSetup(TAPYRUS_MODES::PROD, chainstate_args) {}
     BlockAssembler AssemblerForTest();
     //! Options read from the active tip, with -blockmaxsize set to max_size.
     BlockAssembler::Options OptionsWithMaxSize(const std::string& max_size);
@@ -46,6 +47,11 @@ struct MinerTestingSetup : public TestingSetup {
                       std::unique_ptr<CBlockTemplate> &pblocktemplate, int &baseheight,
                       std::vector<CTransactionRef> &txFirst);
     void TestPackageSelection(const CChainParams& chainparams, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(m_node.mempool->cs);
+};
+
+/** Mines with checkpoints off, so the test's blocks need not pass the network's checkpoints. */
+struct NoCheckpointsMinerTestingSetup : public MinerTestingSetup {
+    NoCheckpointsMinerTestingSetup() : MinerTestingSetup({{"-checkpoints", "0"}}) {}
 };
 } // namespace miner_tests
 
@@ -310,7 +316,7 @@ void MinerTestingSetup::TestPackageSelection(const CChainParams& chainparams, co
 }
 
 // NOTE: These tests rely on CreateNewBlock doing its own self-validation!
-BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
+BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
 {
     // Note that by default, these tests run with size accounting enabled.
     // Uses the fixture's own genesis (TestingSetup already selected one
@@ -321,7 +327,6 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     int baseheight = 0;
     std::vector<CTransactionRef> txFirst;
-    ChainstateOptionsOverride noCheckpoints(*m_node.chainman, ChainstateOptionsOverride::TestOptions({{"-par", TestingSetup::SCRIPT_CHECK_PAR}, {"-checkpoints", "0"}}));
     CreateBlocks(Params(), pblocktemplate, baseheight, txFirst);
 
     LOCK(cs_main);
@@ -610,14 +615,13 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
     TestPackageSelection(Params(), txFirst);
 }
 
-BOOST_AUTO_TEST_CASE(CreateNewBlock_required_age_in_secs)
+BOOST_FIXTURE_TEST_CASE(CreateNewBlock_required_age_in_secs, NoCheckpointsMinerTestingSetup)
 {
     // See the comment on CreateNewBlock_validity: uses the fixture's own
     // genesis instead of re-deriving one from the same key.
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     int baseheight = 0;
     std::vector<CTransactionRef> txFirst;
-    ChainstateOptionsOverride noCheckpoints(*m_node.chainman, ChainstateOptionsOverride::TestOptions({{"-par", TestingSetup::SCRIPT_CHECK_PAR}, {"-checkpoints", "0"}}));
     CreateBlocks(Params(), pblocktemplate, baseheight, txFirst);
 
     // Test the ancestor feerate transaction selection.
@@ -676,12 +680,11 @@ BOOST_AUTO_TEST_CASE(the_options_keep_the_block_size_within_the_limits)
 
 // Negative case: no template for a tip that is no longer active.
 
-BOOST_AUTO_TEST_CASE(a_template_is_refused_once_the_tip_has_moved)
+BOOST_FIXTURE_TEST_CASE(a_template_is_refused_once_the_tip_has_moved, NoCheckpointsMinerTestingSetup)
 {
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     int baseheight = 0;
     std::vector<CTransactionRef> txFirst;
-    ChainstateOptionsOverride noCheckpoints(*m_node.chainman, ChainstateOptionsOverride::TestOptions({{"-par", TestingSetup::SCRIPT_CHECK_PAR}, {"-checkpoints", "0"}}));
     CreateBlocks(Params(), pblocktemplate, baseheight, txFirst);
 
     const BlockAssembler::Options options{OptionsWithMaxSize("50000")};

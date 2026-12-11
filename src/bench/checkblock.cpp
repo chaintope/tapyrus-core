@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <bench/bench.h>
+#include <bench/benchoptionsbuilder.h>
 
 #include <chainparams.h>
 #include <chainstatemanager.h>
@@ -48,7 +49,7 @@ static void DeserializeAndCheckBlockTest(benchmark::State& state)
 
     const auto chainParams = CreateChainParams(TAPYRUS_OP_MODE::PROD);
     CMainSignals signals;
-    ChainstateManager chainman(signals);
+    ChainstateManager chainman(BenchOptionsBuilder{}, signals);
     chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
     chainman.InitXFieldIndex();
 

@@ -392,8 +392,6 @@ public:
     indirectmap<COutPoint, const CTransaction*> mapNextTx GUARDED_BY(cs);
     std::map<uint256, CAmount> mapDeltas GUARDED_BY(cs);
 
-    /** Create a new CTxMemPool.
-     */
     /** What the mempool is configured with when it is created. */
     struct Options {
         //! check() sanity-checks the pool on one call in this many; 0 never.
@@ -404,9 +402,23 @@ public:
         int64_t max_size{int64_t{DEFAULT_MAX_MEMPOOL_SIZE} * 1000000};
     };
 
-    CTxMemPool();
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        //! @throws OptionsError when -maxmempool is below what -limitdescendantsize needs.
+        virtual Options BuildMempoolOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
+    explicit CTxMemPool(const OptionsBuilder& builder);
+
+private:
     explicit CTxMemPool(const Options& options);
 
+public:
     /** Seconds a transaction may stay in the pool before it expires. */
     int64_t Expiry() const { return m_expiry; }
     /** Bytes of memory the pool is trimmed to. */

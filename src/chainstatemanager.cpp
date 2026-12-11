@@ -14,14 +14,10 @@
 #include <assert.h>
 #include <utility>
 
-ChainstateManager::ChainstateManager(CMainSignals& signals) : m_signals(signals) {}
+ChainstateManager::ChainstateManager(const OptionsBuilder& builder, CMainSignals& signals)
+    : m_options(builder.BuildChainstateOptions()), m_signals(signals) {}
 
 ChainstateManager::~ChainstateManager() = default;
-
-void ChainstateManager::InitOptions(const Options& options)
-{
-    m_options = std::make_unique<const Options>(options);
-}
 
 void ChainstateManager::InitXFieldIndex()
 {
@@ -60,9 +56,9 @@ BlockVerificationRules ChainstateManager::RulesToVerifyBlockOn(const CBlockIndex
     return BlockVerificationRules(height, maxBlockSize.data, aggregatePubKey.getPubKey(), Settings().ScriptFlagsAt(height));
 }
 
-void ChainstateManager::InitBlockFileManager(const BlockFileManager::Options& options)
+void ChainstateManager::InitBlockFileManager(const BlockFileManager::OptionsBuilder& builder)
 {
-    m_block_file_manager = std::make_unique<BlockFileManager>(options, m_block_index, Notifications());
+    m_block_file_manager = std::make_unique<BlockFileManager>(builder, m_block_index, Notifications());
 }
 
 void ChainstateManager::ConsiderBestHeader(CBlockIndex* pindex)
