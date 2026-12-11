@@ -135,7 +135,7 @@ BOOST_AUTO_TEST_CASE(stale_tip_peer_management)
     // A connection manager with these limits; the peer manager refers to it, so it is replaced first.
     m_node.peerman.reset();
     m_node.connman = std::make_unique<CConnman>(m_args, 0x1337, 0x1337);
-    m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
+    m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.notifications));
     std::vector<CNode *> vNodes;
 
     // Mock some outbound peers
@@ -256,7 +256,7 @@ BOOST_AUTO_TEST_CASE(DoS_banscore)
     m_node.connman->ClearBanned();
     NodeArgsManager args;
     args.ForceSetArg("-banscore", "111"); // because 11 is my favorite number
-    m_node.peerman.reset(new PeerManager(args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
+    m_node.peerman.reset(new PeerManager(args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.notifications));
     CAddress addr1(ip(0xa0b0c001), NODE_NONE);
     CNode dummyNode1(id++, NODE_NETWORK, INVALID_SOCKET, addr1, 3, 1, CAddress(), "", true);
     dummyNode1.SetSendVersion(PROTOCOL_VERSION);

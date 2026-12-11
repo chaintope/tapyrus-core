@@ -680,17 +680,10 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     // Start the lightweight task scheduler thread, which delivers the validation signals.
     node.signals->Start();
-    CScheduler& scheduler = node.signals->Scheduler();
 
-    // Gather some entropy once per minute.
-    scheduler.scheduleEvery([]{
-        RandAddPeriodic();
-    }, 60000);
-
+    // tapyrusd's main thread, or tapyrus-qt's timer, starts a new window every RATELIMIT_WINDOW.
     if (logging_options.rate_limit) {
-        LogInstance().SetRateLimiting(BCLog::LogRateLimiter::Create(
-            [&scheduler](std::function<void()> func, std::chrono::milliseconds window) { scheduler.scheduleEvery(std::move(func), window.count()); },
-            BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
+        LogInstance().SetRateLimiting(std::make_shared<BCLog::LogRateLimiter>(BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
     } else {
         LogPrintf("Log rate limiting disabled\n");
     }
@@ -746,7 +739,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     node.node_shutdown.Subscribe(*node.connman);
     CConnman& connman = *node.connman;
 
-    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
+    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.notifications));
     node.peerman->Start();
 
     if (!net_options.only_nets.empty()) {
@@ -1071,7 +1064,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     Discover();
 
-    if (!connman.Start(node.signals->Scheduler(), node.peerman.get())) {
+    if (!connman.Start(node.peerman.get())) {
         return false;
     }
 

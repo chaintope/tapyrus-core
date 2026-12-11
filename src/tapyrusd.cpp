@@ -18,12 +18,15 @@
 #include <util.h>
 #include <httpserver.h>
 #include <httprpc.h>
+#include <logging.h>
+#include <random.h>
 #include <threadnames.h>
 #include <ui_interface.h>
 #include <utilargs.h>
 #include <utilstrencodings.h>
 #include <walletmanagerinterface.h>
 
+#include <algorithm>
 #include <chrono>
 #include <stdio.h>
 
@@ -180,8 +183,21 @@ static bool AppInit(int argc, char* argv[])
         }
 
         if (started) {
-            // The main thread sleeps until a shutdown is requested; a request wakes it at once.
-            while (!node.node_shutdown.WaitUntil(std::chrono::steady_clock::time_point::max())) {}
+            // The main thread sleeps until a shutdown is requested, which wakes it at once, or until its next timer is due.
+            using Clock = std::chrono::steady_clock;
+            Clock::time_point next_entropy{Clock::now() + RAND_ADD_PERIODIC_INTERVAL};
+            Clock::time_point next_log_window{Clock::now() + BCLog::RATELIMIT_WINDOW};
+            while (!node.node_shutdown.WaitUntil(std::min(next_entropy, next_log_window))) {
+                const Clock::time_point now{Clock::now()};
+                if (now >= next_entropy) {
+                    RandAddPeriodic();
+                    next_entropy = now + RAND_ADD_PERIODIC_INTERVAL;
+                }
+                if (now >= next_log_window) {
+                    LogInstance().ResetRateLimiting();
+                    next_log_window = now + BCLog::RATELIMIT_WINDOW;
+                }
+            }
         }
         Interrupt(node);
         Shutdown(node);
