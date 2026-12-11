@@ -14,8 +14,8 @@
 #include <validationinterface.h>
 
 class CBlockIndex;
+class ChainNotifications;
 class ChainstateManager;
-class IndexNotifications;
 
 /**
  * Base class for indices of blockchain data. This implements
@@ -41,7 +41,7 @@ protected:
     /// What the index reports to; NodeContext owns it.
     //! Whose active chain the index follows; NodeContext owns it.
     ChainstateManager& m_chainman;
-    IndexNotifications& m_notifications;
+    ChainNotifications& m_notifications;
 
 private:
     /// The active chain's block after pindex_prev, or after its fork point if
@@ -70,7 +70,7 @@ private:
     bool WriteBestBlock(const CBlockIndex* block_index);
 
 protected:
-    BaseIndex(ChainstateManager& chainman, IndexNotifications& notifications) : m_chainman(chainman), m_notifications(notifications) {}
+    BaseIndex(ChainstateManager& chainman, ChainNotifications& notifications) : m_chainman(chainman), m_notifications(notifications) {}
 
     void BlockConnected(const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex,
                         const std::vector<CTransactionRef>& txn_conflicted) override;

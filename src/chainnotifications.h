@@ -8,7 +8,7 @@
 #include <notificationsinterface.h>
 #include <uint256.h>
 
-/** What the chain classes publish. */
+/** What the chain classes and the indexes publish. */
 class ChainNotifications : public virtual NotificationsInterface
 {
 public:
@@ -20,6 +20,8 @@ public:
     virtual void ReportForkResolved() = 0;
     /** The tip reached height, the height -stopatheight asks the node to stop at. */
     virtual void ReportStopHeightReached(int height) = 0;
+    /** Moving the txindex out of the block tree database is percent done; 100 when finished. */
+    virtual void ReportUpgradeProgress(int percent) = 0;
 };
 
 #endif // TAPYRUS_CHAINNOTIFICATIONS_H

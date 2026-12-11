@@ -7,8 +7,8 @@
 #include <util.h>
 #include <validation.h>
 #include <blockfilemanager.h>
+#include <chainnotifications.h>
 #include <chainstatemanager.h>
-#include <index/indexnotifications.h>
 
 constexpr char DB_BEST_BLOCK = 'B';
 
