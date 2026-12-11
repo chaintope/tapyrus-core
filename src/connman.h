@@ -33,7 +33,6 @@
 #include <vector>
 
 class CClientUIInterface;
-class CScheduler;
 
 struct AddedNodeInfo
 {
@@ -109,7 +108,7 @@ public:
     CConnman(const OptionsBuilder& builder, uint64_t seed0, uint64_t seed1, CClientUIInterface* ui_interface = nullptr);
     ~CConnman();
     //! Also starts the UPnP port mapping and the Tor control connection the options ask for; msgproc handles the peers' messages.
-    bool Start(CScheduler& scheduler, NetEventsInterface* msgproc);
+    bool Start(NetEventsInterface* msgproc);
     //! Starts or stops the UPnP port mapping, for the GUI's setting.
     void MapPort(bool use_upnp);
     //! Waits for the threads the interrupt ended, then saves the peers and bans and closes the sockets.
@@ -272,7 +271,10 @@ private:
     bool BindListenPort(const CService &bindAddr, std::string& strError, bool fWhitelisted = false, bool fOnion = false);
     bool Bind(const CService &addr, unsigned int flags);
     bool InitBinds(bool& onion_target_bound);
+    //! Opens the -addnode connections.
     void ThreadOpenAddedConnections();
+    //! Dumps the peers and bans every DUMP_ADDRESSES_INTERVAL.
+    void ThreadDumpData();
     void AddOneShot(const std::string& strDest);
     void ProcessOneShot();
     void ThreadOpenConnections();
@@ -364,6 +366,7 @@ private:
     std::thread threadDNSAddressSeed;
     std::thread threadSocketHandler;
     std::thread threadOpenAddedConnections;
+    std::thread threadDumpData;
     std::thread threadOpenConnections;
     std::thread threadMessageHandler;
 

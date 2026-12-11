@@ -26,7 +26,6 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <random.h>
-#include <scheduler.h>
 #include <timeoffsets.h>
 #include <tinyformat.h>
 #include <txmempool.h>
@@ -578,18 +577,12 @@ bool PeerManager::BlockRequestAllowed(const CBlockIndex* pindex)
         (m_chainman.BestHeader()->GetBlockTime() - pindex->GetBlockTime() < STALE_RELAY_AGE_LIMIT);
 }
 
-PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications)
-    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0), m_outbound_time_offsets(notifications) {
+PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, PeerNotifications& notifications)
+    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0),
+      m_next_extra_peer_check(std::chrono::steady_clock::now() + std::chrono::seconds{EXTRA_PEER_CHECK_INTERVAL}), m_outbound_time_offsets(notifications) {
 
     // The recent-rejects filter is 1.3 MB, so it is built here rather than at declaration.
     recentRejects.reset(new CRollingBloomFilter(120000, 0.000001));
-
-    // Stale tip checking and peer eviction are on two different timers, but we
-    // don't want them to get out of sync due to drift in the scheduler, so we
-    // combine them in one function and schedule at the quicker (peer-eviction)
-    // timer.
-    static_assert(EXTRA_PEER_CHECK_INTERVAL < STALE_CHECK_INTERVAL, "peer eviction timer should be less than stale tip check timer");
-    scheduler.scheduleEvery(std::bind(&PeerManager::CheckForStaleTipAndEvictPeers, this), EXTRA_PEER_CHECK_INTERVAL * 1000);
 }
 
 PeerManager::~PeerManager()
@@ -3027,6 +3020,18 @@ void PeerManager::EvictExtraOutboundPeers(int64_t time_in_seconds)
             }
         }
     }
+}
+
+void PeerManager::RunPeriodicTasks()
+{
+    // Stale tip checking and peer eviction are on two different timers, but we
+    // don't want them to get out of sync, so we combine them in one function
+    // and run it at the quicker (peer-eviction) interval.
+    static_assert(EXTRA_PEER_CHECK_INTERVAL < STALE_CHECK_INTERVAL, "peer eviction timer should be less than stale tip check timer");
+    const std::chrono::steady_clock::time_point now{std::chrono::steady_clock::now()};
+    if (now < m_next_extra_peer_check) return;
+    CheckForStaleTipAndEvictPeers();
+    m_next_extra_peer_check = now + std::chrono::seconds{EXTRA_PEER_CHECK_INTERVAL};
 }
 
 void PeerManager::CheckForStaleTipAndEvictPeers()

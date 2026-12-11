@@ -31,7 +31,9 @@
 #include <init.h>
 #include <interfaces/handler.h>
 #include <interfaces/node.h>
+#include <logging.h>
 #include <nodecontext.h>
+#include <random.h>
 #include <ui_interface.h>
 #include <uint256.h>
 #include <threadnames.h>
@@ -39,6 +41,7 @@
 
 #include <walletmanagerinterface.h>
 
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <stdint.h>
@@ -234,6 +237,9 @@ private:
     ClientModel *clientModel;
     TapyrusGUI *window;
     QTimer *pollShutdownTimer;
+    //! The timers tapyrusd's main thread runs between its waits, on the GUI thread here.
+    QTimer *entropyTimer;
+    QTimer *logWindowTimer;
 #if ENABLE_WALLET
     PaymentServer* paymentServer;
     std::vector<WalletModel*> m_wallet_models;
@@ -297,6 +303,8 @@ TapyrusApplication::TapyrusApplication(interfaces::Node& node, int &argc, char *
     clientModel(0),
     window(0),
     pollShutdownTimer(0),
+    entropyTimer(0),
+    logWindowTimer(0),
 #if ENABLE_WALLET
     paymentServer(0),
     m_wallet_models(),
@@ -370,6 +378,11 @@ void TapyrusApplication::createWindow(const NetworkStyle *networkStyle)
 
     pollShutdownTimer = new QTimer(window);
     connect(pollShutdownTimer, SIGNAL(timeout()), window, SLOT(detectShutdown()));
+
+    entropyTimer = new QTimer(this);
+    connect(entropyTimer, &QTimer::timeout, [] { RandAddPeriodic(); });
+    logWindowTimer = new QTimer(this);
+    connect(logWindowTimer, &QTimer::timeout, [] { LogInstance().ResetRateLimiting(); });
 }
 
 void TapyrusApplication::createSplashScreen(const NetworkStyle *networkStyle)
@@ -445,6 +458,8 @@ void TapyrusApplication::RequestShutdown()
 
     window->setClientModel(0);
     pollShutdownTimer->stop();
+    entropyTimer->stop();
+    logWindowTimer->stop();
 
 #if ENABLE_WALLET
     window->removeAllWallets();
@@ -535,6 +550,8 @@ void TapyrusApplication::initializeResult(bool success)
         QTimer::singleShot(100, paymentServer, &PaymentServer::uiReady);
 #endif
         pollShutdownTimer->start(200);
+        entropyTimer->start(std::chrono::milliseconds{RAND_ADD_PERIODIC_INTERVAL});
+        logWindowTimer->start(std::chrono::milliseconds{BCLog::RATELIMIT_WINDOW});
     } else {
         Q_EMIT splashFinished(window); // Make sure splash screen doesn't stick around during shutdown
         RequestShutdown();
