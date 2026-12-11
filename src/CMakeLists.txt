@@ -210,7 +210,7 @@ add_library(tapyrus_util STATIC EXCLUDE_FROM_ALL
         randomenv.cpp
         rpc/protocol.cpp
         scheduler.cpp
-        shutdown.cpp
+        shutdownstatus.cpp
         support/lockedpool.cpp
         sync.cpp
         threadinterrupt.cpp
@@ -270,10 +270,12 @@ target_link_libraries(tapyrus_global
 
 # Genuinely shared, no single theme: netaddress/netbase (network address
 # types), protocol (P2P message framing), notificationhub (what the node's
-# components publish to).
+# components publish to), nodeshutdownrequestmanager (the hub's shutdown
+# subscriber).
 add_library(tapyrus_netbase STATIC EXCLUDE_FROM_ALL
   netaddress.cpp
   netbase.cpp
+  nodeshutdownrequestmanager.cpp
   notificationhub.cpp
   protocol.cpp
 )

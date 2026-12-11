@@ -21,7 +21,6 @@
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
 #include <script/descriptor.h>
-#include <shutdown.h>
 #include <streams.h>
 #include <sync.h>
 #include <txdb.h>
@@ -438,7 +437,6 @@ static void CreateUTXOSnapshot(
 
     COutPoint key;
     Coin coin;
-    unsigned int iter{0};
     uint256 last_hash;
     size_t written_coins_count{0};
     std::vector<std::pair<uint32_t, Coin>> coins;
@@ -460,8 +458,6 @@ static void CreateUTXOSnapshot(
         }
     };
     while (pcursor->Valid()) {
-        if (iter % 5000 == 0) ShutdownRequested();
-        ++iter;
         if (pcursor->GetKey(key) && pcursor->GetValue(coin)) {
             if (key.hashMalFix != last_hash) {
                 write_coins_to_file(afile, last_hash, coins, written_coins_count);

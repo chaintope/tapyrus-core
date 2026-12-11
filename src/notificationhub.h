@@ -18,8 +18,8 @@
 /**
  * What the components in this process publish to. It keeps the current message
  * of each warning for the GUI and RPC to read, and passes every publish on to
- * its subscribers, in the order they subscribed. NodeContext owns it; init
- * subscribes the error dialog and the shutdown.
+ * its subscribers, in the order they subscribed. NodeContext owns it and
+ * subscribes its NodeShutdownRequestManager; init subscribes the error dialog.
  */
 class NotificationHub : public Notifications
 {
@@ -40,6 +40,7 @@ public:
 
     /** Records the fatal error as a warning and logs it. */
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
+    void ReportShutdownRequested() override;
     /** Sets the clock warning, telling the user how to fix their clock. */
     void ReportClockOutOfSync(std::chrono::minutes threshold) override;
     void ReportClockInSync() override;
@@ -100,15 +101,6 @@ class FatalErrorDialog : public Notifications
 public:
     static FatalErrorDialog& Instance();
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
-};
-
-/** Shuts the node down on a fatal error and at the stop height. */
-class NodeShutdown : public Notifications
-{
-public:
-    static NodeShutdown& Instance();
-    void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
-    void ReportStopHeightReached(int height) override;
 };
 
 #endif // TAPYRUS_NOTIFICATIONHUB_H

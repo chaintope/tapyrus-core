@@ -446,6 +446,19 @@ static UniValue echo(const JSONRPCRequest& request)
     return request.params;
 }
 
+static UniValue stop(const JSONRPCRequest& jsonRequest)
+{
+    // Accept the deprecated and ignored 'detach' boolean argument
+    if (jsonRequest.fHelp || jsonRequest.params.size() > 1)
+        throw std::runtime_error(
+            "stop\n"
+            "\nStop Tapyrus server.");
+    // Event loop will exit after current HTTP requests have been handled, so
+    // this reply will get back to the client.
+    jsonRequest.context.notifications.ReportShutdownRequested();
+    return "Tapyrus server stopping";
+}
+
 static UniValue getinfo_deprecated(const JSONRPCRequest& request)
 {
     throw JSONRPCError(RPC_METHOD_NOT_FOUND,
@@ -463,6 +476,7 @@ static const CRPCCommand commands[] =
   //  --------------------- ------------------------  -----------------------  ----------
     { "control",            "getmemoryinfo",          &getmemoryinfo,          {"mode"} },
     { "control",            "logging",                &logging,                {"include", "exclude"}},
+    { "control",            "stop",                   &stop,                   {}  },
     { "util",               "validateaddress",        &validateaddress,        {"address"} }, /* uses wallet if enabled */
     { "util",               "createmultisig",         &createmultisig,         {"nrequired","keys"} },
     { "util",               "verifymessage",          &verifymessage,          {"address","signature","message"} },

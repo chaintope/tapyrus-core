@@ -91,7 +91,7 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName, const Chainst
         m_node.signals = std::make_unique<SignalsManager>();
         // Before the manager, whose options read the chain's defaults.
         SelectParams(TAPYRUS_OP_MODE::PROD);
-        m_node.chainman = std::make_unique<ChainstateManager>(TestChainstateArgs(chainstate_args, coin_cache_usage), m_node.signals->ValidationSignals());
+        m_node.chainman = std::make_unique<ChainstateManager>(TestChainstateArgs(chainstate_args, coin_cache_usage), m_node.shutdown_status, m_node.signals->ValidationSignals());
         ChainstateManager& chainman = *m_node.chainman;
         {
             LOCK(cs_main);

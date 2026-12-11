@@ -199,7 +199,7 @@ public:
     /// Request core initialization
     void requestInitialize();
     /// Request core shutdown
-    void requestShutdown();
+    void RequestShutdown();
 
     /// Get process return value
     int getReturnValue() const { return returnValue; }
@@ -210,7 +210,7 @@ public:
     /// Setup platform style
     void setupPlatformStyle();
 
-    /// Catch Qt quit event and route through requestShutdown
+    /// Catch Qt quit event and route through RequestShutdown
     bool event(QEvent* e) override;
 
 public Q_SLOTS:
@@ -420,10 +420,10 @@ void TapyrusApplication::requestInitialize()
     Q_EMIT requestedInitialize();
 }
 
-void TapyrusApplication::requestShutdown()
+void TapyrusApplication::RequestShutdown()
 {
     // Prevent multiple shutdown requests
-    if (m_node.shutdownRequested())
+    if (m_node.IsShutdownRequested())
         return;
 
     // Show a simple window indicating shutdown status
@@ -441,7 +441,7 @@ void TapyrusApplication::requestShutdown()
 
     // Request node shutdown, which can interrupt long operations, like
     // rescanning a wallet.
-    m_node.startShutdown();
+    m_node.RequestShutdown();
 
     window->setClientModel(0);
     pollShutdownTimer->stop();
@@ -537,7 +537,7 @@ void TapyrusApplication::initializeResult(bool success)
         pollShutdownTimer->start(200);
     } else {
         Q_EMIT splashFinished(window); // Make sure splash screen doesn't stick around during shutdown
-        requestShutdown();
+        RequestShutdown();
     }
 }
 
@@ -546,7 +546,7 @@ void TapyrusApplication::shutdownResult()
     // Use QCoreApplication::exit(0) instead of quit() here.
     // In Qt6, quit() posts a QEvent::Quit instead of directly exiting
     // the loop. That event is intercepted by event() below, which calls
-    // requestShutdown() and returns true (consuming the event), so the
+    // RequestShutdown() and returns true (consuming the event), so the
     // base-class handler that actually calls exit() is never reached and
     // exec() never returns.  Calling exit(0) directly bypasses the event
     // and exits the loop immediately.
@@ -556,13 +556,13 @@ void TapyrusApplication::shutdownResult()
 bool TapyrusApplication::event(QEvent* e)
 {
     if (e->type() == QEvent::Quit) {
-        if (m_node.shutdownRequested()) {
+        if (m_node.IsShutdownRequested()) {
             // Shutdown already complete (e.g. Qt6 quit() re-posted
             // QEvent::Quit). Let the base class handle it so exit() is
             // actually called and exec() returns.
             return QApplication::event(e);
         }
-        requestShutdown();
+        RequestShutdown();
         return true;
     }
 
@@ -712,7 +712,7 @@ int main(int argc, char *argv[])
     app.installEventFilter(new GUIUtil::ToolTipToRichTextFilter(TOOLTIP_WRAP_THRESHOLD, &app));
 #if defined(Q_OS_WIN)
     // Install global event filter for processing Windows session related Windows messages (WM_QUERYENDSESSION and WM_ENDSESSION)
-    qApp->installNativeEventFilter(new WinShutdownMonitor());
+    qApp->installNativeEventFilter(new WinShutdownMonitor([&node] { node->RequestShutdown(); }));
 #endif
     // Install qDebug() message handler to route to debug.log
     qInstallMessageHandler(DebugMessageHandler);

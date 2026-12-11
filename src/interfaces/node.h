@@ -85,11 +85,11 @@ public:
     //! Stop node.
     virtual void appShutdown() = 0;
 
-    //! Start shutdown.
-    virtual void startShutdown() = 0;
+    //! Asks the node to shut down.
+    virtual void RequestShutdown() = 0;
 
     //! Return whether shutdown was requested.
-    virtual bool shutdownRequested() = 0;
+    virtual bool IsShutdownRequested() = 0;
 
     //! Map port.
     virtual void mapPort(bool use_upnp) = 0;
