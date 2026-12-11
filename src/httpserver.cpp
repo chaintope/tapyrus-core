@@ -22,7 +22,10 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <signal.h>
+#include <condition_variable>
 #include <future>
+#include <mutex>
+#include <unordered_map>
 
 #include <event2/thread.h>
 #include <event2/buffer.h>
@@ -150,6 +153,59 @@ std::vector<HTTPPathHandler> pathHandlers;
 //! Bound listening sockets
 std::vector<evhttp_bound_socket *> boundSockets;
 
+/**
+ * Counts the open requests on each connection, so the server stops only once
+ * every reply, including the stop RPC's own, has been sent (as in Bitcoin Core).
+ */
+class HTTPRequestTracker
+{
+public:
+    //! A request arrived on its connection.
+    void AddRequest(evhttp_request* req)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        ++m_open[evhttp_request_get_connection(req)];
+    }
+    //! A request's reply was sent.
+    void RemoveRequest(evhttp_request* req)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_open.find(evhttp_request_get_connection(req));
+        if (it != m_open.end() && --it->second == 0) Erase(it);
+    }
+    //! The connection closed, with any requests still open on it.
+    void RemoveConnection(const evhttp_connection* conn)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_open.find(conn);
+        if (it != m_open.end()) Erase(it);
+    }
+    size_t CountActiveConnections() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_open.size();
+    }
+    //! Blocks until no connection has an open request.
+    void WaitUntilEmpty() const
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_cv.wait(lock, [this] { return m_open.empty(); });
+    }
+
+private:
+    //! Requires m_mutex.
+    void Erase(std::unordered_map<const evhttp_connection*, size_t>::iterator it)
+    {
+        m_open.erase(it);
+        if (m_open.empty()) m_cv.notify_all();
+    }
+
+    mutable std::mutex m_mutex;
+    mutable std::condition_variable m_cv;
+    std::unordered_map<const evhttp_connection*, size_t> m_open;
+};
+static HTTPRequestTracker g_requests;
+
 /** Check if a network address is allowed to access the HTTP server */
 static bool ClientAllowed(const CNetAddr& netaddr)
 {
@@ -205,6 +261,14 @@ static std::string RequestMethodString(HTTPRequest::RequestMethod m)
 /** HTTP request callback */
 static void http_request_cb(struct evhttp_request* req, void* arg)
 {
+    g_requests.AddRequest(req);
+    evhttp_request_set_on_complete_cb(req, [](struct evhttp_request* completed, void*) {
+        g_requests.RemoveRequest(completed);
+    }, nullptr);
+    evhttp_connection_set_closecb(evhttp_request_get_connection(req), [](evhttp_connection* conn, void*) {
+        g_requests.RemoveConnection(conn);
+    }, nullptr);
+
     // Disable reading to work around a libevent bug, fixed in 2.2.0.
     if (event_get_version_number() >= 0x02010600 && event_get_version_number() < 0x02020001) {
         evhttp_connection* conn = evhttp_request_get_connection(req);
@@ -433,11 +497,8 @@ void InterruptHTTPServer()
 {
     LogPrint(BCLog::HTTP, "Interrupting HTTP server\n");
     if (eventHTTP) {
-        // Unlisten sockets
-        for (evhttp_bound_socket *socket : boundSockets) {
-            evhttp_del_accept_socket(eventHTTP, socket);
-        }
-        // Reject requests on current connections
+        // Reject requests on current connections. The sockets keep listening until
+        // StopHTTPServer(): they keep the event loop running to send the last replies.
         evhttp_set_gencb(eventHTTP, http_reject_request_cb, nullptr);
     }
     if (workQueue)
@@ -456,6 +517,18 @@ void StopHTTPServer()
         delete workQueue;
         workQueue = nullptr;
     }
+    // Every reply is queued now that the workers are gone. Without the listening
+    // sockets the event loop runs on the connections' events until the last is sent.
+    if (eventHTTP) {
+        for (evhttp_bound_socket *socket : boundSockets) {
+            evhttp_del_accept_socket(eventHTTP, socket);
+        }
+    }
+    boundSockets.clear();
+    if (const size_t connections = g_requests.CountActiveConnections(); connections != 0) {
+        LogPrint(BCLog::HTTP, "Waiting for %d connections to stop HTTP server\n", connections);
+    }
+    g_requests.WaitUntilEmpty();
     if (eventBase) {
         LogPrint(BCLog::HTTP, "Waiting for HTTP event thread to exit\n");
         // Exit the event loop as soon as there are no active events.

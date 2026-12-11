@@ -15,7 +15,6 @@
 #include <init.h>
 #include <nodecontext.h>
 #include <noui.h>
-#include <shutdown.h>
 #include <util.h>
 #include <httpserver.h>
 #include <httprpc.h>
@@ -25,6 +24,7 @@
 #include <utilstrencodings.h>
 #include <walletmanagerinterface.h>
 
+#include <chrono>
 #include <stdio.h>
 
 /* Introduction text for doxygen: */
@@ -45,13 +45,84 @@
  * Use the buttons <code>Namespaces</code>, <code>Classes</code> or <code>Files</code> at the top of the page to start navigating the code.
  */
 
-static void WaitForShutdown(NodeContext& node)
+//! Reads the configuration and starts the node. False when it cannot, after the reason has gone to stderr or the log.
+static bool StartNode(NodeContext& node, NodeArgsManager& args, int argc, char* argv[])
 {
-    while (!ShutdownRequested())
+    std::string error;
+    if (args.GetDataDirBase().empty())
     {
-        MilliSleep(200);
+        fprintf(stderr, "Error: Specified data directory \"%s\" does not exist.\n", args.GetArg("-datadir", "").c_str());
+        return false;
     }
-    Interrupt(node);
+    if (!args.ReadConfigFiles(error, true)) {
+        fprintf(stderr, "Error reading configuration file: %s\n", error.c_str());
+        return false;
+    }
+    // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
+    if (!args.SelectNetwork(error)) {
+        fprintf(stderr, "Error: %s\n", error.c_str());
+        return false;
+    }
+    FederationParams().Paths().CreateDirectories();
+
+    // Error out when loose non-argument tokens are encountered on command line
+    for (int i = 1; i < argc; i++) {
+        if (!IsSwitchChar(argv[i][0])) {
+            fprintf(stderr, "Error: Command line contains unexpected token '%s', see tapyrusd -h for a list of options.\n", argv[i]);
+            return false;
+        }
+    }
+
+    // -server defaults to true for tapyrusd but not for the GUI so do this here
+    args.SoftSetBoolArg("-server", true);
+    // Set this early so that parameter interactions go to console
+    InitLogging(args);
+    args.InterpretParameters();
+    if (!AppInitBasicSetup(node, args))
+    {
+        // InitError will have been called with detailed error, which ends up on console
+        return false;
+    }
+    if (!AppInitParameterInteraction(node, args))
+    {
+        // InitError will have been called with detailed error, which ends up on console
+        return false;
+    }
+    if (!AppInitSanityChecks())
+    {
+        // InitError will have been called with detailed error, which ends up on console
+        return false;
+    }
+    if (args.GetBoolArg("-daemon", false))
+    {
+#if HAVE_DECL_DAEMON
+#if defined(__APPLE__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+        fprintf(stdout, "Tapyrus server starting\n");
+
+        // Daemonize
+        if (daemon(1, 0)) { // don't chdir (1), do close FDs (0)
+            fprintf(stderr, "Error: daemon() failed: %s\n", strerror(errno));
+            return false;
+        }
+#if defined(__APPLE__)
+#pragma GCC diagnostic pop
+#endif
+#else
+        fprintf(stderr, "Error: -daemon is not supported on this operating system\n");
+        return false;
+#endif // HAVE_DECL_DAEMON
+    }
+    // Lock data directory after daemonization
+    if (!AppInitLockDataDirectory())
+    {
+        // If locking the data directory failed, exit immediately
+        return false;
+    }
+
+    return AppInitMain(node, args);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -60,137 +131,67 @@ static void WaitForShutdown(NodeContext& node)
 //
 static bool AppInit(int argc, char* argv[])
 {
-    NodeContext node;
+    // Every failure prints or logs its reason and returns false; nothing reaches std::terminate.
+    try {
+        //
+        // Parameters
+        //
+        // If Qt is used, parameters/tapyrus.conf are parsed in qt/tapyrus.cpp's main()
+        std::string error;
+        NodeArgsManager args;
+        args.RegisterOptions();
+        WalletManagerInterface::RegisterOptions(args);
 
-    bool fRet = false;
-
-    //
-    // Parameters
-    //
-    // If Qt is used, parameters/tapyrus.conf are parsed in qt/tapyrus.cpp's main()
-    std::string error;
-    NodeArgsManager args;
-    args.RegisterOptions();
-    WalletManagerInterface::RegisterOptions(args);
-
-    if (!args.ParseParameters(argc, argv, error)) {
-        fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
-        return false;
-    }
-
-    // Process help and version before taking care about datadir
-    if (HelpRequested(args) || args.IsArgSet("-version")) {
-        std::string strUsage = PACKAGE_NAME " Daemon version " + FormatFullVersion() + "\n";
-
-        if (args.IsArgSet("-version"))
-        {
-            strUsage += FormatParagraph(LicenseInfo());
-        }
-        else
-        {
-            strUsage += "\nUsage:  tapyrusd [options]                     Start " PACKAGE_NAME " Daemon\n";
-            strUsage += "\n" + args.GetHelpMessage();
-        }
-
-        fprintf(stdout, "%s", strUsage.c_str());
-        return true;
-    }
-
-    try
-    {
-        if (args.GetDataDirBase().empty())
-        {
-            fprintf(stderr, "Error: Specified data directory \"%s\" does not exist.\n", args.GetArg("-datadir", "").c_str());
+        if (!args.ParseParameters(argc, argv, error)) {
+            fprintf(stderr, "Error parsing command line arguments: %s\n", error.c_str());
             return false;
         }
-        if (!args.ReadConfigFiles(error, true)) {
-            fprintf(stderr, "Error reading configuration file: %s\n", error.c_str());
-            return false;
-        }
-        // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
-        if (!args.SelectNetwork(error)) {
-            fprintf(stderr, "Error: %s\n", error.c_str());
-            return false;
-        }
-        FederationParams().Paths().CreateDirectories();
 
-        // Error out when loose non-argument tokens are encountered on command line
-        for (int i = 1; i < argc; i++) {
-            if (!IsSwitchChar(argv[i][0])) {
-                fprintf(stderr, "Error: Command line contains unexpected token '%s', see tapyrusd -h for a list of options.\n", argv[i]);
-                return false;
+        // Process help and version before taking care about datadir
+        if (HelpRequested(args) || args.IsArgSet("-version")) {
+            std::string strUsage = PACKAGE_NAME " Daemon version " + FormatFullVersion() + "\n";
+
+            if (args.IsArgSet("-version"))
+            {
+                strUsage += FormatParagraph(LicenseInfo());
             }
-        }
-
-        // -server defaults to true for tapyrusd but not for the GUI so do this here
-        args.SoftSetBoolArg("-server", true);
-        // Set this early so that parameter interactions go to console
-        InitLogging(args);
-        args.InterpretParameters();
-        if (!AppInitBasicSetup(args))
-        {
-            // InitError will have been called with detailed error, which ends up on console
-            return false;
-        }
-        if (!AppInitParameterInteraction(node, args))
-        {
-            // InitError will have been called with detailed error, which ends up on console
-            return false;
-        }
-        if (!AppInitSanityChecks())
-        {
-            // InitError will have been called with detailed error, which ends up on console
-            return false;
-        }
-        if (args.GetBoolArg("-daemon", false))
-        {
-#if HAVE_DECL_DAEMON
-#if defined(__APPLE__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-            fprintf(stdout, "Tapyrus server starting\n");
-
-            // Daemonize
-            if (daemon(1, 0)) { // don't chdir (1), do close FDs (0)
-                fprintf(stderr, "Error: daemon() failed: %s\n", strerror(errno));
-                return false;
+            else
+            {
+                strUsage += "\nUsage:  tapyrusd [options]                     Start " PACKAGE_NAME " Daemon\n";
+                strUsage += "\n" + args.GetHelpMessage();
             }
-#if defined(__APPLE__)
-#pragma GCC diagnostic pop
-#endif
-#else
-            fprintf(stderr, "Error: -daemon is not supported on this operating system\n");
-            return false;
-#endif // HAVE_DECL_DAEMON
-        }
-        // Lock data directory after daemonization
-        if (!AppInitLockDataDirectory())
-        {
-            // If locking the data directory failed, exit immediately
-            return false;
+
+            fprintf(stdout, "%s", strUsage.c_str());
+            return true;
         }
 
-        fRet = AppInitMain(node, args);
-    }
-    catch (const OptionsError& e) {
-        fRet = InitError(e.what());
-    }
-    catch (const std::exception& e) {
+        NodeContext node;
+
+        // From here on every failure takes the same way out: Interrupt() and Shutdown(), which handle a node stopped at any step.
+        bool started{false};
+        try {
+            started = StartNode(node, args, argc, argv);
+        } catch (const OptionsError& e) {
+            InitError(e.what());
+        } catch (const std::exception& e) {
+            PrintExceptionContinue(&e, "AppInit()");
+        } catch (...) {
+            PrintExceptionContinue(nullptr, "AppInit()");
+        }
+
+        if (started) {
+            // The main thread sleeps until a shutdown is requested; a request wakes it at once.
+            while (!node.node_shutdown.WaitUntil(std::chrono::steady_clock::time_point::max())) {}
+        }
+        Interrupt(node);
+        Shutdown(node);
+        return started;
+    } catch (const std::exception& e) {
         PrintExceptionContinue(&e, "AppInit()");
     } catch (...) {
         PrintExceptionContinue(nullptr, "AppInit()");
     }
-
-    if (!fRet)
-    {
-        Interrupt(node);
-    } else {
-        WaitForShutdown(node);
-    }
-    Shutdown(node);
-
-    return fRet;
+    return false;
 }
 
 int main(int argc, char* argv[])

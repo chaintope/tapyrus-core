@@ -27,25 +27,25 @@ void Shutdown(NodeContext& node);
 void InitLogging(const NodeArgsManager& args);
 
 /** Initialize bitcoin core: Basic context setup.
- *  @note This can be done before daemonization. Do not call Shutdown() if this function fails.
+ *  @note This can be done before daemonization. Shutdown() handles a failure here as at any other step.
  *  @pre Parameters should be parsed and config file should be read.
  */
-bool AppInitBasicSetup(const NodeArgsManager& args);
+bool AppInitBasicSetup(NodeContext& node, const NodeArgsManager& args);
 /**
  * Initialization: parameter interaction.
- * @note This can be done before daemonization. Do not call Shutdown() if this function fails.
+ * @note This can be done before daemonization. Shutdown() handles a failure here as at any other step.
  * @pre Parameters should be parsed and config file should be read, AppInitBasicSetup should have been called.
  */
 bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args);
 /**
  * Initialization sanity checks: ecc init, sanity checks, dir lock.
- * @note This can be done before daemonization. Do not call Shutdown() if this function fails.
+ * @note This can be done before daemonization. Shutdown() handles a failure here as at any other step.
  * @pre Parameters should be parsed and config file should be read, AppInitParameterInteraction should have been called.
  */
 bool AppInitSanityChecks();
 /**
  * Lock bitcoin core data directory.
- * @note This should only be done after daemonization. Do not call Shutdown() if this function fails.
+ * @note This should only be done after daemonization. Shutdown() handles a failure here as at any other step.
  * @pre Parameters should be parsed and config file should be read, AppInitSanityChecks should have been called.
  */
 bool AppInitLockDataDirectory();

@@ -12,6 +12,7 @@
 #include <memory>
 #include <thread>
 
+class ChainNotifications;
 class ChainstateManager;
 class IndexNotifications;
 class TxIndex;
@@ -42,7 +43,7 @@ public:
     };
 
     //! Opens the transaction index the options ask for, wiped when the chain is reindexing.
-    ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, IndexNotifications& notifications);
+    ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& chain_notifications, IndexNotifications& index_notifications);
     ~ChainServicesManager();
     ChainServicesManager(const ChainServicesManager&) = delete;
     ChainServicesManager& operator=(const ChainServicesManager&) = delete;

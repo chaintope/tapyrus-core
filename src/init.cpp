@@ -50,7 +50,7 @@
 #include <chainservicesmanager.h>
 #include <httpservermanager.h>
 #include <signalsmanager.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <txdb.h>
 #include <issuedcolorids.h>
 #include <txmempool.h>
@@ -113,17 +113,17 @@ void WalletManagerInterface::RegisterOptions(ArgsManager& args)
 // The network-processing threads are all part of a thread group
 // created by AppInit() or the Qt main() function.
 //
-// A clean exit happens when StartShutdown() or the SIGTERM
-// signal handler sets ShutdownRequested(), which makes main thread's
-// WaitForShutdown() interrupts the thread group.
-// And then, WaitForShutdown() makes all other on-going threads
-// in the thread group join the main thread.
+// A clean exit happens when a shutdown request reaches the node's
+// NodeShutdownRequestManager, through the NotificationHub or the SIGTERM handler,
+// which sets the ShutdownStatus and wakes the main thread sleeping in its WaitUntil(), so that it
+// interrupts the thread group.
+// And then, all other on-going threads in the thread group join the main thread.
 // Shutdown() is then called to clean up database connections, and stop other
 // threads that should only be stopped after the main network-processing
 // threads have exited.
 //
 // Shutdown for Qt is very similar, only it uses a QTimer to detect
-// ShutdownRequested() getting set, and then does the normal Qt
+// the request, and then does the normal Qt
 // shutdown thing.
 //
 
@@ -131,14 +131,38 @@ static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
 void Interrupt(NodeContext& node)
 {
+    // Whether or not a shutdown was requested: a failed start-up stops the same way.
+    node.node_shutdown.SetInProgress();
     if (node.http_server) node.http_server->Interrupt();
     if (node.connman)
         node.connman->Interrupt();
     if (node.chain_services) node.chain_services->Interrupt();
 }
 
+#ifndef WIN32
+static void registerSignalHandler(int signal, void(*handler)(int))
+{
+    struct sigaction sa;
+    sa.sa_handler = handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(signal, &sa, nullptr);
+}
+#endif
+
+//! Stops handling SIGTERM and SIGINT: one shutdown request is enough, and no handler may run
+//! while the node's NodeShutdownRequestManager goes away. Async-signal-safe.
+static void IgnoreShutdownSignals()
+{
+#ifndef WIN32
+    registerSignalHandler(SIGTERM, SIG_IGN);
+    registerSignalHandler(SIGINT, SIG_IGN);
+#endif
+}
+
 void Shutdown(NodeContext& node)
 {
+    IgnoreShutdownSignals();
     LogPrintf("%s: In progress...\n", __func__);
     static Mutex cs_Shutdown;
     TRY_LOCK(cs_Shutdown, lockShutdown);
@@ -228,10 +252,13 @@ void Shutdown(NodeContext& node)
 #endif
 
 #ifndef WIN32
-    try {
-        fs::remove(FederationParams().Paths().PidFile());
-    } catch (const fs::filesystem_error& e) {
-        LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
+    // A start-up that failed earlier, e.g. on another node's data directory lock, must not remove that node's file.
+    if (node.pid_file_created) {
+        try {
+            fs::remove(FederationParams().Paths().PidFile());
+        } catch (const fs::filesystem_error& e) {
+            LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
+        }
     }
 #endif
     if (node.signals) {
@@ -258,7 +285,8 @@ void Shutdown(NodeContext& node)
 #ifndef WIN32
 static void HandleSIGTERM(int)
 {
-    StartShutdown();
+    IgnoreShutdownSignals();
+    NodeShutdownRequestManager::RequestFromSignal();
 }
 
 static void HandleSIGHUP(int)
@@ -268,20 +296,9 @@ static void HandleSIGHUP(int)
 #else
 static BOOL WINAPI consoleCtrlHandler(DWORD dwCtrlType)
 {
-    StartShutdown();
+    NodeShutdownRequestManager::RequestFromSignal();
     Sleep(INFINITE);
     return true;
-}
-#endif
-
-#ifndef WIN32
-static void registerSignalHandler(int signal, void(*handler)(int))
-{
-    struct sigaction sa;
-    sa.sa_handler = handler;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-    sigaction(signal, &sa, nullptr);
 }
 #endif
 
@@ -425,8 +442,9 @@ void InitLogging(const NodeArgsManager& args)
     std::terminate();
 };
 
-bool AppInitBasicSetup(const NodeArgsManager& args)
+bool AppInitBasicSetup(NodeContext& node, const NodeArgsManager& args)
 {
+    node.node_shutdown.ReceiveSignals();
     // ********************************************************* Step 1: setup
 #ifdef _MSC_VER
     // Turn off Microsoft heap dump noise
@@ -504,10 +522,9 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
 
     node.cache = std::make_unique<const CacheSettings>(args);
     node.signals = std::make_unique<SignalsManager>();
-    node.chainman = std::make_unique<ChainstateManager>(args, node.signals->ValidationSignals());
+    node.chainman = std::make_unique<ChainstateManager>(args, node.shutdown_status, node.signals->ValidationSignals());
     ChainstateManager& chainman = *node.chainman;
     node.notifications.Subscribe(FatalErrorDialog::Instance());
-    node.notifications.Subscribe(NodeShutdown::Instance());
     chainman.SetNotifications(&node.notifications);
     const uint256& hashAssumeValid = chainman.AssumeValidBlock();
     if (!hashAssumeValid.IsNull())
@@ -582,6 +599,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     // ********************************************************* Step 4a: application initialization
 #ifndef WIN32
     CreatePidFile(FederationParams().Paths().PidFile(), getpid());
+    node.pid_file_created = true;
 #endif
     const BCLog::Logger::Options logging_options = args.BuildLoggingOptions();
     if (g_debug_log_file) {
@@ -773,7 +791,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     LogPrintf("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", cache.nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
 
     bool fLoaded = false;
-    while (!fLoaded && !ShutdownRequested()) {
+    while (!fLoaded && !node.shutdown_status.IsShutdownRequested()) {
         // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
         const bool wipeBlockTree = chainman.IsReindexing();
         std::string strLoadError;
@@ -799,7 +817,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                         blockFileManager.CleanupBlockRevFiles();
                 }
 
-                if (ShutdownRequested()) break;
+                if (node.shutdown_status.IsShutdownRequested()) break;
 
                 // LoadBlockIndex will load the pruned flag if we've ever removed a
                 // block file from disk.
@@ -844,7 +862,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
                 // If necessary, upgrade from older database format.
                 // This is a no-op if we cleared the coinsviewdb with -reindex or -reindex-chainstate
-                if (!chainman.ActiveChainstate().CoinsDB().Upgrade()) {
+                if (!chainman.ActiveChainstate().CoinsDB().Upgrade(node.shutdown_status)) {
                     strLoadError = _("Error upgrading chainstate database");
                     break;
                 }
@@ -924,7 +942,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
             LogPrintf(" block index %15dms\n", GetTimeMillis() - load_block_index_start_time);
         } while(false);
 
-        if (!fLoaded && !ShutdownRequested()) {
+        if (!fLoaded && !node.shutdown_status.IsShutdownRequested()) {
             // first suggest a reindex
             if (!wipeBlockTree) {
                 bool fRet = uiInterface.ThreadSafeQuestion(
@@ -933,7 +951,6 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
                     "", CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT);
                 if (fRet) {
                     chainman.SetReindexing(true);
-                    AbortShutdown();
                 } else {
                     LogPrintf("Aborted block database rebuild. Exiting.\n");
                     return false;
@@ -947,8 +964,8 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     // As LoadBlockIndex can take several minutes, it's possible the user
     // requested to kill the GUI during the last operation. If so, exit.
     // As the program has not fully started yet, Shutdown() is possibly overkill.
-    if (ShutdownRequested()) {
-        LogPrintf("Shutdown requested. Exiting.\n");
+    if (node.shutdown_status.IsShutdownRequested()) {
+        LogInfo("Exiting before start-up finished.\n");
         return false;
     }
 
@@ -962,7 +979,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     node.fee_estimator->Load();
 
     // ********************************************************* Step 8: open the indexes, which start with the block import
-    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
+    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications, node.notifications);
 
     // ********************************************************* Step 9: load wallet
     if (node.wallet) {
@@ -1010,16 +1027,16 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     // Wait for genesis block to be processed
     {
         WaitableLock lock(cs_GenesisWait);
-        // We previously could hang here if StartShutdown() is called prior to
+        // We previously could hang here if a shutdown is requested prior to
         // the block import getting started, so instead we just wait on a timer to
-        // check ShutdownRequested() regularly.
-        while (!fHaveGenesis && !ShutdownRequested()) {
+        // check for a shutdown request regularly.
+        while (!fHaveGenesis && !node.shutdown_status.IsShutdownRequested()) {
             condvar_GenesisWait.wait_for(lock, std::chrono::milliseconds(500));
         }
         uiInterface.NotifyBlockTip.disconnect(&BlockNotifyGenesisWait);
     }
 
-    if (ShutdownRequested()) {
+    if (node.shutdown_status.IsShutdownRequested()) {
         return false;
     }
 
@@ -1049,5 +1066,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     if (node.wallet) node.wallet->Start();
 
+    // A request made during start-up keeps the status; the main thread then stops at once.
+    node.node_shutdown.SetRunning();
     return true;
 }

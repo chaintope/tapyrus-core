@@ -1189,7 +1189,7 @@ void TapyrusGUI::toggleHidden()
 
 void TapyrusGUI::detectShutdown()
 {
-    if (m_node.shutdownRequested())
+    if (m_node.IsShutdownRequested())
     {
         if(rpcConsole)
             rpcConsole->hide();

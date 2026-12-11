@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <clientversion.h>
+#include <nodecontext.h>
 #include <noui.h>
 #include <notificationhub.h>
 #include <test/test_tapyrus.h>
@@ -279,6 +280,13 @@ BOOST_AUTO_TEST_CASE(upgrade_progress_reaches_the_gui)
     BOOST_CHECK(shown == expected);
 }
 
+BOOST_AUTO_TEST_CASE(a_new_node_context_stops_on_a_hub_request_before_init)
+{
+    NodeContext node;
+    node.notifications.ReportShutdownRequested();
+    BOOST_CHECK(node.shutdown_status.IsShutdownRequested());
+}
+
 // Negative cases: what must not show, change or happen.
 
 BOOST_AUTO_TEST_CASE(reaching_the_stop_height_is_not_an_error)
@@ -457,6 +465,14 @@ BOOST_AUTO_TEST_CASE(unsubscribing_a_stranger_changes_nothing)
     notifications.ReportInvalidChainAhead();
     const std::vector<std::string> expected{"subscribed invalid chain"};
     BOOST_CHECK_EQUAL_COLLECTIONS(log.begin(), log.end(), expected.begin(), expected.end());
+}
+
+BOOST_AUTO_TEST_CASE(a_new_node_context_ignores_warnings)
+{
+    NodeContext node;
+    node.notifications.ReportInvalidChainAhead();
+    node.notifications.ReportClockOutOfSync(std::chrono::minutes{10});
+    BOOST_CHECK(!node.shutdown_status.IsShutdownRequested());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
