@@ -454,7 +454,7 @@ void CTxMemPool::removeRecursive(const CTransaction &origTx, MemPoolRemovalReaso
     }
 }
 
-void CTxMemPool::removeForReorg(const CCoinsViewCache *pcoins, const std::function<bool(txiter)>& is_final)
+void CTxMemPool::removeForReorg(const CCoinsViewCache& pcoins, const std::function<bool(txiter)>& is_final)
 {
     // Remove transactions spending a coinbase which are now immature and no-longer-final transactions
     AssertLockHeld(cs_main); // coins tip access
@@ -469,7 +469,7 @@ void CTxMemPool::removeForReorg(const CCoinsViewCache *pcoins, const std::functi
                 indexed_transaction_set::const_iterator it2 = mapTx.find(txin.prevout.hashMalFix);
                 if (it2 != mapTx.end())
                     continue;
-                const Coin &coin = pcoins->AccessCoin(txin.prevout);
+                const Coin &coin = pcoins.AccessCoin(txin.prevout);
                 if (nCheckFrequency != 0) assert(!coin.IsSpent());
                 if (coin.IsSpent()) {
                     txToRemove.insert(it);
@@ -576,7 +576,7 @@ static void CheckInputsAndUpdateCoins(const CTransaction& tx, CCoinsViewCache& m
     mempoolDuplicate.UpdateCoins(tx, 1000000);
 }
 
-void CTxMemPool::check(const CCoinsViewCache *pcoins, int64_t spendheight) const
+void CTxMemPool::check(const CCoinsViewCache& pcoins, int64_t spendheight) const
 {
     LOCK(cs);
     if (nCheckFrequency == 0)
@@ -590,7 +590,7 @@ void CTxMemPool::check(const CCoinsViewCache *pcoins, int64_t spendheight) const
     uint64_t checkTotal = 0;
     uint64_t innerUsage = 0;
 
-    CCoinsViewCache mempoolDuplicate(const_cast<CCoinsViewCache*>(pcoins));
+    CCoinsViewCache mempoolDuplicate(const_cast<CCoinsViewCache*>(&pcoins));
 
     std::list<const CTxMemPoolEntry*> waitingOnDependants;
     for (indexed_transaction_set::const_iterator it = mapTx.begin(); it != mapTx.end(); it++) {
@@ -612,7 +612,7 @@ void CTxMemPool::check(const CCoinsViewCache *pcoins, int64_t spendheight) const
                 fDependsWait = true;
                 setParentCheck.insert(it2);
             } else {
-                assert(pcoins->HaveCoin(txin.prevout));
+                assert(pcoins.HaveCoin(txin.prevout));
             }
             // Check whether its inputs are marked in mapNextTx.
             auto it3 = mapNextTx.find(txin.prevout);

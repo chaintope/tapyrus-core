@@ -61,6 +61,8 @@ void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProo
 /** Friends of BlockIndexMap: add an empty entry for hash, and delete the entry for hash. */
 CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+/** Friend of BlockStoragePositions: sets where index's block and undo data are stored, as loading the index does. */
+void SetBlockStorageForTest(CBlockIndex& index, int32_t file, uint64_t data_pos, uint64_t undo_pos);
 
 /** Selects the federation params and file paths from args, as tapyrusd does once its config file is read. */
 class TestFederationParams

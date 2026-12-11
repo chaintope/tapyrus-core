@@ -10,8 +10,8 @@
 
 
 SnapshotMetadata::SnapshotMetadata(const uint256& base_blockhash, uint64_t coins_count) :
+    network_mode(FederationParams().Mode()),
     base_blockhash(base_blockhash),
     coins_count(coins_count) { 
         ParseUInt64(FederationParams().NetworkIDString(), &networkid);
-        network_mode = FederationParams().Mode();
 }

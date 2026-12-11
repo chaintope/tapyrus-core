@@ -37,7 +37,7 @@ public:
     /** A change as the active chain applies it: the value, the height it applies from and the header that made it. */
     struct Change {
         XFieldData value;
-        int32_t height;
+        int32_t height{0};
         uint256 blockHash;
     };
 

@@ -85,9 +85,9 @@ std::unique_ptr<CChainParams> CreateChainParams(const TAPYRUS_OP_MODE mode)
     switch(mode)
     {
         case TAPYRUS_OP_MODE::PROD:
-            return std::unique_ptr<CChainParams>(new CProductionChainParams());
+            return std::make_unique<CProductionChainParams>();
         case TAPYRUS_OP_MODE::DEV:
-            return std::unique_ptr<CChainParams>(new CDevelopmentChainParams());
+            return std::make_unique<CDevelopmentChainParams>();
         default:
             throw std::runtime_error(strprintf("%s: Unknown mode.", __func__));
     }

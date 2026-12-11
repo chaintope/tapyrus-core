@@ -11,7 +11,7 @@
 #include <chainparams.h>
 #include <hash.h>
 #include <random.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <uint256.h>
 #include <util.h>
 #include <ui_interface.h>
@@ -338,9 +338,7 @@ bool CBlockTreeDB::LoadBlockIndexGuts(std::function<CBlockIndex*(const uint256&)
                 CBlockIndex* pindexNew = insertBlockIndex(diskindex.GetBlockHash());
                 pindexNew->pprev          = insertBlockIndex(diskindex.hashPrev);
                 pindexNew->nHeight        = diskindex.nHeight;
-                pindexNew->nFile          = diskindex.nFile;
-                pindexNew->nDataPos       = diskindex.nDataPos;
-                pindexNew->nUndoPos       = diskindex.nUndoPos;
+                pindexNew->m_storage      = diskindex.m_storage;
                 pindexNew->nFeatures      = diskindex.nFeatures;
                 pindexNew->hashMerkleRoot = diskindex.hashMerkleRoot;
                 pindexNew->hashImMerkleRoot = diskindex.hashImMerkleRoot;
@@ -423,7 +421,7 @@ public:
  *
  * Currently implemented: from the per-tx utxo model (0.8..0.14.x) to per-txout.
  */
-bool CCoinsViewDB::Upgrade() {
+bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
     std::unique_ptr<CDBIterator> pcursor(db.NewIterator());
     pcursor->Seek(std::make_pair(DB_COINS, uint256()));
     if (!pcursor->Valid()) {
@@ -440,7 +438,7 @@ bool CCoinsViewDB::Upgrade() {
     std::pair<unsigned char, uint256> key;
     std::pair<unsigned char, uint256> prev_key = {DB_COINS, uint256()};
     while (pcursor->Valid()) {
-        if (ShutdownRequested()) {
+        if (shutdown_status.IsShutdownRequested()) {
             break;
         }
         if (pcursor->GetKey(key) && key.first == DB_COINS) {
@@ -482,7 +480,7 @@ bool CCoinsViewDB::Upgrade() {
     db.WriteBatch(batch);
     db.CompactRange({DB_COINS, uint256()}, key);
     uiInterface.ShowProgress("", 100, false);
-    LogPrintf("[%s].\n", ShutdownRequested() ? "CANCELLED" : "DONE");
-    return !ShutdownRequested();
+    LogPrintf("[%s].\n", shutdown_status.IsShutdownRequested() ? "CANCELLED" : "DONE");
+    return !shutdown_status.IsShutdownRequested();
 }
 

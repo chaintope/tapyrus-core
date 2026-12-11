@@ -73,6 +73,8 @@ public:
 
     /** Disconnect core signals from GUI client */
     void unsubscribeFromCoreSignals();
+    /** Hides the main window and the RPC console, which a shutdown leaves behind. */
+    void hideForShutdown();
 
 protected:
     void changeEvent(QEvent *e) override;
@@ -258,7 +260,7 @@ private Q_SLOTS:
     /** Simply calls showNormalIfMinimized(true) */
     void toggleHidden();
 
-    /** called by a timer to check if ShutdownRequested() has been set **/
+    /** called by a timer to check whether a shutdown has been requested **/
     void detectShutdown();
 
     /** Show progress dialog e.g. for verifychain */

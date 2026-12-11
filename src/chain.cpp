@@ -83,6 +83,50 @@ int static inline GetSkipHeight(int height) {
     return (height & 1) ? InvertLowestOne(InvertLowestOne(height - 1)) + 1 : InvertLowestOne(height);
 }
 
+BlockStoragePositions::BlockStoragePositions(const BlockStoragePositions& other)
+    : m_file(other.m_file.load()), m_data_pos(other.m_data_pos.load()), m_undo_pos(other.m_undo_pos.load()) {}
+
+BlockStoragePositions& BlockStoragePositions::operator=(const BlockStoragePositions& other)
+{
+    Load(other.m_file.load(), other.m_data_pos.load(), other.m_undo_pos.load());
+    return *this;
+}
+
+CDiskBlockPos BlockStoragePositions::BlockPos() const
+{
+    // The position first: SetBlockPos() stores the file before it.
+    const uint64_t pos{m_data_pos.load()};
+    if (pos == 0) return CDiskBlockPos();
+    return CDiskBlockPos(m_file.load(), pos);
+}
+
+CDiskBlockPos BlockStoragePositions::UndoPos() const
+{
+    const uint64_t pos{m_undo_pos.load()};
+    if (pos == 0) return CDiskBlockPos();
+    return CDiskBlockPos(m_file.load(), pos);
+}
+
+void BlockStoragePositions::SetBlockPos(const CDiskBlockPos& pos)
+{
+    m_undo_pos.store(0);
+    m_file.store(pos.nFile);
+    m_data_pos.store(pos.nPos);
+}
+
+void BlockStoragePositions::Clear()
+{
+    m_data_pos.store(0);
+    m_undo_pos.store(0);
+}
+
+void BlockStoragePositions::Load(int32_t file, uint64_t data_pos, uint64_t undo_pos)
+{
+    m_file.store(file);
+    m_data_pos.store(data_pos);
+    m_undo_pos.store(undo_pos);
+}
+
 const CBlockIndex* CBlockIndex::GetAncestor(int height) const
 {
     if (height > nHeight || height < 0) {

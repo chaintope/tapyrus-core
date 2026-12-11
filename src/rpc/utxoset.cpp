@@ -21,7 +21,7 @@
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
 #include <script/descriptor.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <streams.h>
 #include <sync.h>
 #include <txdb.h>
@@ -73,10 +73,10 @@ static void ApplyStats(CCoinsStats &stats, CHashWriter& ss, const uint256& hash,
 }
 
 //! Calculate statistics about the unspent transaction output set
-static bool GetUTXOStats(ChainstateManager& chainman, CCoinsViewDB *view, CCoinsStats &stats)
+static bool GetUTXOStats(ChainstateManager& chainman, CCoinsViewDB& view, CCoinsStats &stats)
 {
     BlockIndexMap& blockIndex = chainman.BlockIndex();
-    std::unique_ptr<CCoinsViewDBCursor> pcursor(static_cast<CCoinsViewDBCursor*>(view->Cursor()));
+    std::unique_ptr<CCoinsViewDBCursor> pcursor(static_cast<CCoinsViewDBCursor*>(view.Cursor()));
     assert(pcursor);
 
     CHashWriter ss(SER_GETHASH, PROTOCOL_VERSION);
@@ -116,7 +116,7 @@ static bool GetUTXOStats(ChainstateManager& chainman, CCoinsViewDB *view, CCoins
         ss_colorids << colorId;
     }
     stats.hashIssuedColorIds = ss_colorids.GetHash();
-    stats.nDiskSize = view->EstimateSize();
+    stats.nDiskSize = view.EstimateSize();
     return true;
 }
 
@@ -154,7 +154,7 @@ static UniValue gettxoutsetinfo(const JSONRPCRequest& request)
         LOCK(cs_main);
         coinsdb = &chainman.ActiveChainstate().CoinsDB();
     }
-    if (GetUTXOStats(chainman, coinsdb, stats)) {
+    if (GetUTXOStats(chainman, *coinsdb, stats)) {
         ret.pushKV("height", (int64_t)stats.nHeight);
         ret.pushKV("bestblock", stats.hashBlock.GetHex());
         ret.pushKV("transactions", (int64_t)stats.nTransactions);
@@ -419,7 +419,7 @@ static void CreateUTXOSnapshot(
 
         chainman.ActiveChainstate().ForceFlushStateToDisk();
 
-        auto success = GetUTXOStats(chainman, &chainman.ActiveChainstate().CoinsDB(), maybe_stats);
+        auto success = GetUTXOStats(chainman, chainman.ActiveChainstate().CoinsDB(), maybe_stats);
         if (!success) {
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Unable to read UTXO set");
         }
@@ -438,7 +438,6 @@ static void CreateUTXOSnapshot(
 
     COutPoint key;
     Coin coin;
-    unsigned int iter{0};
     uint256 last_hash;
     size_t written_coins_count{0};
     std::vector<std::pair<uint32_t, Coin>> coins;
@@ -460,8 +459,10 @@ static void CreateUTXOSnapshot(
         }
     };
     while (pcursor->Valid()) {
-        if (iter % 5000 == 0) ShutdownRequested();
-        ++iter;
+        // A large UTXO set takes minutes to write; a shutdown must not wait for it.
+        if (chainman.GetShutdownStatus().IsShutdownRequested()) {
+            throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Shutting down");
+        }
         if (pcursor->GetKey(key) && pcursor->GetValue(coin)) {
             if (key.hashMalFix != last_hash) {
                 write_coins_to_file(afile, last_hash, coins, written_coins_count);
@@ -560,7 +561,14 @@ static UniValue dumptxoutset(const JSONRPCRequest& request)
 
     //snapshot in temp file
     ChainstateManager& chainman = EnsureChainman(request.context);
-    CreateUTXOSnapshot(chainman, afile, path, temppath, result);
+    try {
+        CreateUTXOSnapshot(chainman, afile, path, temppath, result);
+    } catch (...) {
+        // An interrupted or failed snapshot leaves no partial file behind.
+        afile.fclose();
+        fs::remove(temppath);
+        throw;
+    }
 
     //move snapshot to actual path
     fs::rename(temppath, path);

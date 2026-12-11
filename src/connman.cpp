@@ -21,7 +21,6 @@
 #include <primitives/transaction.h>
 
 #include <random.h>
-#include <scheduler.h>
 #include <ui_interface.h>
 #include <util.h>
 #include <utilstrencodings.h>
@@ -36,8 +35,8 @@
 #include <math.h>
 #include <chrono>
 
-// Dump addresses to peers.dat and banlist.dat every 15 minutes (900s)
-#define DUMP_ADDRESSES_INTERVAL 900
+// Dump addresses to peers.dat and banlist.dat every 15 minutes
+static constexpr std::chrono::seconds DUMP_ADDRESSES_INTERVAL{900};
 
 // We add a random period time (0 to 1 seconds) to feeler connections to prevent synchronization.
 #define FEELER_SLEEP_WINDOW 1
@@ -701,7 +700,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     SOCKET hSocket = accept(hListenSocket.socket, (struct sockaddr*)&sockaddr, &len);
     CAddress addr;
     int nInbound = 0;
-    int nMaxInbound = m_options.nMaxConnections - (m_options.nMaxOutbound + m_options.nMaxFeeler);
+    const int nMaxInbound = m_options.nMaxConnections - (m_options.nMaxOutbound + m_options.nMaxFeeler);
 
     if (hSocket != INVALID_SOCKET) {
         if (!addr.SetSockAddr((const struct sockaddr*)&sockaddr)) {
@@ -710,7 +709,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
     }
 
     // A Tor inbound peer's address is the Tor daemon's, not its own, so -whitelist ranges don't apply.
-    bool whitelisted = hListenSocket.whitelisted || (!hListenSocket.onion && m_options.FindWhitelistedRange(addr));
+    const bool whitelisted = hListenSocket.whitelisted || (!hListenSocket.onion && m_options.FindWhitelistedRange(addr));
     {
         LOCK(cs_vNodes);
         for (const CNode* pnode : vNodes) {
@@ -1496,6 +1495,14 @@ void CConnman::ThreadOpenAddedConnections()
     }
 }
 
+void CConnman::ThreadDumpData()
+{
+    // A thread of its own: the -addnode thread can wait on its semaphore for as long as every slot is in use.
+    while (interruptNet.sleep_for(DUMP_ADDRESSES_INTERVAL)) {
+        DumpData();
+    }
+}
+
 // if successful, this moves the passed grant to the constructed node
 void CConnman::OpenNetworkConnection(const CAddress& addrConnect, bool fCountFailure, CSemaphoreGrant *grantOutbound, const char *pszDest, bool fOneShot, bool fFeeler, bool manual_connection)
 {
@@ -1573,6 +1580,8 @@ void CConnman::ThreadMessageHandler()
             for (CNode* pnode : vNodesCopy)
                 pnode->Release();
         }
+
+        m_msgproc->RunPeriodicTasks();
 
         std::unique_lock<std::mutex> lock(mutexMsgProc);
         if (!fMoreWork) {
@@ -1674,11 +1683,6 @@ void CConnman::SetNetworkActive(bool active)
 CConnman::CConnman(const OptionsBuilder& builder, uint64_t nSeed0In, uint64_t nSeed1In, CClientUIInterface* ui_interface)
     : m_options(builder.BuildConnmanOptions()), clientInterface(ui_interface), nSeed0(nSeed0In), nSeed1(nSeed1In)
 {
-    fNetworkActive = true;
-    setBannedIsDirty = false;
-    fAddressesInitialized = false;
-    nLastNodeId = 0;
-    flagInterruptMsgProc = false;
     SetTryNewOutboundPeer(false);
 
     {
@@ -1740,7 +1744,7 @@ bool CConnman::InitBinds(bool& onion_target_bound) {
     return fBound;
 }
 
-bool CConnman::Start(CScheduler& scheduler, NetEventsInterface* msgproc)
+bool CConnman::Start(NetEventsInterface* msgproc)
 {
     m_msgproc = msgproc;
 
@@ -1854,6 +1858,9 @@ bool CConnman::Start(CScheduler& scheduler, NetEventsInterface* msgproc)
     // Initiate outbound connections from -addnode
     threadOpenAddedConnections = std::thread(&TraceThread, "addcon", std::bind(&CConnman::ThreadOpenAddedConnections, this));
 
+    // Write peers.dat and banlist.dat every DUMP_ADDRESSES_INTERVAL
+    threadDumpData = std::thread(&TraceThread, "dump", std::bind(&CConnman::ThreadDumpData, this));
+
     if (m_options.m_use_addrman_outgoing && !m_options.m_specified_outgoing.empty()) {
         if (clientInterface) {
             clientInterface->ThreadSafeMessageBox(
@@ -1867,9 +1874,6 @@ bool CConnman::Start(CScheduler& scheduler, NetEventsInterface* msgproc)
 
     // Process messages
     threadMessageHandler = std::thread(&TraceThread, "msghand", std::bind(&CConnman::ThreadMessageHandler, this));
-
-    // Dump network addresses
-    scheduler.scheduleEvery(std::bind(&CConnman::DumpData, this), DUMP_ADDRESSES_INTERVAL * 1000);
 
     return true;
 }
@@ -1925,7 +1929,7 @@ void CConnman::Interrupt()
     }
 }
 
-void CConnman::Stop()
+void CConnman::Wait()
 {
     m_port_mapper.Stop();
     if (m_tor_control) m_tor_control->Stop();
@@ -1939,6 +1943,8 @@ void CConnman::Stop()
         threadDNSAddressSeed.join();
     if (threadSocketHandler.joinable())
         threadSocketHandler.join();
+    if (threadDumpData.joinable())
+        threadDumpData.join();
 
     if (fAddressesInitialized)
     {
@@ -1982,7 +1988,7 @@ void CConnman::DeleteNode(CNode* pnode)
 CConnman::~CConnman()
 {
     Interrupt();
-    Stop();
+    Wait();
 }
 
 size_t CConnman::GetAddressCount() const
@@ -2123,7 +2129,7 @@ uint64_t CConnman::GetMaxOutboundTimeLeftInCycle()
     if (nMaxOutboundCycleStartTime == 0)
         return m_options.nMaxOutboundTimeframe;
 
-    uint64_t cycleEndTime = nMaxOutboundCycleStartTime + m_options.nMaxOutboundTimeframe;
+    const uint64_t cycleEndTime = nMaxOutboundCycleStartTime + m_options.nMaxOutboundTimeframe;
     uint64_t now = GetTime();
     return (cycleEndTime < now) ? 0 : cycleEndTime - GetTime();
 }
@@ -2227,7 +2233,7 @@ void CConnman::PushMessage(CNode* pnode, CSerializedNetMsg&& msg)
         RecordBytesSent(nBytesSent);
 }
 
-bool CConnman::ForNode(NodeId id, std::function<bool(CNode* pnode)> func)
+bool CConnman::ForNode(NodeId id, const std::function<bool(CNode* pnode)>& func)
 {
     CNode* found = nullptr;
     LOCK(cs_vNodes);

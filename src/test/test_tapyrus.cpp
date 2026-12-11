@@ -91,32 +91,23 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName, const Chainst
         m_node.signals = std::make_unique<SignalsManager>();
         // Before the manager, whose options read the chain's defaults.
         SelectParams(TAPYRUS_OP_MODE::PROD);
-        m_node.chainman = std::make_unique<ChainstateManager>(TestChainstateArgs(chainstate_args, coin_cache_usage), m_node.signals->ValidationSignals());
-        ChainstateManager& chainman = *m_node.chainman;
-        {
-            LOCK(cs_main);
-            chainman.ValidationCaches().Resize(m_node.cache->nValidationCacheBytes);
-        }
-        // No subscribers: a fatal error in a test is recorded, not shown or shut down on.
-        chainman.SetNotifications(&m_node.notifications);
         SetDataDir("tempdir");
         TestFederationParams::Select(m_args, TAPYRUS_OP_MODE::PROD);
         writeTestGenesisBlockToFile(FederationParams().Paths().GenesisFile());
-        chainman.InitConsensusSettings(std::make_unique<const ConsensusSettings>(ReadGenesisBlock(FederationParams().Paths().GenesisFile()), TAPYRUS_OP_MODE::PROD, FederationParams().NetworkId()));
         noui_connect();
         m_node.policy = std::make_unique<const PolicySettings>(m_args);
         g_policy_settings = m_node.policy.get();
-        chainman.InitXFieldIndex();
-        chainman.InitBlockFileManager(m_args);
         m_node.fee_estimator = std::make_unique<CBlockPolicyEstimator>();
         // Every test pool sanity-checks itself on each change.
         m_args.ForceSetArg("-checkmempool", "1");
         m_node.mempool = std::make_unique<CTxMemPool>(m_args);
-        // Recreated for each test, as it holds a reference to this test's mempool.
-        chainman.InitializeChainstate(*m_node.mempool);
+        // No subscribers: a fatal error in a test is recorded, not shown or shut down on.
+        m_node.chainman = std::make_unique<ChainstateManager>(TestChainstateArgs(chainstate_args, coin_cache_usage), FederationParams(),
+                                                              ReadGenesisBlock(FederationParams().Paths().GenesisFile()), *m_node.mempool,
+                                                              m_node.notifications, m_node.shutdown_status, m_node.signals->ValidationSignals());
         {
             LOCK(cs_main);
-            chainman.IssuedColorIds() = CIssuedColorIds();
+            m_node.chainman->IssuedColorIds() = CIssuedColorIds();
         }
     } catch (...) {
         // ~BasicTestingSetup() never runs for a throwing constructor, so
@@ -234,7 +225,7 @@ TestingSetup::TestingSetup(const std::string& chainName, const ChainstateArgs& c
                 }
             }
             m_node.connman = std::unique_ptr<CConnman>(new CConnman(m_args, 0x1337, 0x1337)); // Deterministic randomness for tests.
-            m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.signals->Scheduler(), m_node.notifications));
+            m_node.peerman.reset(new PeerManager(m_args, *m_node.connman, *m_node.chainman, *m_node.mempool, m_node.notifications));
         } catch (...) {
             // ~TestingSetup() never runs for a throwing constructor, so the
             // scheduler thread started above must be stopped here. Left
@@ -273,15 +264,22 @@ TestingSetup::~TestingSetup()
 
 CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    std::unique_lock<std::shared_mutex> map_lock(block_index.m_map_mutex);
     return block_index.InsertBlockIndex(hash);
 }
 
 void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    std::unique_lock<std::shared_mutex> map_lock(block_index.m_map_mutex);
     const auto it{block_index.m_entries.find(hash)};
     if (it == block_index.m_entries.end()) return;
     delete it->second;
     block_index.m_entries.erase(it);
+}
+
+void SetBlockStorageForTest(CBlockIndex& index, int32_t file, uint64_t data_pos, uint64_t undo_pos)
+{
+    index.m_storage.Load(file, data_pos, undo_pos);
 }
 
 void createSignedBlockProof(CBlock &block, std::vector<unsigned char>& blockProof)
@@ -334,7 +332,7 @@ TestChainSetup::CreateAndProcessBlock(const std::vector<CMutableTransaction>& tx
     {
         LOCK(cs_main);
         unsigned int extraNonce = 0;
-        IncrementExtraNonce(&block, m_node.chainman->ActiveChain().Tip(), extraNonce);
+        IncrementExtraNonce(block, *m_node.chainman->ActiveChain().Tip(), extraNonce);
     }
     XFieldAggPubKey aggpubkeyChange;
     m_node.chainman->XFieldIndex().GetLatest(TAPYRUS_XFIELDTYPES::AGGPUBKEY, aggpubkeyChange);

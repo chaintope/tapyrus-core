@@ -30,6 +30,7 @@
 #include <vector>
 
 class CBlockIndex;
+class ShutdownStatus;
 class CCoinsViewDB;
 class CCoinsViewDBCursor;
 class uint256;
@@ -49,10 +50,7 @@ struct XFieldChange {
     uint256 blockHash;
 
     XFieldChange():xfieldValue(), height(0), blockHash(){}
-    explicit XFieldChange(const XFieldData& in_data, uint32_t in_height, uint256 in_blockHash):xfieldValue(in_data), height(in_height), blockHash(in_blockHash){}
-    explicit XFieldChange(const XFieldData&& in_data, uint32_t in_height, uint256 in_blockHash):xfieldValue(in_data), height(in_height), blockHash(in_blockHash){}
-    XFieldChange(const XFieldChange& copy):xfieldValue(copy.xfieldValue),height(copy.height),blockHash(copy.blockHash){}
-    ~XFieldChange() = default;
+    explicit XFieldChange(XFieldData in_data, uint32_t in_height, uint256 in_blockHash):xfieldValue(std::move(in_data)), height(in_height), blockHash(std::move(in_blockHash)){}
 
     bool operator==(const XFieldChange& copy) const {
         return xfieldValue == copy.xfieldValue
@@ -165,7 +163,8 @@ public:
     CCoinsViewCursor *Cursor() const override;
 
     //! Attempt to update from an older database format. Returns whether an error occurred.
-    bool Upgrade();
+    //! Stops early, leaving the rest for the next start, once shutdown is requested.
+    bool Upgrade(const ShutdownStatus& shutdown_status);
     size_t EstimateSize() const override;
 
 

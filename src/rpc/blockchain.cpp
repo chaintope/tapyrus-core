@@ -434,7 +434,7 @@ static UniValue getblockheader(const JSONRPCRequest& request)
     return blockheaderToJSON(chainman, pblockindex);
 }
 
-static CBlock GetBlockChecked(ChainstateManager& chainman, const CBlockIndex* pblockindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+static CBlock GetBlockChecked(ChainstateManager& chainman, const CBlockIndex& pblockindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
 {
     CBlock block;
     if (chainman.IsBlockPruned(pblockindex)) {
@@ -523,7 +523,7 @@ static UniValue getblock(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block not found");
     }
 
-    const CBlock block = GetBlockChecked(chainman, pblockindex);
+    const CBlock block = GetBlockChecked(chainman, *pblockindex);
 
     if (verbosity <= 0)
     {
@@ -675,7 +675,7 @@ UniValue gettxout(const JSONRPCRequest& request)
 
 static UniValue verifychain(const JSONRPCRequest& request)
 {
-    ChainstateManager& chainman = EnsureChainman(request.context);
+    const ChainstateManager& chainman = EnsureChainman(request.context);
     int nCheckLevel = chainman.CheckLevel();
     int nCheckDepth = chainman.CheckBlocks();
     if (request.fHelp || request.params.size() > 2)
@@ -770,7 +770,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
 
         // if 0, execution bypasses the whole if block.
         // -prune=1 asks for manual pruning, which targets the most it can.
-        bool automatic_pruning = (chainman.GetBlockFileManager().PruneTarget() != std::numeric_limits<uint64_t>::max());
+        const bool automatic_pruning = (chainman.GetBlockFileManager().PruneTarget() != std::numeric_limits<uint64_t>::max());
         obj.pushKV("automatic_pruning",  automatic_pruning);
         if (automatic_pruning) {
             obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().PruneTarget());
@@ -1265,7 +1265,7 @@ static UniValue getblockstats(const JSONRPCRequest& request)
         }
     }
 
-    const CBlock block = GetBlockChecked(chainman, pindex);
+    const CBlock block = GetBlockChecked(chainman, *pindex);
 
     const bool do_all = stats.size() == 0; // Calculate everything if nothing selected (default)
     const bool do_mediantxsize = do_all || stats.count("mediantxsize") != 0;

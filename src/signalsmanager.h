@@ -11,9 +11,10 @@
 #include <thread>
 
 /**
- * The scheduler and its thread, and the validation signals delivered on it.
- * NodeContext owns it first, before every component that reads the signals,
- * and releases it last.
+ * The scheduler and its thread, and the validation signals delivered on it;
+ * the scheduler carries only those signals, as the components run their own
+ * timers. NodeContext owns it first, before every component that reads the
+ * signals, and releases it last.
  */
 class SignalsManager
 {
@@ -23,7 +24,6 @@ public:
     SignalsManager(const SignalsManager&) = delete;
     SignalsManager& operator=(const SignalsManager&) = delete;
 
-    CScheduler& Scheduler() { return m_scheduler; }
     CMainSignals& ValidationSignals() { return m_signals; }
 
     //! Starts the scheduler thread and delivers the validation signals on it.
