@@ -10,6 +10,7 @@
 #include <connman.h>    // For CConnman::NumConnections
 #include <net.h>        // For NodeId
 #include <netaddress.h> // For Network
+#include <shutdownlistener.h> // For ShutdownCause
 
 #include <functional>
 #include <memory>
@@ -206,6 +207,10 @@ public:
     //! Register handler for progress messages.
     using ShowProgressFn = std::function<void(const std::string& title, int progress, bool resume_possible)>;
     virtual std::unique_ptr<Handler> handleShowProgress(ShowProgressFn fn) = 0;
+
+    //! Register handler for shutdown requests. It is called with each cause once the shutdown requests are processed, on any thread, and must not block.
+    using ShutdownRequestedFn = std::function<void(const ShutdownCause& cause)>;
+    virtual std::unique_ptr<Handler> handleShutdownRequested(ShutdownRequestedFn fn) = 0;
 
     //! Register handler for load wallet messages.
     using LoadWalletFn = std::function<void(std::unique_ptr<Wallet> wallet)>;

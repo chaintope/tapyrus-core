@@ -73,6 +73,8 @@ public:
 
     /** Disconnect core signals from GUI client */
     void unsubscribeFromCoreSignals();
+    /** Hides the main window and the RPC console, which a shutdown leaves behind. */
+    void hideForShutdown();
 
 protected:
     void changeEvent(QEvent *e) override;

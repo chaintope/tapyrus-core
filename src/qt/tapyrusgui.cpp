@@ -1197,14 +1197,19 @@ void TapyrusGUI::toggleHidden()
 
 void TapyrusGUI::detectShutdown()
 {
-    // The GUI thread handles the posted requests until it waits on them itself.
+    // A signal only sets the node's status. Posting it makes it a request like any other,
+    // which a request posted before it makes no new one of.
+    if (m_node.IsShutdownRequested()) m_node.RequestShutdown();
+    // The GUI thread handles the posted requests until it waits on them itself;
+    // the application is told of each one and shuts the GUI down.
     m_node.ProcessShutdownRequests();
-    if (m_node.IsShutdownRequested())
-    {
-        if(rpcConsole)
-            rpcConsole->hide();
-        qApp->quit();
-    }
+}
+
+void TapyrusGUI::hideForShutdown()
+{
+    if (rpcConsole)
+        rpcConsole->hide();
+    hide();
 }
 
 void TapyrusGUI::showProgress(const QString &title, int nProgress)

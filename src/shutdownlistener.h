@@ -22,6 +22,8 @@ struct ShutdownCause {
     Kind kind{Kind::USER_REQUEST};
     //! Set for FATAL_ERROR.
     std::optional<FatalErrorReason> fatal_error;
+
+    bool operator==(const ShutdownCause& other) const { return kind == other.kind && fatal_error == other.fatal_error; }
 };
 
 /**
@@ -33,7 +35,7 @@ class ShutdownListener
 {
 public:
     virtual ~ShutdownListener() = default;
-    //! Must not block; may be called more than once, with different causes.
+    //! Must not block; may be called more than once, but only with causes that differ.
     virtual void OnShutdownRequested(const ShutdownCause& cause) = 0;
 };
 

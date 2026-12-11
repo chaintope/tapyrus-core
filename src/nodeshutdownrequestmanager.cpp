@@ -34,7 +34,10 @@ void NodeShutdownRequestManager::Post(const ShutdownCause& cause)
     bool on_main_thread;
     {
         LOCK(m_mutex);
-        m_pending.push_back(cause);
+        if (std::find(m_posted_causes.begin(), m_posted_causes.end(), cause) == m_posted_causes.end()) {
+            m_posted_causes.push_back(cause);
+            m_pending.push_back(cause);
+        }
         m_posted = true;
         on_main_thread = m_main_thread == std::this_thread::get_id();
     }
