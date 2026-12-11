@@ -20,6 +20,7 @@
 #include <netnode.h>
 #include <net_processing.h>
 #include <nodecontext.h>
+#include <nodeshutdownrequestmanager.h>
 #include <netaddress.h>
 #include <netbase.h>
 #include <notificationhub.h>
@@ -54,6 +55,32 @@
 
 namespace interfaces {
 namespace {
+
+//! Tells a callback each shutdown cause, as the node's components are told, until it is disconnected.
+class ShutdownRequestedHandler : public Handler, public ShutdownListener
+{
+public:
+    ShutdownRequestedHandler(NodeShutdownRequestManager& requests, Node::ShutdownRequestedFn fn)
+        : m_requests(requests), m_fn(std::move(fn))
+    {
+        m_requests.Subscribe(*this);
+    }
+    ~ShutdownRequestedHandler() override { disconnect(); }
+
+    void disconnect() override
+    {
+        if (m_connected) {
+            m_requests.Unsubscribe(*this);
+            m_connected = false;
+        }
+    }
+    void OnShutdownRequested(const ShutdownCause& cause) override { m_fn(cause); }
+
+private:
+    NodeShutdownRequestManager& m_requests;
+    const Node::ShutdownRequestedFn m_fn;
+    bool m_connected{true};
+};
 
 class NodeImpl : public Node
 {
@@ -263,6 +290,10 @@ public:
     std::unique_ptr<Handler> handleShowProgress(ShowProgressFn fn) override
     {
         return MakeHandler(::uiInterface.ShowProgress.connect(fn));
+    }
+    std::unique_ptr<Handler> handleShutdownRequested(ShutdownRequestedFn fn) override
+    {
+        return MakeUnique<ShutdownRequestedHandler>(m_context.node_shutdown, std::move(fn));
     }
     std::unique_ptr<Handler> handleLoadWallet(LoadWalletFn fn) override
     {

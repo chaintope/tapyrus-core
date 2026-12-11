@@ -242,13 +242,42 @@ BOOST_AUTO_TEST_CASE(a_running_node_does_not_start_again)
     BOOST_CHECK(requests.status.Get() == State::RUNNING);
 }
 
+BOOST_AUTO_TEST_CASE(a_cause_posted_before_is_not_told_again)
+{
+    ShutdownRequests requests;
+    CauseRecorder listener;
+    requests.manager.Subscribe(listener);
+    requests.manager.Post(USER_REQUEST);
+    requests.manager.Post(USER_REQUEST);
+    requests.PostFromAnotherThread(USER_REQUEST);
+    requests.manager.Process();
+    BOOST_CHECK_EQUAL(listener.m_causes.size(), 1U);
+    requests.manager.Unsubscribe(listener);
+}
+
+BOOST_AUTO_TEST_CASE(a_different_cause_is_told_after_the_first)
+{
+    ShutdownRequests requests;
+    CauseRecorder listener;
+    requests.manager.Subscribe(listener);
+    requests.manager.Post(USER_REQUEST);
+    requests.manager.Post(FATAL_ERROR);
+    BOOST_REQUIRE_EQUAL(listener.m_causes.size(), 2U);
+    BOOST_CHECK(listener.m_causes[0].kind == ShutdownCause::Kind::USER_REQUEST);
+    BOOST_CHECK(listener.m_causes[1].kind == ShutdownCause::Kind::FATAL_ERROR);
+    // The same fatal error again, but with another reason, is a new cause.
+    requests.manager.Post(ShutdownCause{ShutdownCause::Kind::FATAL_ERROR, FatalErrorReason::BLOCK_WRITE_FAILED});
+    BOOST_CHECK_EQUAL(listener.m_causes.size(), 3U);
+    requests.manager.Unsubscribe(listener);
+}
+
 BOOST_AUTO_TEST_CASE(a_shutdown_in_progress_is_final)
 {
     ShutdownRequests requests;
     CauseRecorder listener;
     requests.manager.Subscribe(listener);
     requests.manager.Post(USER_REQUEST);
-    requests.PostFromAnotherThread(USER_REQUEST);
+    requests.PostFromAnotherThread(FATAL_ERROR);
     BOOST_CHECK(requests.status.Get() == State::SHUTDOWN_IN_PROGRESS);
     BOOST_CHECK(!requests.manager.SetRunning());
     BOOST_CHECK(requests.status.Get() == State::SHUTDOWN_IN_PROGRESS);
