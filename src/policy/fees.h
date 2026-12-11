@@ -7,6 +7,7 @@
 #define BITCOIN_POLICY_FEES_H
 
 #include <amount.h>
+#include <fs.h>
 #include <policy/feerate.h>
 #include <uint256.h>
 #include <random.h>
@@ -144,6 +145,10 @@ struct FeeCalculation
 class CBlockPolicyEstimator
 {
 private:
+    //! Where Load() reads the estimates and Flush() writes them.
+    const fs::path m_file;
+    //! Set by Load(), so a node that never loaded them does not overwrite the file.
+    bool m_loaded{false};
     /** Track confirm delays up to 12 blocks for short horizon */
     static constexpr unsigned int SHORT_BLOCK_PERIODS = 12;
     static constexpr unsigned int SHORT_SCALE = 1;
@@ -193,8 +198,9 @@ private:
     static constexpr double FEE_SPACING = 1.05;
 
 public:
-    /** Create new BlockPolicyEstimator and initialize stats tracking classes with default values */
-    CBlockPolicyEstimator();
+    /** Create new BlockPolicyEstimator and initialize stats tracking classes with default values; file is where Load() and Flush() keep them, empty for none */
+    explicit CBlockPolicyEstimator(fs::path file = {});
+    //! Flushes, if Load() ran and Flush() has not.
     ~CBlockPolicyEstimator();
 
     /** Process all the transactions that have been included in a block */
@@ -231,6 +237,11 @@ public:
 
     /** Empty mempool transactions on shutdown to record failure to confirm for txs still in mempool */
     void FlushUnconfirmed();
+
+    /** Reads the estimates from the file, which is missing on the first start; call once the data directory is locked. */
+    void Load();
+    /** Records the unconfirmed transactions as failed and writes the estimates to the file; only after Load(). */
+    void Flush();
 
     /** Calculation of highest target that estimates are tracked for */
     unsigned int HighestTargetTracked(FeeEstimateHorizon horizon) const;
