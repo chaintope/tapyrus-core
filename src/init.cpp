@@ -116,7 +116,7 @@ void WalletManagerInterface::RegisterOptions(ArgsManager& args)
 // A clean exit happens when a shutdown request reaches the node's
 // NodeShutdownRequestManager, through the NotificationHub or the SIGTERM handler,
 // which sets the ShutdownStatus and wakes the main thread sleeping in its WaitUntil(), so that it
-// interrupts the thread group.
+// tells every component and stops them.
 // And then, all other on-going threads in the thread group join the main thread.
 // Shutdown() is then called to clean up database connections, and stop other
 // threads that should only be stopped after the main network-processing
@@ -131,12 +131,12 @@ static std::unique_ptr<ECCVerifyHandle> globalVerifyHandle;
 
 void Interrupt(NodeContext& node)
 {
-    // Whether or not a shutdown was requested: a failed start-up stops the same way.
-    node.node_shutdown.SetInProgress();
+    // The HTTP server stops taking requests before the components are told: its requests read every component.
     if (node.http_server) node.http_server->Interrupt();
-    if (node.connman)
-        node.connman->Interrupt();
-    if (node.chain_services) node.chain_services->Interrupt();
+    // A signal handler only sets the status, and a failed start-up asks nothing, so a request is posted on their behalf.
+    if (!node.node_shutdown.WasPosted()) node.notifications.ReportShutdownRequested();
+    // Tells every component, on this thread, why the node shuts down.
+    node.node_shutdown.Process();
 }
 
 #ifndef WIN32
@@ -176,25 +176,33 @@ void Shutdown(NodeContext& node)
     RenameThread("tapyrus-shutoff");
     if (node.mempool) node.mempool->AddTransactionsUpdated(1);
 
+    // The HTTP server stops first, an exception to the reverse start order:
+    // its requests read every component below.
     if (node.http_server) {
         node.http_server->Stop();
     } else {
         // The GUI console runs RPCs without a server; its timers, such as walletpassphrase's relock, go here.
         StopRPC();
     }
-    if (node.wallet) node.wallet->Flush();
 
-    // Because these depend on each-other, we make sure that neither can be
-    // using the other before destroying them.
+    // The services, in the reverse of their start order. The shutdown broadcast
+    // interrupted each, so its threads finish on their own; Wait() returns once they have.
+    // The wallet, started last, only stops its timers here and finishes after the stores.
+    if (node.wallet) node.wallet->Flush();
+    if (node.connman) {
+        node.node_shutdown.Unsubscribe(*node.connman);
+        node.connman->Wait();
+    }
+    if (node.chain_services) {
+        node.node_shutdown.Unsubscribe(*node.chain_services);
+        // Joins the block import before the scheduler it may wait on stops.
+        node.chain_services->Wait();
+    }
     if (node.peerman) node.peerman->Stop();
-    if (node.connman) node.connman->Stop();
-    // After everything has been shut down, but before things get flushed, stop the
-    // transaction index and the block import thread, then the scheduler they may wait on.
-    if (node.chain_services) node.chain_services->Stop();
+    // Stopped explicitly, after the services that wait on it; its last events are delivered below.
     if (node.signals) node.signals->Stop();
 
-    // After the threads that potentially access these pointers have been stopped,
-    // destruct and reset all to nullptr.
+    // The peer manager refers to the connection manager, so it goes first.
     node.peerman.reset();
     // Read before the import that loaded the mempool goes.
     const bool mempool_loaded{node.chain_services && node.chain_services->IsMempoolLoaded()};
@@ -268,7 +276,10 @@ void Shutdown(NodeContext& node)
         if (node.mempool) signals.UnregisterWithMempoolSignals(*node.mempool);
     }
     node.mempool_fee_listener.reset();
-    if (node.wallet) node.wallet->Close();
+    if (node.wallet) {
+        node.wallet->Close();
+        node.node_shutdown.Unsubscribe(*node.wallet);
+    }
     // The chainstate refers to the node's mempool, and the manager to the
     // notifications; both outlive it.
     node.chainman.reset();
@@ -512,6 +523,7 @@ bool AppInitParameterInteraction(NodeContext& node, const NodeArgsManager& args)
     // ********************************************************* Step 3: parameter-to-internal-flags
 
     node.wallet = WalletManagerInterface::Make(interfaces::MakeChain(node), args);
+    if (node.wallet) node.node_shutdown.Subscribe(*node.wallet);
 
     node.policy = std::make_unique<const PolicySettings>(args);
     g_policy_settings = node.policy.get();
@@ -594,6 +606,8 @@ bool AppInitLockDataDirectory()
 
 bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 {
+    // Requests posted from here on, while init loads the chain, are handled at once.
+    node.node_shutdown.SetMainThread();
     ChainstateManager& chainman = *node.chainman;
     BlockIndexMap& blockIndex = chainman.BlockIndex();
     // ********************************************************* Step 4a: application initialization
@@ -729,6 +743,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     assert(!node.connman);
     node.connman = std::make_unique<CConnman>(args, GetRand(std::numeric_limits<uint64_t>::max()), GetRand(std::numeric_limits<uint64_t>::max()), &uiInterface);
+    node.node_shutdown.Subscribe(*node.connman);
     CConnman& connman = *node.connman;
 
     node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.signals->Scheduler(), node.notifications));
@@ -980,6 +995,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
 
     // ********************************************************* Step 8: open the indexes, which start with the block import
     node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications, node.notifications);
+    node.node_shutdown.Subscribe(*node.chain_services);
 
     // ********************************************************* Step 9: load wallet
     if (node.wallet) {

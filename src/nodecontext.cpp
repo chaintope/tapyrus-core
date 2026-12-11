@@ -24,8 +24,8 @@
 
 NodeContext::NodeContext()
 {
-    // Subscribed from the start, so a request made before init gets far still stops the node.
-    notifications.Subscribe(node_shutdown);
+    // From the start, so a request made before init gets far still stops the node.
+    notifications.SetShutdownRequests(&node_shutdown);
 }
 
 NodeContext::~NodeContext()

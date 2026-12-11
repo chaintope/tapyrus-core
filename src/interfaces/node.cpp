@@ -92,6 +92,7 @@ public:
     }
     void RequestShutdown() override { m_context.notifications.ReportShutdownRequested(); }
     bool IsShutdownRequested() override { return m_context.shutdown_status.IsShutdownRequested(); }
+    void ProcessShutdownRequests() override { m_context.node_shutdown.Process(); }
     void mapPort(bool use_upnp) override
     {
         if (m_context.connman) m_context.connman->MapPort(use_upnp);

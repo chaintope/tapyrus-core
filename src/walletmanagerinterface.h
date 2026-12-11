@@ -6,6 +6,8 @@
 #ifndef TAPYRUS_WALLETMANAGERINTERFACE_H
 #define TAPYRUS_WALLETMANAGERINTERFACE_H
 
+#include <shutdownlistener.h>
+
 #include <memory>
 #include <vector>
 
@@ -19,7 +21,7 @@ class Chain;
 } // namespace interfaces
 
 /** What the node calls on the wallets, so it needs no wallet headers. */
-class WalletManagerInterface {
+class WalletManagerInterface : public ShutdownListener {
 public:
     //! The manager, owning chain and building its options with builder, or null without wallet support or with -disablewallet.
     //! @throws OptionsError for an invalid wallet option.

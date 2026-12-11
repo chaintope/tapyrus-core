@@ -185,7 +185,8 @@ static bool AppInit(int argc, char* argv[])
         }
         Interrupt(node);
         Shutdown(node);
-        return started;
+        // A node stopped by a fatal error exits with a failure, so a service manager can tell.
+        return started && !node.node_shutdown.FatalErrorOccurred();
     } catch (const std::exception& e) {
         PrintExceptionContinue(&e, "AppInit()");
     } catch (...) {
