@@ -186,18 +186,6 @@ void NotificationHub::ReportTransactionChanged(const std::string& wallet_name, c
     for (Notifications* subscriber : Subscribers()) subscriber->ReportTransactionChanged(wallet_name, txid);
 }
 
-void NotificationHub::ReportChainLoaded(const CBlockIndex* tip)
-{
-    {
-        std::lock_guard<std::mutex> lock(m_chain_mutex);
-        m_chain_loaded = true;
-        m_loaded_tip = tip;
-        if (tip) m_tip = tip;
-    }
-    m_chain_cv.notify_all();
-    for (Notifications* subscriber : Subscribers()) subscriber->ReportChainLoaded(tip);
-}
-
 void NotificationHub::ReportBlockTip(const CBlockIndex& tip)
 {
     {
@@ -217,14 +205,6 @@ bool NotificationHub::WaitForChain(const ShutdownStatus& status, Predicate ready
         if (status.IsShutdownRequested()) return false;
         m_chain_cv.wait_for(lock, std::chrono::milliseconds{100});
     }
-    return true;
-}
-
-bool NotificationHub::WaitForChainLoaded(const ShutdownStatus& status, const CBlockIndex*& tip)
-{
-    if (!WaitForChain(status, [this] { return m_chain_loaded; })) return false;
-    std::lock_guard<std::mutex> lock(m_chain_mutex);
-    tip = m_loaded_tip;
     return true;
 }
 

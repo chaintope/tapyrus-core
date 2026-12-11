@@ -23,59 +23,18 @@
 #include <string>
 #include <utility>
 
-void ChainstateManager::LoadChain()
+ChainstateLoadResult ChainstateManager::LoadChain()
 {
-    RenameThread("tapyrus-loadchain");
-    // Stays so if a shutdown is requested before the first attempt.
-    ChainstateLoadResult result{ChainstateLoadStatus::INTERRUPTED, {}};
-    while (!m_shutdown_status.IsShutdownRequested()) {
-        // Taken before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
-        const bool wipe_block_tree{IsReindexing()};
-        uiInterface.InitMessage(_("Loading block index..."));
-        {
-            LOCK(cs_main);
-            const int64_t start_time{GetTimeMillis()};
-            result = LoadChainOnce(wipe_block_tree);
-            if (result.status == ChainstateLoadStatus::SUCCESS) LogPrintf(" block index %15dms\n", GetTimeMillis() - start_time);
-        }
-        // Only a failure that a reindex may fix is worth a retry, and only if the node was not reindexing already.
-        if (result.status != ChainstateLoadStatus::FAILURE || wipe_block_tree) break;
-        // A shutdown requested since the attempt failed needs no answer, and its error needs no report.
-        if (m_shutdown_status.IsShutdownRequested()) {
-            result = {ChainstateLoadStatus::INTERRUPTED, {}};
-            break;
-        }
-        // The GUI asks; tapyrusd answers no.
-        if (!uiInterface.ThreadSafeQuestion(
-                result.error + ".\n\n" + _("Do you want to rebuild the block database now?"),
-                result.error + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
-                "", CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT)) {
-            LogPrintf("Aborted block database rebuild. Exiting.\n");
-            m_notifications.ReportShutdownRequested();
-            return;
-        }
-        SetReindexing(true);
+    uiInterface.InitMessage(_("Loading block index..."));
+    LOCK(cs_main);
+    const int64_t start_time{GetTimeMillis()};
+    // Whether the block tree is wiped is read before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
+    ChainstateLoadResult result{LoadChainOnce(IsReindexing())};
+    if (result.status == ChainstateLoadStatus::SUCCESS) {
+        LogPrintf(" block index %15dms\n", GetTimeMillis() - start_time);
+        LogPrintf("mapBlockIndex.size() = %u\n", m_block_index.Entries().size());
     }
-
-    switch (result.status) {
-    case ChainstateLoadStatus::SUCCESS: {
-        const CBlockIndex* tip;
-        {
-            LOCK(cs_main);
-            LogPrintf("mapBlockIndex.size() = %u\n", m_block_index.Entries().size());
-            tip = ActiveChain().Tip();
-        }
-        m_notifications.ReportChainLoaded(tip);
-        return;
-    }
-    case ChainstateLoadStatus::INTERRUPTED:
-        return;
-    case ChainstateLoadStatus::FAILURE:
-    case ChainstateLoadStatus::FAILURE_INCOMPATIBLE_DB:
-        InitError(result.error);
-        m_notifications.ReportShutdownRequested();
-        return;
-    } // no default case, so the compiler can warn about missing cases
+    return result;
 }
 
 ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)

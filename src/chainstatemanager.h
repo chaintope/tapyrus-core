@@ -136,20 +136,18 @@ public:
     //! the block file manager, the chainstate, which updates mempool as the tip moves, the
     //! consensus settings and xfields from the genesis block, and the sized validation caches.
     //! The genesis block is only parsed here; it is validated when the chain loads, like any
-    //! other block. notifications hears of fatal errors, the fork warnings and the loaded
-    //! chain; signals delivers what the chain does to its subscribers. The built options are
+    //! other block. notifications hears of fatal errors and the fork warnings;
+    //! signals delivers what the chain does to its subscribers. The built options are
     //! fixed for the manager's life. @throws OptionsError for an invalid option.
     ChainstateManager(const OptionsBuilder& builder, const CFederationParams& federation, const std::vector<unsigned char>& genesis_block,
                       CTxMemPool& mempool, ChainNotifications& notifications, const ShutdownStatus& shutdown_status, CMainSignals& signals);
-    //! Stops the chain load, if it is still running.
     ~ChainstateManager();
 
-    //! Starts the script-check threads and the chain load on its own thread, which reports
-    //! ReportChainLoaded() through the notifications. A load that fails reports its error and
-    //! requests a shutdown; with the GUI it first asks whether to reindex.
+    //! Starts the script-check threads, which the chain load and the blocks after it use.
     void Start();
-    //! Waits for the chain load to finish; it stops early once a shutdown is requested.
-    void Stop();
+    //! Loads the block index and the chain, once, on the calling thread, as Core's LoadChainstate.
+    //! A failure is the caller's to report, and to retry with -reindex if the user agrees.
+    ChainstateLoadResult LoadChain() LOCKS_EXCLUDED(cs_main);
     //! Lets the chain prune, and prunes what it can at once. Init calls it once the wallets
     //! have rescanned the blocks they need.
     void AllowPruning();
@@ -299,8 +297,6 @@ private:
     uint256 m_best_block GUARDED_BY(m_best_block_mutex);
 
     bool LoadBlockIndexDB() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    //! The chain load thread: loads the block index and the chain, and reports the result.
-    void LoadChain();
     //! One attempt at loading them.
     ChainstateLoadResult LoadChainOnce(bool wipe_block_tree) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Tells the GUI when the best header changes. */
@@ -330,8 +326,6 @@ private:
     std::multimap<uint256, CDiskBlockPos> m_blocks_unknown_parent;
     //! The best header NotifyHeaderTip last reported.
     CBlockIndex* m_last_notified_header GUARDED_BY(cs_main){nullptr};
-    //! Loads the chain at start-up; joined by Stop().
-    std::thread m_load_thread;
 };
 
 #endif // TAPYRUS_CHAINSTATEMANAGER_H
