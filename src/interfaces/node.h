@@ -10,6 +10,7 @@
 #include <connman.h>    // For CConnman::NumConnections
 #include <net.h>        // For NodeId
 #include <netaddress.h> // For Network
+#include <shutdownlistener.h> // For ShutdownCause
 
 #include <functional>
 #include <memory>
@@ -58,8 +59,8 @@ public:
     //! Set a command line boolean argument if it doesn't already have a value
     virtual bool softSetBoolArg(const std::string& arg, bool value) = 0;
 
-    //! Load settings from configuration file.
-    virtual bool readConfigFiles(std::string& error) = 0;
+    //! The data directory, the config files, the network and the directories; error is what to show the user.
+    virtual bool loadConfiguration(std::string& error) = 0;
 
     //! Get network name.
     virtual std::string getNetwork() = 0;
@@ -85,11 +86,13 @@ public:
     //! Stop node.
     virtual void appShutdown() = 0;
 
-    //! Start shutdown.
-    virtual void startShutdown() = 0;
+    //! Asks the node to shut down.
+    virtual void RequestShutdown() = 0;
 
     //! Return whether shutdown was requested.
-    virtual bool shutdownRequested() = 0;
+    virtual bool IsShutdownRequested() = 0;
+    //! Tells the components of the shutdown requests posted since the last call.
+    virtual void ProcessShutdownRequests() = 0;
 
     //! Map port.
     virtual void mapPort(bool use_upnp) = 0;
@@ -204,6 +207,10 @@ public:
     //! Register handler for progress messages.
     using ShowProgressFn = std::function<void(const std::string& title, int progress, bool resume_possible)>;
     virtual std::unique_ptr<Handler> handleShowProgress(ShowProgressFn fn) = 0;
+
+    //! Register handler for shutdown requests. It is called with each cause once the shutdown requests are processed, on any thread, and must not block.
+    using ShutdownRequestedFn = std::function<void(const ShutdownCause& cause)>;
+    virtual std::unique_ptr<Handler> handleShutdownRequested(ShutdownRequestedFn fn) = 0;
 
     //! Register handler for load wallet messages.
     using LoadWalletFn = std::function<void(std::unique_ptr<Wallet> wallet)>;

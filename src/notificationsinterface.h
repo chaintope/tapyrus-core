@@ -22,6 +22,8 @@ enum class FatalErrorReason {
     BLOCK_READ_FAILED,
     SYSTEM_ERROR,
     FLUSH_SYSTEM_ERROR,
+    //! The block import could not connect the best chain it found.
+    BEST_CHAIN_CONNECT_FAILED,
     // The indexes
     INDEX_BLOCK_READ_FAILED,
     INDEX_BLOCK_WRITE_FAILED,
@@ -44,6 +46,8 @@ public:
 
     /** A fatal error; detail is what the message names, such as a block hash. */
     virtual void ReportFatalError(FatalErrorReason reason, const std::string& detail) = 0;
+    /** Asks the node to shut down: RPC stop, the GUI, the wallet or init. */
+    virtual void ReportShutdownRequested() = 0;
 };
 
 #endif // TAPYRUS_NOTIFICATIONSINTERFACE_H

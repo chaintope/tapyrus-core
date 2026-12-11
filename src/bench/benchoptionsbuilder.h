@@ -32,6 +32,7 @@ public:
     {
         ChainstateManager::Options options;
         options.nCoinCacheUsage = uint64_t{5000} * 300;
+        options.validation_cache_bytes = CacheSettings(*this).nValidationCacheBytes;
         return options;
     }
     //! No pruning, in the selected federation's directories.

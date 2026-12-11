@@ -78,7 +78,7 @@ private:
     bool m_started{false};
 
 public:
-    PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications);
+    PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, PeerNotifications& notifications);
     //! Unsubscribes, if Stop() has not.
     ~PeerManager();
 
@@ -128,6 +128,8 @@ public:
     * @return                      True if there is more work to be done
     */
     bool SendMessages(CNode* pto) override;
+    //! Checks for a stale tip and evicts extra outbound peers every EXTRA_PEER_CHECK_INTERVAL.
+    void RunPeriodicTasks() override;
 
     /** Consider evicting an outbound peer based on the amount of time they've been behind our tip */
     void ConsiderEviction(CNode *pto, int64_t time_in_seconds);
@@ -149,6 +151,8 @@ public:
 
 private:
     int64_t m_stale_tip_check_time; //! Next time to check for stale tip
+    //! Next CheckForStaleTipAndEvictPeers(); only the message handler thread uses it.
+    std::chrono::steady_clock::time_point m_next_extra_peer_check;
 
     /** Clock offsets reported by outbound peers; warns when the median is too large. */
     TimeOffsets m_outbound_time_offsets;
@@ -238,13 +242,13 @@ private:
     void UpdateBlockAvailability(NodeId nodeid, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool TipMayBeStale() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool CanDirectFetch() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    static bool PeerHasHeader(CNodeState* state, const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    static bool PeerHasHeader(const CNodeState& state, const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void FindNextBlocksToDownload(NodeId nodeid, unsigned int count, std::vector<const CBlockIndex*>& vBlocks, NodeId& nodeStaller) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     static bool IsOutboundDisconnectionCandidate(const CNode* node);
     void AddToCompactExtraTransactions(const CTransactionRef& tx) EXCLUSIVE_LOCKS_REQUIRED(m_tx_download_mutex);
     bool BlockRequestAllowed(const CBlockIndex* pindex);
     bool AlreadyHave(const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_tx_download_mutex);
-    CTransactionRef FindTxForGetData(const CNode* peer, const uint256& txid, std::chrono::seconds mempool_req, std::chrono::seconds now);
+    CTransactionRef FindTxForGetData(const CNode& peer, const uint256& txid, std::chrono::seconds mempool_req, std::chrono::seconds now);
 
     void PushNodeVersion(CNode* pnode, int64_t nTime);
     void MaybeSetPeerAsAnnouncingHeaderAndIDs(NodeId nodeid);

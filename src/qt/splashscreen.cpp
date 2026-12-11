@@ -138,7 +138,7 @@ bool SplashScreen::eventFilter(QObject * obj, QEvent * ev) {
     if (ev->type() == QEvent::KeyPress) {
         QKeyEvent *keyEvent = static_cast<QKeyEvent *>(ev);
         if(keyEvent->text()[0] == 'q') {
-            m_node.startShutdown();
+            m_node.RequestShutdown();
         }
     }
     return QObject::eventFilter(obj, ev);
@@ -221,6 +221,6 @@ void SplashScreen::paintEvent(QPaintEvent *event)
 
 void SplashScreen::closeEvent(QCloseEvent *event)
 {
-    m_node.startShutdown(); // allows an "emergency" shutdown during startup
+    m_node.RequestShutdown(); // allows an "emergency" shutdown during startup
     event->ignore();
 }

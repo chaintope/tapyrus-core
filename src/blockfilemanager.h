@@ -108,6 +108,8 @@ public:
 
     /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
     CDiskBlockPos SaveBlockToDisk(const CBlock& block, int nHeight, const CDiskBlockPos* dbp);
+    /** Records in the index where SaveBlockToDisk() put the block; it has no undo data yet. */
+    void RecordBlockPos(CBlockIndex& index, const CDiskBlockPos& pos) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Writes the undo data of a connected block, once, and records where in the index. */
     bool WriteUndoDataForBlock(const CBlockUndo& blockundo, CValidationState& state, CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void FlushBlockFile(bool fFinalize = false);
@@ -115,8 +117,8 @@ public:
     /** Functions for disk access for blocks */
     bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const BlockVerificationRules& consensusAtHeight) const;
     /** consensusAtHeight are the rules at pindex's height, which the header is checked against. */
-    bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const BlockVerificationRules& consensusAtHeight) const;
-    bool UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex* pindex, const CBlock& block) const;
+    bool ReadBlockFromDisk(CBlock& block, const CBlockIndex& pindex, const BlockVerificationRules& consensusAtHeight) const;
+    bool UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex& pindex, const CBlock& block) const;
 
     /** Open a block file (blk?????.dat) */
     FILE* OpenBlockFile(const CDiskBlockPos& pos, bool fReadOnly = false) const;
@@ -146,11 +148,13 @@ public:
 
     /** Makes the next flush check whether files can be pruned. */
     void SetCheckForPruning();
+    /** Lets flushes prune. Until then nothing is pruned, so the wallets can still read the blocks they rescan. */
+    void AllowPruning() { m_prune_allowed = true; }
 
     /**
      * The files a flush can prune, marked pruned in the index: up to
      * nManualPruneHeight when it is positive, else those over the prune target
-     * if a check is due. Nothing is pruned while reindexing.
+     * if a check is due. Nothing is pruned while reindexing, or before AllowPruning().
      * tip is the active chain's tip; fInitialBlockDownload leaves a larger buffer.
      */
     void FindFilesToPruneOnFlush(std::set<int>& setFilesToPrune, int nManualPruneHeight, const CBlockIndex* tip, bool fInitialBlockDownload, bool reindexing) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
@@ -211,6 +215,7 @@ private:
      *  space when we're in prune mode.
      */
     bool fCheckForPruning GUARDED_BY(cs_LastBlockFile) = false;
+    std::atomic_bool m_prune_allowed{false};
 };
 
 #endif // TAPYRUS_BLOCKFILEMANAGER_H

@@ -32,7 +32,7 @@ void RegisterWalletRPCCommands(CRPCTable &t);
 std::shared_ptr<CWallet> GetWalletForJSONRPCRequest(const JSONRPCRequest& request);
 
 std::string HelpRequiringPassphrase(CWallet *);
-void EnsureWalletIsUnlocked(CWallet *);
+void EnsureWalletIsUnlocked(const CWallet&);
 //! A confirmation target, checked against the longest the wallet's node can estimate for;
 //! throws without a node, as there is then no fee estimation.
 unsigned int ParseConfirmTarget(const CWallet& wallet, const UniValue& value);

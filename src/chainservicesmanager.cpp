@@ -7,25 +7,34 @@
 #include <chainstatemanager.h>
 #include <index/txindex.h>
 
-ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, IndexNotifications& notifications)
-    : m_importer(builder, chainman)
+ChainServicesManager::ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications)
+    : m_txindex(MakeTxIndex(builder.BuildChainServicesOptions(), chainman, notifications)),
+      m_importer(builder, chainman, notifications)
 {
-    // Only the index's construction reads them.
-    const Options options = builder.BuildChainServicesOptions();
-    if (options.txindex) {
-        m_txindex = std::make_unique<TxIndex>(chainman, notifications, options.txindex_cache_size, false, chainman.IsReindexing());
-    }
+}
+
+std::unique_ptr<TxIndex> ChainServicesManager::MakeTxIndex(const Options& options, ChainstateManager& chainman, ChainNotifications& notifications)
+{
+    if (!options.txindex) return nullptr;
+    return std::make_unique<TxIndex>(chainman, notifications, TxIndex::Options{.cache_size = options.txindex_cache_size, .wipe = chainman.IsReindexing()});
 }
 
 ChainServicesManager::~ChainServicesManager()
 {
-    Stop();
+    Interrupt();
+    Wait();
 }
 
 void ChainServicesManager::Start()
 {
-    if (m_txindex) m_txindex->Start();
-    m_import_thread = std::thread(&BlockImporter::Import, &m_importer);
+    m_import_thread = std::thread(&ChainServicesManager::ImportAndStartIndex, this);
+}
+
+void ChainServicesManager::ImportAndStartIndex()
+{
+    const bool node_goes_on = m_importer.Import();
+    // The index syncs against the imported chain; an interrupted import leaves that to the next start.
+    if (node_goes_on && m_txindex) m_txindex->Start();
 }
 
 void ChainServicesManager::Interrupt()
@@ -33,8 +42,9 @@ void ChainServicesManager::Interrupt()
     if (m_txindex) m_txindex->Interrupt();
 }
 
-void ChainServicesManager::Stop()
+void ChainServicesManager::Wait()
 {
-    if (m_txindex) m_txindex->Stop();
+    // The import thread may still start the index, so it is joined first.
     if (m_import_thread.joinable()) m_import_thread.join();
+    if (m_txindex) m_txindex->Stop();
 }

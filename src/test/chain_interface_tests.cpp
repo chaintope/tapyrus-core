@@ -21,6 +21,8 @@
 
 #include <univalue.h>
 
+#include <future>
+
 #include <boost/test/unit_test.hpp>
 
 /** Spends the fixture's coinbases, paying back to the coinbase key so every output stays spendable. */
@@ -260,6 +262,34 @@ BOOST_AUTO_TEST_CASE(the_next_block_and_block_data_follow_the_active_chain)
     m_chain->waitForNotificationsIfTipChanged(tip->GetBlockHash());
 }
 
+BOOST_AUTO_TEST_CASE(lookups_by_hash_do_not_wait_for_cs_main)
+{
+    const CBlockIndex* tip = Tip();
+    const CBlockIndex* lower = tip->GetAncestor(tip->nHeight - 3);
+    std::future<bool> lookups;
+    {
+        LOCK(cs_main);
+        // Another thread looks up while this one holds cs_main; it would block if the lookups took it.
+        lookups = std::async(std::launch::async, [&] {
+            int height{-1};
+            int64_t max_time{0};
+            uint256 ancestor;
+            const bool found{m_chain->findBlock(tip->GetBlockHash(), interfaces::FoundBlock().height(height).maxTime(max_time))};
+            const bool found_ancestor{m_chain->findAncestorByHash(tip->GetBlockHash(), lower->GetBlockHash(), interfaces::FoundBlock().hash(ancestor))};
+            return found && height == tip->nHeight && max_time == tip->GetBlockTimeMax() && found_ancestor && ancestor == lower->GetBlockHash();
+        });
+        BOOST_CHECK(lookups.wait_for(std::chrono::seconds{10}) == std::future_status::ready);
+    }
+    // Read after releasing cs_main, so a lookup that waited for it finishes instead of hanging the test.
+    BOOST_CHECK(lookups.get());
+}
+
+BOOST_AUTO_TEST_CASE(the_shared_lookup_finds_the_entry_the_locked_one_does)
+{
+    const CBlockIndex* tip = Tip();
+    BOOST_CHECK_EQUAL(m_node.chainman->BlockIndex().LookupBlockIndexShared(tip->GetBlockHash()), tip);
+}
+
 // Negative cases: what the lookups must report as not found.
 
 BOOST_AUTO_TEST_CASE(the_tip_has_no_next_block_and_an_off_chain_block_reports_a_reorg)
@@ -360,6 +390,11 @@ BOOST_AUTO_TEST_CASE(blocks_signed_with_another_key_are_not_generated)
     const uint256 tip{Tip()->GetBlockHash()};
     BOOST_CHECK_THROW(m_chain->generateBlocks(script, 1, key), UniValue);
     BOOST_CHECK_EQUAL(Tip()->GetBlockHash(), tip);
+}
+
+BOOST_AUTO_TEST_CASE(the_shared_lookup_does_not_find_an_unknown_hash)
+{
+    BOOST_CHECK(!m_node.chainman->BlockIndex().LookupBlockIndexShared(uint256S("01")));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

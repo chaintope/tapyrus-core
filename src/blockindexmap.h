@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <shared_mutex>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -35,6 +36,10 @@ typedef std::unordered_map<uint256, CBlockIndex*, BlockHasher> BlockMap;
  * The block index: every block header we know of, in memory and in the block
  * tree database, as the index part of Bitcoin Core's BlockManager. It changes
  * with the chain, so it is guarded by cs_main.
+ *
+ * An entry's hash, height, times, and parent and skip pointers never change once
+ * it is in the map, so they can be read after a lookup that takes only
+ * m_map_mutex, without cs_main.
  */
 class BlockIndexMap
 {
@@ -58,6 +63,10 @@ public:
     void RestoreXFieldChanges(std::vector<const CBlockIndex*> indexes) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     CBlockIndex* LookupBlockIndex(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    /** Finds an entry without cs_main; only its hash, height, times, and parent and skip
+     *  pointers may then be read without cs_main. Entries are deleted only by Unload(), during
+     *  start-up before anything outside validation reads the index, so the entry stays valid. */
+    const CBlockIndex* LookupBlockIndexShared(const uint256& hash) const;
 
     /** Adds a header unless it is known; returns its entry.
      *  A header with a known parent that changes an xfield is added to the xfield index. */
@@ -97,7 +106,7 @@ public:
     void Unload() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 private:
-    /** Create a new block index entry for a given block hash */
+    /** Create a new block index entry for a given block hash. The caller holds m_map_mutex exclusively. */
     CBlockIndex* InsertBlockIndex(const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     //! Test only, defined in the test library: adds an empty entry for hash, with no header.
@@ -105,7 +114,12 @@ private:
     //! Test only, defined in the test library: deletes the entry for hash.
     friend void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
+    /** Inserts and removals also take m_map_mutex exclusively, for as long as the new
+     *  entry's fixed fields are being set. */
     BlockMap m_entries GUARDED_BY(cs_main);
+    /** Lets LookupBlockIndexShared() find entries without cs_main. Writers hold cs_main as well,
+     *  so code under cs_main may read the map without it. */
+    mutable std::shared_mutex m_map_mutex;
     /** All pairs A->B, where A (or one of its ancestors) misses transactions, but B has transactions.
      * Pruned nodes may have entries where B is missing data.
      */

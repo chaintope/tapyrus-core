@@ -13,16 +13,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <vector>
 
 class CCoinsViewCache;
 class ConsensusSettings;
 class CIssuedColorIds;
 class CTransaction;
+class CValidationState;
 
 /**
  * The colour data of one transaction, read once from its coin view so the
  * colour checks never touch the view or the issued-colorid store themselves.
+ * A failed check fills the state with the DoS score, reject code and reason.
  */
 class PrecomputedColorData
 {
@@ -69,6 +72,15 @@ public:
     bool IsCoinBase() const { return m_coinbase; }
     //! CP2SH colored softfork active at the block being checked
     bool Cp2shColoredActive() const { return m_cp2sh_colored_active; }
+
+    /** Every colored output is well formed and derives from an input. */
+    bool CheckOutputColorIds(CValidationState& state) const;
+
+    /** No token value comes from nothing; an issuance pays at least minFee in TPC. */
+    bool CheckTokenBalances(CValidationState& state, CAmount minFee) const;
+
+    /** Add the non-reissuable and NFT colorids this transaction issues from its TPC inputs. */
+    void GetNewIssuances(std::set<ColorIdentifier>& issuances) const;
 
 private:
     std::vector<Input> m_inputs;

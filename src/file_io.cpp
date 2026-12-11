@@ -11,7 +11,7 @@
 #include <chainnotifications.h>
 #include <mempoolaccept.h>
 #include <policy/policy.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <trace.h>
 #include <validation.h>
 #include <xfieldindex.h>
@@ -79,7 +79,7 @@ bool Chainstate::LoadMempool()
             } else {
                 ++expired;
             }
-            if (ShutdownRequested())
+            if (m_chainman.GetShutdownStatus().IsShutdownRequested())
                 return false;
         }
         std::map<uint256, CAmount> mapDeltas;
@@ -152,7 +152,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
 {
     int64_t nStart = GetTimeMillis();
 
-    uint32_t maxBlockSize = XFieldIndex().GetCurrentMaxBlockSize();
+    const uint32_t maxBlockSize = XFieldIndex().GetCurrentMaxBlockSize();
     uint32_t bufferSize;
 
     if (dbp != nullptr) {
@@ -325,7 +325,7 @@ bool Chainstate::FlushStateToDisk(CValidationState& state, FlushStateMode mode, 
         }
         int64_t nMempoolSizeMax = m_mempool.MaxSize();
         int64_t cacheSize = CoinsTip().DynamicMemoryUsage();
-        int64_t nTotalSpace = m_chainman.CoinCacheUsage() + std::max<int64_t>(nMempoolSizeMax - nMempoolUsage, 0);
+        const int64_t nTotalSpace = m_chainman.CoinCacheUsage() + std::max<int64_t>(nMempoolSizeMax - nMempoolUsage, 0);
         // The cache is large and we're within 10% and 10 MiB of the limit, but we have time now (not in the middle of a block processing).
         bool fCacheLarge = mode == FlushStateMode::PERIODIC && cacheSize > std::max((9 * nTotalSpace) / 10, nTotalSpace - MAX_BLOCK_COINSDB_USAGE * 1024 * 1024);
         // The cache is over the limit, we have to write now.

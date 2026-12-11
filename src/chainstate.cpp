@@ -19,9 +19,8 @@
 #include <policy/policy.h>
 #include <policy/policyconstants.h>
 #include <precomputedcolordata.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <trace.h>
-#include <transactioncolorchecker.h>
 #include <txmempool.h>
 #include <ui_interface.h>
 #include <chainnotifications.h>
@@ -133,7 +132,7 @@ void Chainstate::InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool shoul
 void Chainstate::CheckMempool()
 {
     AssertLockHeld(cs_main);
-    m_mempool.check(&CoinsTip(), m_chain.Height() + 1);
+    m_mempool.check(CoinsTip(), m_chain.Height() + 1);
 }
 
 void Chainstate::InitCoinsCache()
@@ -225,7 +224,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
     bool fClean = true;
 
     CBlockUndo blockUndo;
-    if (!m_chainman.GetBlockFileManager().UndoReadFromDisk(blockUndo, pindex, block)) {
+    if (!m_chainman.GetBlockFileManager().UndoReadFromDisk(blockUndo, *pindex, block)) {
         error("DisconnectBlock(): failure reading undo data");
         return DISCONNECT_FAILED;
     }
@@ -390,9 +389,8 @@ void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, i
         // bad-txns-nonstandard-opcolor); CheckInputs does not cover them.
         // Colour checks run before the scripts, as in mempool acceptance.
         PrecomputedColorData colorData(tx, view, m_chainman.Settings(), newBlockHeight, m_chainman.IssuedColorIds());
-        const TransactionColorChecker colorChecker(colorData);
         CValidationState colorState;
-        if (!colorChecker.CheckOutputColorIds(colorState)) {
+        if (!colorData.CheckOutputColorIds(colorState)) {
             return true;
         }
         CValidationState state;
@@ -406,7 +404,7 @@ void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, i
         }
         CValidationState balanceState;
         const CAmount minFee = g_policy_settings->minRelayTxFee.GetFee(it->GetTxSize());
-        if (!colorChecker.CheckTokenBalances(balanceState, minFee)) {
+        if (!colorData.CheckTokenBalances(balanceState, minFee)) {
             return true;
         }
         return false;
@@ -462,7 +460,7 @@ void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnect
         }
         return final;
     };
-    m_mempool.removeForReorg(&CoinsTip(), is_final);
+    m_mempool.removeForReorg(CoinsTip(), is_final);
     // Re-limit mempool size, in case we added any transactions
     LimitMempoolSize();
 }
@@ -625,8 +623,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
 
         // Colour checks run before the scripts, as in mempool acceptance.
         PrecomputedColorData colorData(tx, view, m_chainman.Settings(), pindex->nHeight, issuedColorIds);
-        const TransactionColorChecker colorChecker(colorData);
-        if (!colorChecker.CheckOutputColorIds(state))
+        if (!colorData.CheckOutputColorIds(state))
             return false;
 
         if (!tx.IsCoinBase())
@@ -657,14 +654,14 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
 
         // Coinbase has no real inputs, so the balance check does not apply.
         if (!tx.IsCoinBase()) {
-            if (!colorChecker.CheckTokenBalances(state, txfee))
+            if (!colorData.CheckTokenBalances(state, txfee))
                 // Enforces DoS 100 at the block level and keeps the balance check's
                 // reject reason, so a block is rejected for the same reason as its tx.
                 return state.DoS(100, error("ConnectBlock(): CheckTokenBalances on %s failed with %s",
                     tx.GetHashMalFix().ToString(), FormatStateMessage(state)),
                     REJECT_INVALID, state.GetRejectReason());
             if (!fJustCheck)
-                colorChecker.GetNewIssuances(allNewIssuances);
+                colorData.GetNewIssuances(allNewIssuances);
         }
 
         CTxUndo undoDummy;
@@ -754,7 +751,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
     // Read block from disk.
     std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
     CBlock& block = *pblock;
-    if (!m_chainman.ReadBlock(block, pindexDelete)) {
+    if (!m_chainman.ReadBlock(block, *pindexDelete)) {
         m_chainman.Notifications().ReportFatalError(FatalErrorReason::BLOCK_READ_FAILED, "");
         return state.Error("Failed to read block");
     }
@@ -813,7 +810,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
     std::shared_ptr<const CBlock> pthisBlock;
     if (!pblock) {
         std::shared_ptr<CBlock> pblockNew = std::make_shared<CBlock>();
-        if (!m_chainman.ReadBlock(*pblockNew, pindexNew)) {
+        if (!m_chainman.ReadBlock(*pblockNew, *pindexNew)) {
             m_chainman.Notifications().ReportFatalError(FatalErrorReason::BLOCK_READ_FAILED, "");
             return state.Error("Failed to read block");
         }
@@ -957,6 +954,17 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
     const CBlockIndex *pindexOldTip = m_chain.Tip();
     const CBlockIndex *pindexFork = m_chain.FindFork(pindexMostWork);
 
+    // A reorg may not disconnect a connected xfield change; the branch that would need it is invalid.
+    if (pindexFork && ForksPastXFieldChange(*pindexFork)) {
+        CValidationState forkState;
+        // No penalty: two signed blocks at one height can reach peers in either order.
+        forkState.Invalid(error("%s: chain %s forks before the last xfield change", __func__, pindexMostWork->GetBlockHash().ToString()),
+                          REJECT_INVALID, "bad-fork-prior-to-xfield-change");
+        InvalidBlockFound(pindexMostWork->GetAncestor(pindexFork->nHeight + 1), forkState);
+        fInvalidFound = true;
+        return true;
+    }
+
     // Disconnect active blocks which are no longer in the best chain.
     bool fBlocksDisconnected = false;
     DisconnectedBlockTransactions disconnectpool;
@@ -1044,7 +1052,7 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
  * we avoid holding cs_main for an extended period of time; the length of this
  * call may be quite long during reindexing or a substantial reorg.
  */
-bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<const CBlock> pblock) {
+bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_ptr<const CBlock>& pblock) {
     // Note that while we're often called here from ProcessNewBlock, this is
     // far from a guarantee. Things in the P2P/RPC will often end up calling
     // us in the middle of ProcessNewBlock - do not assume pblock is set
@@ -1119,11 +1127,12 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
 
                 // Always notify the UI if a new block tip was connected
                 uiInterface.NotifyBlockTip(fInitialDownload, pindexNewTip, m_chainman.Progress().Guess(pindexNewTip));
+                m_chainman.Notifications().ReportBlockTip(*pindexNewTip);
             }
         }
         // When we reach this point, we switched to a new tip (stored in pindexNewTip).
 
-        if (nStopAtHeight && pindexNewTip && pindexNewTip->nHeight >= nStopAtHeight && !ShutdownRequested()) {
+        if (nStopAtHeight && pindexNewTip && pindexNewTip->nHeight >= nStopAtHeight && !m_chainman.GetShutdownStatus().IsShutdownRequested()) {
             m_chainman.Notifications().ReportStopHeightReached(nStopAtHeight);
         }
 
@@ -1131,7 +1140,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
         // never shutdown before connecting the genesis block during LoadChainTip(). Previously this
         // caused an assert() failure during shutdown in such cases as the UTXO DB flushing checks
         // that the best block hash is non-null.
-        if (ShutdownRequested())
+        if (m_chainman.GetShutdownStatus().IsShutdownRequested())
             break;
     } while (pindexNewTip != pindexMostWork);
     CheckBlockIndex();
@@ -1205,6 +1214,8 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
     // Only notify about a new block tip if the active chain was modified.
     if (pindex_was_in_chain) {
         uiInterface.NotifyBlockTip(IsInitialBlockDownload(), pindex->pprev, m_chainman.Progress().Guess(pindex->pprev));
+        // Invalidating genesis itself leaves no tip to report.
+        if (pindex->pprev) m_chainman.Notifications().ReportBlockTip(*pindex->pprev);
     }
     return true;
 }
@@ -1256,9 +1267,7 @@ void Chainstate::ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pin
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     pindexNew->nTx = block.vtx.size();
     pindexNew->nChainTx = 0;
-    pindexNew->nFile = pos.nFile;
-    pindexNew->nDataPos = pos.nPos;
-    pindexNew->nUndoPos = 0;
+    m_chainman.GetBlockFileManager().RecordBlockPos(*pindexNew, pos);
     pindexNew->nStatus |= BLOCK_HAVE_DATA;
     pindexNew->RaiseValidity(BLOCK_VALID_TRANSACTIONS);
     blockIndex.MarkDirty(pindexNew);
@@ -1434,6 +1443,18 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
         return state.Error(std::string("System error: ") + e.what());
     }
 
+    // The block is kept, but a branch that leaves the active chain below its
+    // last connected xfield change can never become active.
+    if (m_chain.Tip() && !m_chain.Contains(pindex) && ForksPastXFieldChange(*m_chain.FindFork(pindex))) {
+        // No penalty: the peer may have seen this branch before the change connected.
+        state.Invalid(error("%s: block %s forks from the chain before its last xfield change", __func__, pindex->GetBlockHash().ToString()),
+                      REJECT_INVALID, "bad-fork-prior-to-xfield-change");
+        InvalidBlockFound(pindex, state);
+        CValidationState flushState;
+        FlushStateToDisk(flushState, FlushStateMode::NONE);
+        return false;
+    }
+
     FlushStateToDisk(state, FlushStateMode::NONE);
 
     CheckBlockIndex();
@@ -1441,6 +1462,19 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
     return true;
 }
 
+
+/**
+ * An xfield change, such as a new aggregate key, is the federation's decision, and the key it replaces
+ * must stay replaced. If a reorg past the change were allowed, the old key could sign a longer branch
+ * from before it and nodes would move to that branch. Each branch is verified with its own values, so
+ * this rule is not needed for correctness; it is a consensus choice. It applies only on nodes that
+ * have connected the change: a node that has not, follows the longer branch.
+ */
+bool Chainstate::ForksPastXFieldChange(const CBlockIndex& fork) const
+{
+    // Blocks above the fork are disconnected; the last change applies from its header's height + 1.
+    return fork.nHeight + 1 < m_chainman.XFieldIndex().GetReorgHeight();
+}
 
 void Chainstate::LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height)
 {
@@ -1452,13 +1486,13 @@ void Chainstate::LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorte
 
 
 /** Apply the effects of a block on the utxo cache, ignoring that it may already have been applied. */
-bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& inputs)
+bool Chainstate::RollforwardBlock(const CBlockIndex& pindex, CCoinsViewCache& inputs)
 {
     AssertLockHeld(cs_main);
     // TODO: merge with ConnectBlock
     CBlock block;
     if (!m_chainman.ReadBlock(block, pindex)) {
-        return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
+        return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex.nHeight, pindex.GetBlockHash().ToString());
     }
 
     std::set<ColorIdentifier> allNewIssuances;
@@ -1492,7 +1526,7 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
             }
         }
         // Pass check = true as every addition may be an overwrite.
-        AddCoins(inputs, *tx, pindex->nHeight, true);
+        AddCoins(inputs, *tx, pindex.nHeight, true);
     }
 
     m_chainman.IssuedColorIds().Insert(allNewIssuances);
@@ -1536,7 +1570,7 @@ bool Chainstate::ReplayBlocks()
     while (pindexOld != pindexFork) {
         if (pindexOld->nHeight > 0) { // Never disconnect the genesis block.
             CBlock block;
-            if (!m_chainman.ReadBlock(block, pindexOld)) {
+            if (!m_chainman.ReadBlock(block, *pindexOld)) {
                 return error("RollbackBlock(): ReadBlockFromDisk() failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
             LogPrintf("Rolling back %s (%i)\n", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
@@ -1557,7 +1591,7 @@ bool Chainstate::ReplayBlocks()
     for (int nHeight = nForkHeight + 1; nHeight <= pindexNew->nHeight; ++nHeight) {
         const CBlockIndex* pindex = pindexNew->GetAncestor(nHeight);
         LogPrintf("Rolling forward %s (%i)\n", pindex->GetBlockHash().ToString(), nHeight);
-        if (!RollforwardBlock(pindex, cache)) return false;
+        if (!RollforwardBlock(*pindex, cache)) return false;
     }
 
     cache.SetBestBlock(pindexNew->GetBlockHash());

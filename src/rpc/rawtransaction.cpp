@@ -308,7 +308,7 @@ static UniValue gettxoutproof(const JSONRPCRequest& request)
     }
 
     CBlock block;
-    if(!chainman.ReadBlock(block, pblockindex))
+    if(!chainman.ReadBlock(block, *pblockindex))
         throw JSONRPCError(RPC_INTERNAL_ERROR, "Can't read block from disk");
 
     unsigned int ntxFound = 0;
