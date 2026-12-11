@@ -1120,19 +1120,9 @@ bool Chainstate::LoadChainTip()
 {
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     AssertLockHeld(cs_main);
+    assert(!CoinsTip().GetBestBlock().IsNull()); // Never called when the coins view is empty
 
     if (m_chain.Tip() && m_chain.Tip()->GetBlockHash() == CoinsTip().GetBestBlock()) return true;
-
-    if (CoinsTip().GetBestBlock().IsNull() && blockIndex.Entries().size() == 1) {
-        // In case we just added the genesis block, connect it now, so
-        // that we always have an active tip when we return.
-        LogInfo("%s: Connecting genesis block...\n", __func__);
-        CValidationState state;
-        if (!ActivateBestChain(state, nullptr)) {
-            LogError("%s: failed to activate chain (%s)\n", __func__, FormatStateMessage(state));
-            return false;
-        }
-    }
 
     // Load pointer to end of best chain
     CBlockIndex* pindex = blockIndex.LookupBlockIndex(CoinsTip().GetBestBlock());
