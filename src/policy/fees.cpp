@@ -527,8 +527,8 @@ bool CBlockPolicyEstimator::removeTx(uint256 hash, bool inBlock)
     }
 }
 
-CBlockPolicyEstimator::CBlockPolicyEstimator()
-    : nBestSeenHeight(0), firstRecordedHeight(0), historicalFirst(0), historicalBest(0), trackedTxs(0), untrackedTxs(0)
+CBlockPolicyEstimator::CBlockPolicyEstimator(fs::path file)
+    : m_file(std::move(file)), nBestSeenHeight(0), firstRecordedHeight(0), historicalFirst(0), historicalBest(0), trackedTxs(0), untrackedTxs(0)
 {
     static_assert(MIN_BUCKET_FEERATE > 0, "Min feerate must be nonzero");
     size_t bucketIndex = 0;
@@ -547,6 +547,29 @@ CBlockPolicyEstimator::CBlockPolicyEstimator()
 
 CBlockPolicyEstimator::~CBlockPolicyEstimator()
 {
+    Flush();
+}
+
+void CBlockPolicyEstimator::Load()
+{
+    if (m_file.empty()) return;
+    CAutoFile filein(fsbridge::fopen(m_file, "rb"), SER_DISK, CLIENT_VERSION);
+    // Allowed to fail as this file IS missing on first startup.
+    if (!filein.IsNull()) Read(filein);
+    m_loaded = true;
+}
+
+void CBlockPolicyEstimator::Flush()
+{
+    if (!m_loaded) return;
+    FlushUnconfirmed();
+    CAutoFile fileout(fsbridge::fopen(m_file, "wb"), SER_DISK, CLIENT_VERSION);
+    if (!fileout.IsNull()) {
+        Write(fileout);
+    } else {
+        LogPrintf("%s: Failed to write fee estimates to %s\n", __func__, m_file.string());
+    }
+    m_loaded = false;
 }
 
 void CBlockPolicyEstimator::processTransaction(const CTxMemPoolEntry& entry, bool validFeeEstimate)

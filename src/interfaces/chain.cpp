@@ -300,7 +300,7 @@ public:
 
     bool isPruneMode() override
     {
-        return Chainman().GetBlockFileManager().GetOptions().fPruneMode;
+        return Chainman().GetBlockFileManager().IsPruneMode();
     }
 
     bool isInitialBlockDownload() override

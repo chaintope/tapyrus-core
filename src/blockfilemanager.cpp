@@ -26,8 +26,8 @@
 #include <stdexcept>
 #include <string>
 
-BlockFileManager::BlockFileManager(const Options& options, BlockIndexMap& blockIndex, ChainNotifications& notifications)
-    : m_options(options), m_block_index(blockIndex), m_notifications(notifications)
+BlockFileManager::BlockFileManager(const OptionsBuilder& builder, BlockIndexMap& blockIndex, ChainNotifications& notifications)
+    : m_options(builder.BuildBlockFileOptions()), m_block_index(blockIndex), m_notifications(notifications)
 {
 }
 

@@ -551,7 +551,7 @@ static UniValue pruneblockchain(const JSONRPCRequest& request)
             + HelpExampleRpc("pruneblockchain", "1000"));
 
     ChainstateManager& chainman = EnsureChainman(request.context);
-    if (!chainman.GetBlockFileManager().GetOptions().fPruneMode)
+    if (!chainman.GetBlockFileManager().IsPruneMode())
         throw JSONRPCError(RPC_MISC_ERROR, "Cannot prune blocks because node is not in prune mode.");
 
     LOCK(cs_main);
@@ -573,7 +573,7 @@ static UniValue pruneblockchain(const JSONRPCRequest& request)
 
     unsigned int height = (unsigned int) heightParam;
     unsigned int chainHeight = (unsigned int) chainman.ActiveChain().Height();
-    if (chainHeight < chainman.GetBlockFileManager().GetOptions().nPruneAfterHeight)
+    if (chainHeight < chainman.GetBlockFileManager().PruneAfterHeight())
         throw JSONRPCError(RPC_MISC_ERROR, "Blockchain is too short for pruning.");
     else if (height > chainHeight)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Blockchain is shorter than the attempted prune height.");
@@ -676,8 +676,8 @@ UniValue gettxout(const JSONRPCRequest& request)
 static UniValue verifychain(const JSONRPCRequest& request)
 {
     ChainstateManager& chainman = EnsureChainman(request.context);
-    int nCheckLevel = chainman.GetOptions().nCheckLevel;
-    int nCheckDepth = chainman.GetOptions().nCheckBlocks;
+    int nCheckLevel = chainman.CheckLevel();
+    int nCheckDepth = chainman.CheckBlocks();
     if (request.fHelp || request.params.size() > 2)
         throw std::runtime_error(
             "verifychain ( checklevel nblocks )\n"
@@ -758,8 +758,8 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     obj.pushKV("verificationprogress",  chainman.GuessTipProgress());
     obj.pushKV("initialblockdownload",  chainman.ActiveChainstate().IsInitialBlockDownload());
     obj.pushKV("size_on_disk",          chainman.GetBlockFileManager().CalculateCurrentUsage());
-    obj.pushKV("pruned",                chainman.GetBlockFileManager().GetOptions().fPruneMode);
-    if (chainman.GetBlockFileManager().GetOptions().fPruneMode) {
+    obj.pushKV("pruned",                chainman.GetBlockFileManager().IsPruneMode());
+    if (chainman.GetBlockFileManager().IsPruneMode()) {
         CBlockIndex* block = chainman.ActiveChain().Tip();
         assert(block);
         while (block->pprev && (block->pprev->nStatus & BLOCK_HAVE_DATA)) {
@@ -770,10 +770,10 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
 
         // if 0, execution bypasses the whole if block.
         // -prune=1 asks for manual pruning, which targets the most it can.
-        bool automatic_pruning = (chainman.GetBlockFileManager().GetOptions().nPruneTarget != std::numeric_limits<uint64_t>::max());
+        bool automatic_pruning = (chainman.GetBlockFileManager().PruneTarget() != std::numeric_limits<uint64_t>::max());
         obj.pushKV("automatic_pruning",  automatic_pruning);
         if (automatic_pruning) {
-            obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().GetOptions().nPruneTarget);
+            obj.pushKV("prune_target_size",  chainman.GetBlockFileManager().PruneTarget());
         }
     }
     //aggregate pubkey list with block height and block hash

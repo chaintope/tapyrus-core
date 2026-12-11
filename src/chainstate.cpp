@@ -127,8 +127,7 @@ void ChainstateManager::NotifyHeaderTip() {
 void Chainstate::InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool should_wipe)
 {
     LOCK(cs_main);
-    const ChainstateManager::Options& options = m_chainman.GetOptions();
-    m_coins_views = std::make_unique<CoinsViews>(m_chainman.IssuedColorIds(), cache_size_bytes, in_memory, should_wipe, options.db_options, options.coins_view_options, m_chainman.Notifications());
+    m_coins_views = std::make_unique<CoinsViews>(m_chainman.IssuedColorIds(), cache_size_bytes, in_memory, should_wipe, m_chainman.DatabaseOptions(), m_chainman.CoinsDBWriteOptions(), m_chainman.Notifications());
 }
 
 void Chainstate::CheckMempool()
@@ -532,7 +531,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
     nBlocksTotal++;
 
     bool fScriptChecks = true;
-    const uint256& hashAssumeValid = m_chainman.GetOptions().hashAssumeValid;
+    const uint256& hashAssumeValid = m_chainman.AssumeValidBlock();
     if (!hashAssumeValid.IsNull()) {
         // We've been configured with the hash of a block which has been externally verified to have a valid history.
         // A suitable default value is included with the software and updated from time to time.  Because validity
@@ -571,7 +570,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
     int64_t nSigOpsCost = 0;
     blockundo.vtxundo.reserve(block.vtx.size() - 1);
 
-    CCheckQueueControl<CScriptCheck> control(fScriptChecks && m_chainman.GetOptions().nScriptCheckThreads ? scriptcheckqueue.get() : nullptr);
+    CCheckQueueControl<CScriptCheck> control(fScriptChecks && m_chainman.ScriptCheckThreads() ? scriptcheckqueue.get() : nullptr);
     // Accumulate new NON_REISSUABLE/NFT issuances across the whole block.
     // Staged into the issued colorIds and committed to LevelDB atomically with
     // DB_BEST_BLOCK only after control.Wait() succeeds, so a late script-check
@@ -634,7 +633,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
         {
             std::vector<CScriptCheck> vChecks;
             bool fCacheResults = fJustCheck; /* Don't cache results if we're actually connecting blocks (still consult the cache, though) */
-            if (!CheckInputs(tx, state, view, fScriptChecks, consensusAtHeight.ScriptFlags(), fCacheResults, fCacheResults, m_chainman.ValidationCaches(), m_chainman.GetOptions().nScriptCheckThreads ? &vChecks : nullptr, consensusAtHeight.ScriptFlags()))
+            if (!CheckInputs(tx, state, view, fScriptChecks, consensusAtHeight.ScriptFlags(), fCacheResults, fCacheResults, m_chainman.ValidationCaches(), m_chainman.ScriptCheckThreads() ? &vChecks : nullptr, consensusAtHeight.ScriptFlags()))
                 // FormatStateMessage is evaluated before DoS() re-sets state, preserving
                 // the per-input detail in the log.  state.GetRejectReason() already holds
                 // the specific error string set by CheckInputs, so it is propagated as-is.
@@ -1060,7 +1059,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, std::shared_ptr<cons
 
     CBlockIndex *pindexMostWork = nullptr;
     CBlockIndex *pindexNewTip = nullptr;
-    const int32_t nStopAtHeight = m_chainman.GetOptions().nStopAtHeight;
+    const int32_t nStopAtHeight = m_chainman.StopAtHeight();
     do {
         if (m_chainman.ValidationSignals().CallbacksPending() > CMainSignals::MAX_PENDING_CALLBACKS) {
             // Block until the validation queue drains. This should largely
@@ -1660,7 +1659,7 @@ bool Chainstate::LoadGenesisBlock()
 void Chainstate::CheckBlockIndex()
 {
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
-    if (!m_chainman.GetOptions().fCheckBlockIndex) {
+    if (!m_chainman.ChecksBlockIndex()) {
         return;
     }
 

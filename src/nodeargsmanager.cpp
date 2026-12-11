@@ -391,16 +391,16 @@ int32_t NodeArgsManager::ParseScriptCheckThreads() const
     return static_cast<int32_t>(threads);
 }
 
-ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_consistency_checks, uint64_t coin_cache_usage) const
+ChainstateManager::Options NodeArgsManager::BuildChainstateOptions() const
 {
     ChainstateManager::Options options;
     options.fReindexChainState = GetBoolArg("-reindex-chainstate", options.fReindexChainState);
-    options.fCheckBlockIndex = GetBoolArg("-checkblockindex", default_consistency_checks);
+    options.fCheckBlockIndex = GetBoolArg("-checkblockindex", Params().DefaultConsistencyChecks());
     options.fCheckpointsEnabled = GetBoolArg("-checkpoints", options.fCheckpointsEnabled);
     options.hashAssumeValid = uint256S(GetArg("-assumevalid", ""));
     options.nMaxTipAge = GetArg("-maxtipage", options.nMaxTipAge);
     options.nScriptCheckThreads = ParseScriptCheckThreads();
-    options.nCoinCacheUsage = coin_cache_usage;
+    options.nCoinCacheUsage = CacheSettings(*this).nCoinCacheUsage;
     options.nStopAtHeight = GetArg("-stopatheight", options.nStopAtHeight);
     options.nCheckBlocks = GetArg("-checkblocks", options.nCheckBlocks);
     options.nCheckLevel = GetArg("-checklevel", options.nCheckLevel);
@@ -410,52 +410,48 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions(bool default_
     return options;
 }
 
-bool NodeArgsManager::ParsePruneTarget(uint64_t& prune_target, std::string& error) const
+uint64_t NodeArgsManager::ParsePruneTarget() const
 {
     // block pruning; get the amount of disk space (in MiB) to allot for block & undo files
     const int64_t nPruneArg = GetArg("-prune", 0);
-    if (nPruneArg < 0) {
-        error = _("Prune cannot be configured with a negative value.");
-        return false;
-    }
+    if (nPruneArg < 0) throw OptionsError(_("Prune cannot be configured with a negative value."));
     if (nPruneArg == 1) {  // manual pruning: -prune=1
         LogPrintf("Block pruning enabled.  Use RPC call pruneblockchain(height) to manually prune block and undo files.\n");
-        prune_target = std::numeric_limits<uint64_t>::max();
-        return true;
+        return std::numeric_limits<uint64_t>::max();
     }
-    prune_target = static_cast<uint64_t>(nPruneArg) * 1024 * 1024;
+    const uint64_t prune_target = static_cast<uint64_t>(nPruneArg) * 1024 * 1024;
     if (prune_target) {
         if (prune_target < BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES) {
-            error = strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024);
-            return false;
+            throw OptionsError(strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024));
         }
         LogPrintf("Prune configured to target %uMiB on disk for block and undo files.\n", prune_target / 1024 / 1024);
     }
-    return true;
+    return prune_target;
 }
 
-bool NodeArgsManager::BuildBlockFileOptions(uint32_t prune_after_height, BlockFileManager::Options& options, std::string& error) const
+BlockFileManager::Options NodeArgsManager::BuildBlockFileOptions() const
 {
-    if (!ParsePruneTarget(options.nPruneTarget, error)) return false;
+    BlockFileManager::Options options;
+    options.nPruneTarget = ParsePruneTarget();
     options.fPruneMode = options.nPruneTarget != 0;
-    options.nPruneAfterHeight = prune_after_height;
+    options.nPruneAfterHeight = Params().PruneAfterHeight();
     options.blocksDir = FederationParams().Paths().BlocksDir();
     options.dataDir = FederationParams().Paths().NetDataDir();
-    return true;
+    return options;
 }
 
-bool NodeArgsManager::BuildMempoolOptions(bool default_consistency_checks, CTxMemPool::Options& options, std::string& error) const
+CTxMemPool::Options NodeArgsManager::BuildMempoolOptions() const
 {
-    options.check_ratio = std::min<int32_t>(std::max<int32_t>(GetArg("-checkmempool", default_consistency_checks ? 1 : 0), 0), 1000000);
+    CTxMemPool::Options options;
+    options.check_ratio = std::min<int32_t>(std::max<int32_t>(GetArg("-checkmempool", Params().DefaultConsistencyChecks() ? 1 : 0), 0), 1000000);
     options.expiry = GetArg("-mempoolexpiry", DEFAULT_MEMPOOL_EXPIRY) * 60 * 60;
     const int64_t nMempoolSizeMax = GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000;
     const int64_t nMempoolSizeMin = GetArg("-limitdescendantsize", DEFAULT_DESCENDANT_SIZE_LIMIT) * 1000 * 40;
     if (nMempoolSizeMax < 0 || nMempoolSizeMax < nMempoolSizeMin) {
-        error = strprintf(_("-maxmempool must be at least %d MB"), std::ceil(nMempoolSizeMin / 1000000.0));
-        return false;
+        throw OptionsError(strprintf(_("-maxmempool must be at least %d MB"), std::ceil(nMempoolSizeMin / 1000000.0)));
     }
     options.max_size = nMempoolSizeMax;
-    return true;
+    return options;
 }
 
 void NodeArgsManager::InterpretParameters()

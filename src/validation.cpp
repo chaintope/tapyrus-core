@@ -76,7 +76,7 @@ CBlockIndex* Chainstate::FindForkInGlobalIndex(const CBlockLocator& locator) con
 const CBlockIndex* ChainstateManager::GetLastCheckpointIfEnabled()
 {
     AssertLockHeld(cs_main);
-    return m_options->fCheckpointsEnabled ? Checkpoints::GetLastCheckpoint(m_block_index, Settings().Checkpoints()) : nullptr;
+    return m_options.fCheckpointsEnabled ? Checkpoints::GetLastCheckpoint(m_block_index, Settings().Checkpoints()) : nullptr;
 }
 
 bool Chainstate::CheckFinalTx(const CTransaction &tx, int flags) const
@@ -889,7 +889,7 @@ bool Chainstate::IsInitialBlockDownload() const
         return true;
     if (m_chain.Tip() == nullptr)
         return true;
-    if (m_chain.Tip()->GetBlockTime() < (GetTime() - m_chainman.GetOptions().nMaxTipAge))
+    if (m_chain.Tip()->GetBlockTime() < (GetTime() - m_chainman.MaxTipAge()))
         return true;
     LogPrintf("Leaving InitialBlockDownload (latching to false)\n");
     m_cached_finished_ibd.store(true, std::memory_order_relaxed);
@@ -990,7 +990,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
 
 void ChainstateManager::StartScriptCheckWorkerThreads()
 {
-    ActiveChainstate().scriptcheckqueue = std::make_unique< CCheckQueue<CScriptCheck> >(128, m_options->nScriptCheckThreads);
+    ActiveChainstate().scriptcheckqueue = std::make_unique< CCheckQueue<CScriptCheck> >(128, m_options.nScriptCheckThreads);
 }
 
 void Chainstate::ForceFlushStateToDisk() {

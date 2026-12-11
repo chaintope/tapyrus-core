@@ -51,6 +51,17 @@ public:
         fs::path dataDir;
     };
 
+    /** Builds the options from the arguments; implemented by NodeArgsManager, which keeps the argument names. */
+    class OptionsBuilder
+    {
+    public:
+        //! @throws OptionsError for an invalid -prune.
+        virtual Options BuildBlockFileOptions() const = 0;
+
+    protected:
+        ~OptionsBuilder() = default;
+    };
+
     /** The maximum size of a blk?????.dat file (since 0.8) */
     static constexpr uint32_t MAX_BLOCKFILE_SIZE{0x8000000}; // 128 MiB
     /** The pre-allocation chunk size for blk?????.dat files (since 0.8) */
@@ -74,9 +85,14 @@ public:
     static constexpr uint64_t MIN_DISK_SPACE_FOR_BLOCK_FILES{550 * 1024 * 1024};
 
     /** notifications receives fatal file errors. */
-    BlockFileManager(const Options& options, BlockIndexMap& blockIndex, ChainNotifications& notifications);
+    BlockFileManager(const OptionsBuilder& builder, BlockIndexMap& blockIndex, ChainNotifications& notifications);
 
-    const Options& GetOptions() const { return m_options; }
+    /** -prune: block files are deleted once the chain no longer needs them. */
+    bool IsPruneMode() const { return m_options.fPruneMode; }
+    /** The bytes of block files pruning keeps below; the maximum with -prune=1, manual pruning only. */
+    uint64_t PruneTarget() const { return m_options.nPruneTarget; }
+    /** Pruning waits until the chain is at least this long. */
+    uint32_t PruneAfterHeight() const { return m_options.nPruneAfterHeight; }
 
     /** Guards the file bookkeeping below; FlushStateToDisk holds it across a whole flush. */
     RecursiveMutex cs_LastBlockFile;
