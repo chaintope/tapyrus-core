@@ -21,6 +21,7 @@
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
 #include <script/descriptor.h>
+#include <shutdownstatus.h>
 #include <streams.h>
 #include <sync.h>
 #include <txdb.h>
@@ -458,6 +459,10 @@ static void CreateUTXOSnapshot(
         }
     };
     while (pcursor->Valid()) {
+        // A large UTXO set takes minutes to write; a shutdown must not wait for it.
+        if (chainman.GetShutdownStatus().IsShutdownRequested()) {
+            throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Shutting down");
+        }
         if (pcursor->GetKey(key) && pcursor->GetValue(coin)) {
             if (key.hashMalFix != last_hash) {
                 write_coins_to_file(afile, last_hash, coins, written_coins_count);
@@ -556,7 +561,14 @@ static UniValue dumptxoutset(const JSONRPCRequest& request)
 
     //snapshot in temp file
     ChainstateManager& chainman = EnsureChainman(request.context);
-    CreateUTXOSnapshot(chainman, afile, path, temppath, result);
+    try {
+        CreateUTXOSnapshot(chainman, afile, path, temppath, result);
+    } catch (...) {
+        // An interrupted or failed snapshot leaves no partial file behind.
+        afile.fclose();
+        fs::remove(temppath);
+        throw;
+    }
 
     //move snapshot to actual path
     fs::rename(temppath, path);
