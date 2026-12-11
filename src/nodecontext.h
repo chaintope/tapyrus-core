@@ -40,7 +40,7 @@ struct NodeContext {
     ShutdownStatus shutdown_status;
     //! The scheduler and the validation signals; first, as the components below subscribe to the signals.
     std::unique_ptr<SignalsManager> signals;
-    //! Turns every shutdown request the hub receives into shutdown_status; subscribed by the constructor.
+    //! Changes shutdown_status: the hub posts the shutdown requests to it, and the main thread tells the components; set on the hub by the constructor.
     //! Declared before notifications, so it outlives the hub that refers to it.
     NodeShutdownRequestManager node_shutdown{shutdown_status};
     //! First, so the objects below that read it are destroyed before it.

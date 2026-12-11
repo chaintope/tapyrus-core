@@ -90,6 +90,8 @@ public:
 
     //! Return whether shutdown was requested.
     virtual bool IsShutdownRequested() = 0;
+    //! Tells the components of the shutdown requests posted since the last call.
+    virtual void ProcessShutdownRequests() = 0;
 
     //! Map port.
     virtual void mapPort(bool use_upnp) = 0;

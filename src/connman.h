@@ -9,6 +9,7 @@
 #include <addrdb.h>
 #include <addrman.h>
 #include <mapport.h>
+#include <shutdownlistener.h>
 #include <compat.h>
 #include <net.h>
 #include <netaddress.h>
@@ -42,7 +43,7 @@ struct AddedNodeInfo
     bool fInbound;
 };
 
-class CConnman
+class CConnman : public ShutdownListener
 {
 public:
 
@@ -111,8 +112,12 @@ public:
     bool Start(CScheduler& scheduler, NetEventsInterface* msgproc);
     //! Starts or stops the UPnP port mapping, for the GUI's setting.
     void MapPort(bool use_upnp);
-    void Stop();
+    //! Waits for the threads the interrupt ended, then saves the peers and bans and closes the sockets.
+    void Wait();
+    //! Wakes and ends the connection threads, Tor and UPnP; may be called more than once.
     void Interrupt();
+    //! The shutdown broadcast interrupts the connections.
+    void OnShutdownRequested(const ShutdownCause& cause) override { Interrupt(); }
     bool GetNetworkActive() const { return fNetworkActive; };
     void SetNetworkActive(bool active);
     void OpenNetworkConnection(const CAddress& addrConnect, bool fCountFailure, CSemaphoreGrant *grantOutbound = nullptr, const char *strDest = nullptr, bool fOneShot = false, bool fFeeler = false, bool manual_connection = false);

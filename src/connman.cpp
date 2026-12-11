@@ -1925,7 +1925,7 @@ void CConnman::Interrupt()
     }
 }
 
-void CConnman::Stop()
+void CConnman::Wait()
 {
     m_port_mapper.Stop();
     if (m_tor_control) m_tor_control->Stop();
@@ -1982,7 +1982,7 @@ void CConnman::DeleteNode(CNode* pnode)
 CConnman::~CConnman()
 {
     Interrupt();
-    Stop();
+    Wait();
 }
 
 size_t CConnman::GetAddressCount() const

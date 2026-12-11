@@ -8,6 +8,7 @@
 #define TAPYRUS_NOTIFICATIONHUB_H
 
 #include <notifications.h>
+#include <shutdownlistener.h>
 #include <sync.h>
 
 #include <chrono>
@@ -15,11 +16,13 @@
 #include <string>
 #include <vector>
 
+class NodeShutdownRequestManager;
+
 /**
  * What the components in this process publish to. It keeps the current message
  * of each warning for the GUI and RPC to read, and passes every publish on to
- * its subscribers, in the order they subscribed. NodeContext owns it and
- * subscribes its NodeShutdownRequestManager; init subscribes the error dialog.
+ * its subscribers, in the order they subscribed. NodeContext owns it and posts
+ * its shutdown requests to its NodeShutdownRequestManager; init subscribes the error dialog.
  */
 class NotificationHub : public Notifications
 {
@@ -37,9 +40,12 @@ public:
 
     void Subscribe(Notifications& subscriber);
     void Unsubscribe(Notifications& subscriber);
+    //! Where the shutdown requests go; null in tests that only check what is published.
+    void SetShutdownRequests(NodeShutdownRequestManager* requests) { m_shutdown_requests = requests; }
 
     /** Records the fatal error as a warning and logs it. */
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override;
+    /** Posts a user request to the shutdown requests, then passes it on to the subscribers. */
     void ReportShutdownRequested() override;
     /** Sets the clock warning, telling the user how to fix their clock. */
     void ReportClockOutOfSync(std::chrono::minutes threshold) override;
@@ -87,12 +93,15 @@ private:
     void AlertNotify(const std::string& message) const;
     //! Taken out of the lock before calling them, so a subscriber may publish in turn.
     std::vector<Notifications*> Subscribers() const;
+    //! Posts cause to the shutdown requests, if there are any.
+    void PostShutdown(const ShutdownCause& cause);
 
     Options m_options;
     mutable Mutex cs_warnings;
     //! The current message of each warning, in increasing statusbar priority.
     std::map<WarningId, std::string> m_messages GUARDED_BY(cs_warnings);
     std::vector<Notifications*> m_subscribers GUARDED_BY(cs_warnings);
+    NodeShutdownRequestManager* m_shutdown_requests{nullptr};
 };
 
 /** Shows a fatal error to the user. */

@@ -1189,6 +1189,8 @@ void TapyrusGUI::toggleHidden()
 
 void TapyrusGUI::detectShutdown()
 {
+    // The GUI thread handles the posted requests until it waits on them itself.
+    m_node.ProcessShutdownRequests();
     if (m_node.IsShutdownRequested())
     {
         if(rpcConsole)

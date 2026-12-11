@@ -23,20 +23,61 @@ static_assert(std::atomic<NodeShutdownRequestManager*>::is_always_lock_free, "No
 
 std::atomic<NodeShutdownRequestManager*> NodeShutdownRequestManager::s_signal_target{nullptr};
 
-void NodeShutdownRequestManager::ReportFatalError(FatalErrorReason reason, const std::string& detail)
+void NodeShutdownRequestManager::SetMainThread()
 {
-    Request();
+    LOCK(m_mutex);
+    m_main_thread = std::this_thread::get_id();
 }
 
-void NodeShutdownRequestManager::ReportShutdownRequested()
+void NodeShutdownRequestManager::Post(const ShutdownCause& cause)
 {
+    bool on_main_thread;
+    {
+        LOCK(m_mutex);
+        m_pending.push_back(cause);
+        m_posted = true;
+        on_main_thread = m_main_thread == std::this_thread::get_id();
+    }
+    if (cause.kind == ShutdownCause::Kind::FATAL_ERROR) m_fatal_error = true;
     // Logged once, however many times the node is asked.
     if (Request()) LogInfo("Shutdown requested\n");
+    // Start-up errors come from init's own chain load: its loops stop at once.
+    if (on_main_thread) Process();
 }
 
-void NodeShutdownRequestManager::ReportStopHeightReached(int height)
+void NodeShutdownRequestManager::Process()
 {
-    Request();
+    std::vector<ShutdownCause> pending;
+    std::vector<ShutdownListener*> listeners;
+    {
+        LOCK(m_mutex);
+        // The GUI calls this on a timer; the shutdown begins only once it is asked for.
+        if (!m_posted) return;
+        pending.swap(m_pending);
+        listeners = m_listeners;
+    }
+    m_status.SetInProgress();
+    for (const ShutdownCause& cause : pending) {
+        for (ShutdownListener* listener : listeners) listener->OnShutdownRequested(cause);
+    }
+}
+
+bool NodeShutdownRequestManager::WasPosted() const
+{
+    LOCK(m_mutex);
+    return m_posted;
+}
+
+void NodeShutdownRequestManager::Subscribe(ShutdownListener& listener)
+{
+    LOCK(m_mutex);
+    m_listeners.push_back(&listener);
+}
+
+void NodeShutdownRequestManager::Unsubscribe(ShutdownListener& listener)
+{
+    LOCK(m_mutex);
+    m_listeners.erase(std::remove(m_listeners.begin(), m_listeners.end(), &listener), m_listeners.end());
 }
 
 void NodeShutdownRequestManager::ReceiveSignals()
@@ -51,7 +92,8 @@ void NodeShutdownRequestManager::RequestFromSignal()
 
 #ifdef WIN32
 
-NodeShutdownRequestManager::NodeShutdownRequestManager(ShutdownStatus& status) : m_status(status) {}
+NodeShutdownRequestManager::NodeShutdownRequestManager(ShutdownStatus& status)
+    : m_status(status), m_main_thread(std::this_thread::get_id()) {}
 
 NodeShutdownRequestManager::~NodeShutdownRequestManager()
 {
@@ -63,27 +105,28 @@ bool NodeShutdownRequestManager::Request()
 {
     bool first;
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        std::lock_guard<std::mutex> lock(m_wake_mutex);
         first = m_status.Request();
     }
-    m_cv.notify_all();
+    m_wake_cv.notify_all();
     return first;
 }
 
 bool NodeShutdownRequestManager::WaitUntil(std::chrono::steady_clock::time_point deadline)
 {
-    std::unique_lock<std::mutex> lock(m_mutex);
+    std::unique_lock<std::mutex> lock(m_wake_mutex);
     // Some standard libraries overflow converting time_point::max() for wait_until.
     if (deadline == std::chrono::steady_clock::time_point::max()) {
-        m_cv.wait(lock, [this] { return m_status.IsShutdownRequested(); });
+        m_wake_cv.wait(lock, [this] { return m_status.IsShutdownRequested(); });
         return true;
     }
-    return m_cv.wait_until(lock, deadline, [this] { return m_status.IsShutdownRequested(); });
+    return m_wake_cv.wait_until(lock, deadline, [this] { return m_status.IsShutdownRequested(); });
 }
 
 #else
 
-NodeShutdownRequestManager::NodeShutdownRequestManager(ShutdownStatus& status) : m_status(status)
+NodeShutdownRequestManager::NodeShutdownRequestManager(ShutdownStatus& status)
+    : m_status(status), m_main_thread(std::this_thread::get_id())
 {
     int fds[2];
     if (pipe(fds) != 0) throw std::runtime_error("Could not create the shutdown request pipe");

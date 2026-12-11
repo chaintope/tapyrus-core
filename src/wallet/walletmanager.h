@@ -75,6 +75,8 @@ public:
     void Close() override;
 
     void SyncWalletEvents() override { m_events.Sync(); }
+    //! Stops the timers, so no rebroadcast or compaction starts; the queued events are still delivered.
+    void OnShutdownRequested(const ShutdownCause& cause) override { m_events.InterruptTasks(); }
     bool HasWallets() const override;
     std::vector<std::shared_ptr<CWallet>> GetWallets() const override;
 
