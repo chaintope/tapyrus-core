@@ -994,7 +994,7 @@ bool AppInitMain(NodeContext& node, const NodeArgsManager& args)
     node.fee_estimator->Load();
 
     // ********************************************************* Step 8: open the indexes, which start with the block import
-    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications, node.notifications);
+    node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
     node.node_shutdown.Subscribe(*node.chain_services);
 
     // ********************************************************* Step 9: load wallet
