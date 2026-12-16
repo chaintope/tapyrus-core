@@ -58,7 +58,8 @@
 #                          tapyrus_netbase, tapyrus_scripting, tapyrus_util
 #   tapyrus_wallet      -- tapyrus_chainstate, tapyrus_peer, tapyrus_codec, tapyrus_scripting,
 #                          tapyrus_global, tapyrus_util
-#   tapyrus_peer        -- tapyrus_chainstate, tapyrus_netbase, tapyrus_scripting, tapyrus_util
+#   tapyrus_peer        -- tapyrus_chainstate, tapyrus_netbase, tapyrus_scripting, tapyrus_util,
+#                          tapyrus_zmq (cond., ENABLE_ZMQ)
 #   tapyrus_chainstate  -- tapyrus_netbase, tapyrus_scripting, tapyrus_global, tapyrus_util
 #   tapyrus_codec       -- tapyrus_scripting, tapyrus_global, tapyrus_util
 #   tapyrus_scripting   -- tapyrus_consensus, tapyrus_global, tapyrus_util
@@ -431,6 +432,10 @@ target_link_libraries(tapyrus_peer
     tapyrus_netbase
     tapyrus_scripting
     tapyrus_util
+    # NodeContext's destructor needs CZMQNotificationInterface's. Linking it here
+    # puts tapyrus_zmq after every tapyrus_peer on the link line, however the
+    # consumer orders its libraries.
+    $<TARGET_NAME_IF_EXISTS:tapyrus_zmq>
   PRIVATE
     core_interface
     $<TARGET_NAME_IF_EXISTS:libevent::core>
