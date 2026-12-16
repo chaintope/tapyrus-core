@@ -38,9 +38,7 @@
 #include <util.h>
 #include <utilstrencodings.h>
 #include <validationinterface.h>
-#if ENABLE_WALLET
 #include <walletmanagerinterface.h>
-#endif
 #include <xfieldindex.h>
 #include <verifydb.h>
 #include <blockfilemanager.h>
