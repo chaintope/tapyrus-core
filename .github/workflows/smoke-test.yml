@@ -127,7 +127,11 @@ jobs:
             echo "Xcode 15.0 not found, skipping xcode-select"
           fi
           clang --version
-          brew install --quiet python@3 || brew link --overwrite python@3
+          # The runner image ships python3; installing python@3 upgrades its
+          # dependencies, which Homebrew builds from source on Intel (no bottles).
+          if ! command -v python3 >/dev/null 2>&1; then
+            brew install --quiet python@3 || brew link --overwrite python@3
+          fi
           # berkeley-db@5 is the validated baseline (Sleepycat-licensed,
           # wallet-format compatible with @4 via shared DB_BTREEVERSION);
           # @4 is a compatible fallback for runners that still pour it.
