@@ -257,6 +257,7 @@ target_include_directories(tapyrus_util
 add_library(tapyrus_global STATIC EXCLUDE_FROM_ALL
   chainparams.cpp
   federationparams.cpp
+  networkselection.cpp
 )
 target_link_libraries(tapyrus_global
   PUBLIC

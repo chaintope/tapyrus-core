@@ -5,14 +5,9 @@
 #ifndef TAPYRUS_NETWORKSELECTION_H
 #define TAPYRUS_NETWORKSELECTION_H
 
-#include <chainparams.h>
-#include <federationparams.h>
-#include <tapyrusmodes.h>
-#include <utilargs.h>
-
-#include <cstdint>
-#include <exception>
 #include <string>
+
+class ArgsManager;
 
 /**
  * Selects the network tapyrusd, tapyrus-qt, tapyrus-cli and tapyrus-genesis
@@ -22,21 +17,6 @@
  * valid after it succeeds.
  * @return false, with error set, for an unsupported chain or network id.
  */
-inline const auto SelectNetworkFromArgs = [](ArgsManager& args, std::string& error) -> bool {
-    const TAPYRUS_OP_MODE mode = args.GetChainMode();
-    try {
-        SelectParams(mode);
-    } catch (const std::exception& e) {
-        error = e.what();
-        return false;
-    }
-    args.SelectConfigNetwork(TAPYRUS_MODES::GetChainName(mode));
-    uint32_t network_id;
-    if (!args.GetNetworkId(mode, network_id, error)) {
-        return false;
-    }
-    SelectFederationParams(mode, network_id, args.GetArgs("-addseeder"), args.BuildFileSystemPaths());
-    return true;
-};
+bool SelectNetworkFromArgs(ArgsManager& args, std::string& error);
 
 #endif // TAPYRUS_NETWORKSELECTION_H
