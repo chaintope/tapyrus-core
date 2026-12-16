@@ -297,7 +297,7 @@ jobs:
           ACTIONS_RUNNER_DEBUG: true
         run: |
           sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y gcc g++ build-essential cmake ninja-build pkgconf python3-zmq bsdmainutils systemtap-sdt-dev bpfcc-tools bpftrace python3-venv valgrind libboost-test-dev python3-pip gperf bison
+          sudo apt-get $APT_OPTS install -y gcc g++ build-essential cmake ninja-build pkgconf python3-zmq systemtap-sdt-dev bpfcc-tools bpftrace python3-venv valgrind libboost-test-dev python3-pip gperf bison
           # libxkbcommon >= 1.9.0 requires Meson >= 1.4.0; Ubuntu 24.04's apt
           # package (1.3.2) is too old, so install a current one via pip instead.
           # Pinned to an exact version (like every depends package) rather than
@@ -344,7 +344,7 @@ jobs:
 
           # Install cross-compilation toolchain for Windows targets
           if [ "${{ matrix.config.target_platform }}" == "windows" ]; then
-            sudo apt-get $APT_OPTS install -y g++-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64 wine64 nsis
+            sudo apt-get $APT_OPTS install -y g++-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64
             sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
             sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
           fi
@@ -373,7 +373,7 @@ jobs:
             echo "Xcode 15.0 not found, skipping xcode-select"
           fi
 
-          brew install --quiet coreutils ninja pkgconf gnu-getopt boost
+          brew install --quiet ninja boost
 
           python3 -m venv $HOME/venv
           source $HOME/venv/bin/activate
