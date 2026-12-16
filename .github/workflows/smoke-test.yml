@@ -149,7 +149,7 @@ jobs:
             echo "::error::Neither berkeley-db@5 nor berkeley-db@4 could be installed" >&2
             exit 1
           fi
-          brew install --quiet coreutils ninja pkgconf gnu-getopt boost libevent zeromq qrencode
+          brew install --quiet pkgconf boost libevent zeromq
           python3 -m venv $HOME/venv
           source $HOME/venv/bin/activate
           pip3 install pyzmq
