@@ -372,6 +372,58 @@ BOOST_AUTO_TEST_CASE(fork_past_a_connected_key_change_is_invalid)
     BOOST_CHECK(TipHash() == b12.GetHash());
 }
 
+// A peer on the other side of a connected key change is not penalised for the next headers of its branch.
+BOOST_AUTO_TEST_CASE(headers_on_a_fork_past_a_key_change_are_not_penalised)
+{
+    const CBlock b11 = KeyChangeBlock();
+    const CBlock b11fork = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(b11));
+    const CBlock b12 = ChildBlock(b11, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b12));
+    BOOST_REQUIRE(!ProcessBlock(b11fork));
+    BOOST_REQUIRE(Status(b11fork) & BLOCK_FAILED_VALID);
+
+    // The next header of the branch, signed with the key that applies after b11fork.
+    const CBlock b12fork = ChildBlock(b11fork, OldKey(), 1);
+    CValidationState state;
+    BOOST_CHECK(!AcceptHeader(b12fork, state));
+    int dos{-1};
+    BOOST_CHECK(state.IsInvalid(dos));
+    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-prevblk");
+    BOOST_CHECK_EQUAL(dos, 0);
+    BOOST_CHECK(!HaveHeader(b12fork));
+}
+
+// A branch stored before the key change connected is not penalised once it can no longer be taken.
+BOOST_AUTO_TEST_CASE(headers_on_a_branch_refused_by_a_reorg_are_not_penalised)
+{
+    const CBlock b11 = KeyChangeBlock();
+    const CBlock f1 = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(f1));
+    const CBlock f2 = ChildBlock(f1, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(f2));
+    BOOST_REQUIRE(ProcessBlock(b11));
+    const CBlock b12 = ChildBlock(b11, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b12));
+    const CBlock b13 = ChildBlock(b12, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b13));
+    CValidationState state;
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(m_node.chainman->ActiveChainstate().InvalidateBlock(state, m_node.chainman->BlockIndex().LookupBlockIndex(b12.GetHash())));
+    }
+    BOOST_REQUIRE(m_node.chainman->ActiveChainstate().ActivateBestChain(state, nullptr));
+    BOOST_REQUIRE(Status(f1) & BLOCK_FAILED_VALID);
+
+    // f2 is not stored as failed itself; its next header is still not held against the peer.
+    const CBlock f3 = ChildBlock(f2, OldKey(), 1);
+    CValidationState headerState;
+    BOOST_CHECK(!AcceptHeader(f3, headerState));
+    int dos{-1};
+    BOOST_CHECK(headerState.IsInvalid(dos));
+    BOOST_CHECK_EQUAL(dos, 0);
+}
+
 // A branch stored before the key change connected cannot later reorg past it.
 BOOST_AUTO_TEST_CASE(reorg_past_a_connected_key_change_is_refused)
 {

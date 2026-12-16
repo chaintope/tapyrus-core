@@ -1329,8 +1329,10 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                 return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
             return state.DoS(10, error("%s: prev block not found", __func__), 0, "prev-blk-not-found");
         }
+        // A parent that failed because its branch forks past an xfield change is no fault of the peer: it may be on
+        // the other side of the change, so only the other invalid parents are penalised.
         if (pindexPrev->nStatus & BLOCK_FAILED_MASK)
-            return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
+            return state.DoS(IsOnForkPastXFieldChange(*pindexPrev) ? 0 : 100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
 
         if (!CheckBlockHeader(block, state, m_chainman.RulesToVerifyBlockOn(pindexPrev)))
             return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
@@ -1350,7 +1352,7 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                         blockIndex.MarkDirty(invalid_walk);
                         invalid_walk = invalid_walk->pprev;
                     }
-                    return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
+                    return state.DoS(IsOnForkPastXFieldChange(*pindexPrev) ? 0 : 100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
                 }
             }
         }
@@ -1447,7 +1449,7 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
 
     // The block is kept, but a branch that leaves the active chain below its
     // last connected xfield change can never become active.
-    if (m_chain.Tip() && !m_chain.Contains(pindex) && ForksPastXFieldChange(*m_chain.FindFork(pindex))) {
+    if (IsOnForkPastXFieldChange(*pindex)) {
         // No penalty: the peer may have seen this branch before the change connected.
         state.Invalid(error("%s: block %s forks from the chain before its last xfield change", __func__, pindex->GetBlockHash().ToString()),
                       REJECT_INVALID, "bad-fork-prior-to-xfield-change");
@@ -1476,6 +1478,13 @@ bool Chainstate::ForksPastXFieldChange(const CBlockIndex& fork) const
 {
     // Blocks above the fork are disconnected; the last change applies from its header's height + 1.
     return fork.nHeight + 1 < m_chainman.XFieldIndex().GetReorgHeight();
+}
+
+bool Chainstate::IsOnForkPastXFieldChange(const CBlockIndex& pindex) const
+{
+    if (!m_chain.Tip() || m_chain.Contains(&pindex)) return false;
+    const CBlockIndex* fork = m_chain.FindFork(&pindex);
+    return fork && ForksPastXFieldChange(*fork);
 }
 
 void Chainstate::LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height)
