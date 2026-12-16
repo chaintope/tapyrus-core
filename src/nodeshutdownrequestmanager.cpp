@@ -41,7 +41,8 @@ void NodeShutdownRequestManager::Post(const ShutdownCause& cause)
     if (cause.kind == ShutdownCause::Kind::FATAL_ERROR) m_fatal_error = true;
     // Logged once, however many times the node is asked.
     if (Request()) LogInfo("Shutdown requested\n");
-    // Start-up errors come from init's own chain load: its loops stop at once.
+    // Start-up errors come from init's own chain load: its loops stop at once. No lock is held here:
+    // Process() takes m_mutex itself and tells the listeners without it, so they may post or subscribe.
     if (on_main_thread) Process();
 }
 

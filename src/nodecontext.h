@@ -42,6 +42,9 @@ struct NodeContext {
     std::unique_ptr<SignalsManager> signals;
     //! Changes shutdown_status: the hub posts the shutdown requests to it, and the main thread tells the components; set on the hub by the constructor.
     //! Declared before notifications, so it outlives the hub that refers to it.
+    //! Init makes it the signal handlers' target, which is safe because the handler touches only the request
+    //! status and the wake-up pipe, which this and shutdown_status own, and because no handler can run once it
+    //! goes: on POSIX the first signal and Shutdown() both ignore SIGTERM and SIGINT, and the destructor clears the target.
     NodeShutdownRequestManager node_shutdown{shutdown_status};
     //! First, so the objects below that read it are destroyed before it.
     std::unique_ptr<const PolicySettings> policy;
