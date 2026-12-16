@@ -10,7 +10,6 @@
 
 #include <netaddress.h>
 #include <scheduler.h>
-#include <tinyformat.h>
 
 #include <cstdint>
 #include <string>
@@ -26,9 +25,7 @@ inline constexpr const char* TOR_NEW_ONION_KEY = "NEW:ED25519-V3";
  * The ADD_ONION request for the onion service this node creates: Tor forwards connections on
  * virtual_port of the onion service to target. An empty private_key requests a new key.
  */
-inline const auto BuildTorAddOnionCommand = [](const std::string& private_key, uint16_t virtual_port, const CService& target) -> std::string {
-    return strprintf("ADD_ONION %s Port=%u,%s", private_key.empty() ? TOR_NEW_ONION_KEY : private_key, virtual_port, target.ToStringIPPort());
-};
+std::string BuildTorAddOnionCommand(const std::string& private_key, uint16_t virtual_port, const CService& target);
 
 /** How this node reaches Tor and what it asks for; CConnman reads it once at start-up. */
 struct TorControlOptions {

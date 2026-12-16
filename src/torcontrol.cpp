@@ -739,6 +739,11 @@ void TorController::reconnect_cb(evutil_socket_t fd, short what, void *arg)
 
 /****** Thread ********/
 
+std::string BuildTorAddOnionCommand(const std::string& private_key, uint16_t virtual_port, const CService& target)
+{
+    return strprintf("ADD_ONION %s Port=%u,%s", private_key.empty() ? TOR_NEW_ONION_KEY : private_key, virtual_port, target.ToStringIPPort());
+}
+
 TorControl::~TorControl()
 {
     Interrupt();

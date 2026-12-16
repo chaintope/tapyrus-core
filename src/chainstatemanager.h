@@ -79,8 +79,9 @@ struct ChainstateLoadResult {
  * Owns the node's chain-wide state, as Bitcoin Core's ChainstateManager does: the start-up options,
  * the consensus settings, the block index with its xfield changes, the block files, the active
  * chainstate, the issued colorIds of the active chain, the best block, header and invalid block,
- * the verification progress estimate and the validation caches. It loads the chain on its own
- * thread and reports to the notifications it is given.
+ * the verification progress estimate and the validation caches. Init loads the chain on its own
+ * thread through LoadChain(), Start() only starts the script-check threads, and it reports to the
+ * notifications it is given.
  */
 class ChainstateManager
 {
