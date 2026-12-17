@@ -6,6 +6,7 @@
 #define BITCOIN_VERIFYDB_H
 
 #include <coinsview.h>
+#include <cs_main.h>
 
 class Chainstate;
 
@@ -15,7 +16,7 @@ public:
     CVerifyDB();
     ~CVerifyDB();
     /** Checks the last nCheckDepth blocks of chainstate's active chain at nCheckLevel, reading coins through coinsview. */
-    bool VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nCheckLevel, int nCheckDepth);
+    bool VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nCheckLevel, int nCheckDepth) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 };
 
 #endif //BITCOIN_VERIFYDB_H
