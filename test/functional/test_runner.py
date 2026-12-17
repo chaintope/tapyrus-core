@@ -208,8 +208,6 @@ BASE_SCRIPTS = [
 EXTENDED_SCRIPTS = [
     # These tests are not run by the travis build process.
     # Longest test should go first, to favor running tests in parallel
-    # vv Tests of about 31m; run the runner with --test-timeout=2400 vv
-    'feature_peers_dump.py',
     # vv Tests less than 20m vv
     'feature_fee_estimation.py',
     'feature_fee_estimation.py --scheme SCHNORR',
@@ -269,6 +267,7 @@ HEAVY_SCRIPTS = [
     'feature_pruning.py',
     'feature_dbcrash.py',
     'feature_dbcrash.py --scheme SCHNORR',
+    'feature_peers_dump.py',
 ]
 
 # Place EXTENDED_SCRIPTS first since it has the 3 longest running tests

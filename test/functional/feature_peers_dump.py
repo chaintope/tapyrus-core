@@ -24,8 +24,8 @@ The test then waits for two 15-minute periods, and checks that:
   - peers.dat has no address before the first dump, and the expected ones after it,
   - node0 keeps its 8 -addnode connections throughout.
 
-This test takes about 31 minutes, longer than the runner's default test timeout (1800 s); run it with
-test_runner.py --test-timeout=2400.
+This test takes about 31 minutes, longer than the runner's default test timeout (1800 s), so it is in
+HEAVY_SCRIPTS and runs from weekly-heavy-tests.yml, which starts it directly.
 """
 
 import hashlib
