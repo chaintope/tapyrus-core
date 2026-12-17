@@ -256,6 +256,9 @@ class SendHeadersTest(BitcoinTestFramework):
         assert_equal(test_node.block_announced, False)
         test_node.send_message(msg_block(block))
 
+        # The send is asynchronous: wait until the node has the block, or the restart can lose it
+        wait_until(lambda: self.nodes[0].getbestblockhash() == block.hash, timeout=TAPYRUSD_SYNC_TIMEOUT)
+
         #restart node
         self.stop_node(0)
         self.start_node(0)
