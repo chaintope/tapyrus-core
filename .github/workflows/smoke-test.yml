@@ -76,10 +76,13 @@ jobs:
             os: ubuntu-24.04-arm
             compiler: clang
             platform: linux
+          # Homebrew has no Intel bottles, so every formula compiles from source
+          # there; MacPorts still ships binary packages for Intel.
           - name: macOS x86_64
             os: macos-15-intel
             compiler: clang
             platform: macos
+            package_manager: macports
           - name: macOS ARM64
             os: macos-15
             compiler: clang
@@ -110,14 +113,11 @@ jobs:
         if: matrix.config.platform == 'linux'
         run: |
           sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y clang build-essential cmake pkgconf python3-zmq libevent-dev bsdmainutils libboost-filesystem-dev libboost-test-dev libdb5.3++-dev libminiupnpc-dev libzmq3-dev libqrencode-dev systemtap-sdt-dev bpfcc-tools bpftrace python3-venv
-          python3 -m venv $HOME/venv
-          source $HOME/venv/bin/activate
-          pip3 install pyzmq
+          sudo apt-get $APT_OPTS install -y clang build-essential cmake pkgconf python3-zmq libevent-dev libboost-test-dev libdb5.3++-dev libzmq3-dev systemtap-sdt-dev bpfcc-tools bpftrace
 
       - name: Setup macOS Dependencies
-        timeout-minutes: 15
-        if: matrix.config.platform == 'macos'
+        timeout-minutes: 45
+        if: matrix.config.platform == 'macos' && matrix.config.package_manager != 'macports'
         env:
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
         run: |
@@ -127,7 +127,11 @@ jobs:
             echo "Xcode 15.0 not found, skipping xcode-select"
           fi
           clang --version
-          brew install --quiet python@3 || brew link --overwrite python@3
+          # The runner image ships python3; installing python@3 upgrades its
+          # dependencies, which Homebrew builds from source on Intel (no bottles).
+          if ! command -v python3 >/dev/null 2>&1; then
+            brew install --quiet python@3 || brew link --overwrite python@3
+          fi
           # berkeley-db@5 is the validated baseline (Sleepycat-licensed,
           # wallet-format compatible with @4 via shared DB_BTREEVERSION);
           # @4 is a compatible fallback for runners that still pour it.
@@ -145,16 +149,37 @@ jobs:
             echo "::error::Neither berkeley-db@5 nor berkeley-db@4 could be installed" >&2
             exit 1
           fi
-          brew install --quiet coreutils ninja pkgconf gnu-getopt boost libevent zeromq qrencode
-          python3 -m venv $HOME/venv
-          source $HOME/venv/bin/activate
-          pip3 install pyzmq
+          brew install --quiet boost libevent zeromq
+
+      - name: Setup macOS Dependencies (MacPorts)
+        timeout-minutes: 30
+        if: matrix.config.package_manager == 'macports'
+        run: |
+          MACPORTS_VERSION=2.12.7
+          curl -fsSL -o "$RUNNER_TEMP/MacPorts.pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/MacPorts.pkg" -target /
+          echo "/opt/local/bin" >> "$GITHUB_PATH"
+          export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
+
+          # Binary packages only: a port without one fails here instead of compiling for an hour.
+          echo "buildfromsource never" | sudo tee -a /opt/local/etc/macports/macports.conf
+          sudo port -v selfupdate
+
+          # db53 is Berkeley DB 5.3, the validated baseline (see the Homebrew step's note on licensing).
+          sudo port -N install boost libevent zmq db53
+
+          # Where MacPorts put Berkeley DB, taken from the package's file list.
+          BDB_INCLUDE=$(port contents db53 | grep -E '/db_cxx\.h$' | head -n 1 | xargs dirname)
+          BDB_LIB=$(port contents db53 | grep -E '/libdb_cxx-5\.3\.dylib$' | head -n 1 | xargs)
+          test -n "$BDB_INCLUDE" -a -n "$BDB_LIB"
+          echo "BDB_INCLUDE_DIR=$BDB_INCLUDE" >> "$GITHUB_ENV"
+          echo "BDB_LIBRARY=$BDB_LIB" >> "$GITHUB_ENV"
 
       - name: Setup Windows Cross-Compilation Dependencies
         if: matrix.config.platform == 'windows'
         run: |
           sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y g++-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64 libz-mingw-w64-dev wine64 build-essential cmake pkgconf python3-zmq nsis
+          sudo apt-get $APT_OPTS install -y g++-mingw-w64-x86-64 mingw-w64-x86-64-dev binutils-mingw-w64-x86-64 libz-mingw-w64-dev build-essential cmake pkgconf
           sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
           sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
 
@@ -228,7 +253,16 @@ jobs:
             CMAKE_OPTS+=("-DCMAKE_CXX_FLAGS=-Wno-error=unused-member-function")
 
             # Use system Boost
-            if [ "${{ matrix.config.platform }}" == "macos" ]; then
+            if [ "${{ matrix.config.package_manager }}" == "macports" ]; then
+              # MacPorts installs under /opt/local; the runner's pkgconf finds its libraries from there.
+              export PKG_CONFIG_PATH=/opt/local/lib/pkgconfig
+              CMAKE_OPTS+=("-DBOOST_ROOT=/opt/local")
+              CMAKE_OPTS+=("-DBOOST_INCLUDEDIR=/opt/local/include")
+              CMAKE_OPTS+=("-DBOOST_LIBRARYDIR=/opt/local/lib")
+              CMAKE_OPTS+=("-DCMAKE_PREFIX_PATH=/opt/local")
+              CMAKE_OPTS+=("-DBerkeleyDB_INCLUDE_DIR=$BDB_INCLUDE_DIR")
+              CMAKE_OPTS+=("-DBerkeleyDB_LIBRARY=$BDB_LIBRARY")
+            elif [ "${{ matrix.config.platform }}" == "macos" ]; then
               # brew --prefix: /opt/homebrew on ARM64, /usr/local on x86_64.
               BOOST_PREFIX=$(brew --prefix boost)
               CMAKE_OPTS+=("-DBOOST_ROOT=$BOOST_PREFIX")

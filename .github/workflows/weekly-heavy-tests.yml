@@ -113,7 +113,7 @@ jobs:
         run: |
           sudo apt-get $APT_OPTS update
           sudo apt-get $APT_OPTS install -y gcc g++ build-essential cmake ninja-build pkgconf \
-            python3-zmq bsdmainutils systemtap-sdt-dev bpfcc-tools bpftrace python3-venv \
+            python3-zmq systemtap-sdt-dev bpfcc-tools bpftrace python3-venv \
             libboost-test-dev python3-pip gperf bison
           # libxkbcommon >= 1.9.0 requires Meson >= 1.4.0; Ubuntu 24.04's apt
           # package (1.3.2) is too old, so install a current one via pip instead.
@@ -468,7 +468,7 @@ jobs:
         run: |
           sudo apt-get $APT_OPTS update
           sudo apt-get $APT_OPTS install -y gcc g++ build-essential cmake ninja-build pkgconf \
-            python3-zmq bsdmainutils systemtap-sdt-dev bpfcc-tools bpftrace python3-venv \
+            python3-zmq systemtap-sdt-dev bpfcc-tools bpftrace python3-venv \
             libboost-test-dev python3-pip gperf bison
           # libxkbcommon >= 1.9.0 requires Meson >= 1.4.0; Ubuntu's apt package
           # is too old on both x86_64 and arm64 runners, so install a current
@@ -510,7 +510,7 @@ jobs:
         env:
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
         run: |
-          brew install --quiet coreutils ninja pkgconf gnu-getopt boost gperf
+          brew install --quiet boost
           brew install --quiet meson || brew upgrade meson
           python3 -m venv $HOME/venv
           source $HOME/venv/bin/activate
