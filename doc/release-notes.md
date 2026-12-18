@@ -16,6 +16,27 @@ Block validation
   This applied to headers in a later `headers` message, to full and compact
   blocks, and to blocks imported out of order.
 
+- Tapyrus allows no fork past an xfield change. A block on a branch that
+  leaves the active chain below its last connected xfield change is still
+  stored, but marked invalid (`bad-fork-prior-to-xfield-change`), and the node
+  no longer reorganizes onto such a branch. The peer that relayed it is not
+  penalised, and neither is it for the later headers of that branch, which are
+  rejected as `bad-prevblk` without a ban score. Before, only the
+  `invalidateblock` and `reconsiderblock` RPCs refused to go below the last
+  change.
+  The rule keeps a key that the federation has replaced from signing a longer
+  branch from before the change. It is a consensus rule, and a node applies it
+  only if it connected the change while it was running: such a node does not
+  leave its branch even if the other becomes longer. A node that has not
+  connected the change, such as a new node in initial block download, follows
+  the longest branch, including one signed with the replaced key. `-reindex`
+  does not bring a node back to the change either: it imports the blocks
+  without applying the rule and then takes the branch with the most work,
+  whichever side the node was on. So the rule protects the nodes that are
+  online when the change connects, not the whole network, and two nodes with
+  the same blocks can end on different branches depending on the order the
+  blocks reached them.
+
 - Each transaction in a block is now checked against the maximum block size
   in effect at that block's height, as the block itself already was. It used
   to be checked against the latest limit, so after a MAXBLOCKSIZE xfield

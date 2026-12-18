@@ -349,6 +349,111 @@ BOOST_AUTO_TEST_CASE(index_is_rebuilt_when_the_block_index_loads)
     BOOST_CHECK(latestKey.getPubKey() == OldKey().GetPubKey());
 }
 
+// A block whose branch leaves the chain below a connected key change is kept, but invalid.
+BOOST_AUTO_TEST_CASE(fork_past_a_connected_key_change_is_invalid)
+{
+    const CBlock b11 = KeyChangeBlock();
+    const CBlock b11fork = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(b11));
+    const CBlock b12 = ChildBlock(b11, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b12));
+    BOOST_REQUIRE(TipHash() == b12.GetHash());
+
+    // A sibling of the key change, correctly signed for its parent.
+    BOOST_CHECK(!ProcessBlock(b11fork));
+    BOOST_CHECK(Status(b11fork) & BLOCK_HAVE_DATA);
+    BOOST_CHECK(Status(b11fork) & BLOCK_FAILED_VALID);
+    BOOST_CHECK(TipHash() == b12.GetHash());
+
+    // A fork above the change keeps it and is a valid side block.
+    const CBlock b12fork = ChildBlock(b11, m_new_key, 2);
+    BOOST_CHECK(ProcessBlock(b12fork));
+    BOOST_CHECK(!(Status(b12fork) & BLOCK_FAILED_MASK));
+    BOOST_CHECK(TipHash() == b12.GetHash());
+}
+
+// A peer on the other side of a connected key change is not penalised for the next headers of its branch.
+BOOST_AUTO_TEST_CASE(headers_on_a_fork_past_a_key_change_are_not_penalised)
+{
+    const CBlock b11 = KeyChangeBlock();
+    const CBlock b11fork = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(b11));
+    const CBlock b12 = ChildBlock(b11, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b12));
+    BOOST_REQUIRE(!ProcessBlock(b11fork));
+    BOOST_REQUIRE(Status(b11fork) & BLOCK_FAILED_VALID);
+
+    // The next header of the branch, signed with the key that applies after b11fork.
+    const CBlock b12fork = ChildBlock(b11fork, OldKey(), 1);
+    CValidationState state;
+    BOOST_CHECK(!AcceptHeader(b12fork, state));
+    int dos{-1};
+    BOOST_CHECK(state.IsInvalid(dos));
+    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-prevblk");
+    BOOST_CHECK_EQUAL(dos, 0);
+    BOOST_CHECK(!HaveHeader(b12fork));
+}
+
+// A branch stored before the key change connected is not penalised once it can no longer be taken.
+BOOST_AUTO_TEST_CASE(headers_on_a_branch_refused_by_a_reorg_are_not_penalised)
+{
+    const CBlock b11 = KeyChangeBlock();
+    const CBlock f1 = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(f1));
+    const CBlock f2 = ChildBlock(f1, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(f2));
+    BOOST_REQUIRE(ProcessBlock(b11));
+    const CBlock b12 = ChildBlock(b11, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b12));
+    const CBlock b13 = ChildBlock(b12, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b13));
+    CValidationState state;
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(m_node.chainman->ActiveChainstate().InvalidateBlock(state, m_node.chainman->BlockIndex().LookupBlockIndex(b12.GetHash())));
+    }
+    BOOST_REQUIRE(m_node.chainman->ActiveChainstate().ActivateBestChain(state, nullptr));
+    BOOST_REQUIRE(Status(f1) & BLOCK_FAILED_VALID);
+
+    // f2 is not stored as failed itself; its next header is still not held against the peer.
+    const CBlock f3 = ChildBlock(f2, OldKey(), 1);
+    CValidationState headerState;
+    BOOST_CHECK(!AcceptHeader(f3, headerState));
+    int dos{-1};
+    BOOST_CHECK(headerState.IsInvalid(dos));
+    BOOST_CHECK_EQUAL(dos, 0);
+}
+
+// A branch stored before the key change connected cannot later reorg past it.
+BOOST_AUTO_TEST_CASE(reorg_past_a_connected_key_change_is_refused)
+{
+    const CBlock b11 = KeyChangeBlock();
+    const CBlock f1 = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(f1));
+    const CBlock f2 = ChildBlock(f1, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(f2));
+    BOOST_REQUIRE(TipHash() == f2.GetHash());
+
+    // The key change's branch gets more work, so the node moves to it; f1 and f2 stay stored.
+    BOOST_REQUIRE(ProcessBlock(b11));
+    const CBlock b12 = ChildBlock(b11, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b12));
+    const CBlock b13 = ChildBlock(b12, m_new_key, 1);
+    BOOST_REQUIRE(ProcessBlock(b13));
+    BOOST_REQUIRE(TipHash() == b13.GetHash());
+    BOOST_CHECK(!(Status(f2) & BLOCK_FAILED_MASK));
+
+    // Without b12 the stored branch has the most work, but taking it would disconnect b11.
+    CValidationState state;
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(m_node.chainman->ActiveChainstate().InvalidateBlock(state, m_node.chainman->BlockIndex().LookupBlockIndex(b12.GetHash())));
+    }
+    BOOST_REQUIRE(m_node.chainman->ActiveChainstate().ActivateBestChain(state, nullptr));
+    BOOST_CHECK(TipHash() == b11.GetHash());
+    BOOST_CHECK(Status(f1) & BLOCK_FAILED_VALID);
+}
+
 // #523 for the max block size: a block over the old limit but within a raised one is
 // stored while the block raising it is only a header, and connects once that block does.
 BOOST_AUTO_TEST_CASE(block_within_a_raised_size_before_the_raise_connects)
@@ -389,6 +494,47 @@ BOOST_AUTO_TEST_CASE(block_over_a_lowered_size_before_the_change_connects)
     BOOST_CHECK(ProcessBlock(lowered));
     BOOST_CHECK(TipHash() == small.GetHash());
     BOOST_CHECK_EQUAL(m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize(), 2000U);
+}
+
+// A block whose branch leaves the chain below a connected max block size change is kept, but invalid.
+BOOST_AUTO_TEST_CASE(fork_past_a_connected_size_change_is_invalid)
+{
+    const CBlock sizeChange = BlockOnTip(CXField(XFieldMaxBlockSize(100000)));
+    const CBlock fork = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(sizeChange));
+    const CBlock next = ChildBlock(sizeChange, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(next));
+
+    BOOST_CHECK(!ProcessBlock(fork));
+    BOOST_CHECK(Status(fork) & BLOCK_HAVE_DATA);
+    BOOST_CHECK(Status(fork) & BLOCK_FAILED_VALID);
+    BOOST_CHECK(TipHash() == next.GetHash());
+}
+
+// A branch stored before a max block size change connected cannot later reorg past it.
+BOOST_AUTO_TEST_CASE(reorg_past_a_connected_size_change_is_refused)
+{
+    const CBlock sizeChange = BlockOnTip(CXField(XFieldMaxBlockSize(100000)));
+    const CBlock f1 = BlockOnTip(CXField());
+    BOOST_REQUIRE(ProcessBlock(f1));
+    const CBlock f2 = ChildBlock(f1, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(f2));
+
+    BOOST_REQUIRE(ProcessBlock(sizeChange));
+    const CBlock s2 = ChildBlock(sizeChange, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(s2));
+    const CBlock s3 = ChildBlock(s2, OldKey(), 1);
+    BOOST_REQUIRE(ProcessBlock(s3));
+    BOOST_REQUIRE(TipHash() == s3.GetHash());
+
+    CValidationState state;
+    {
+        LOCK(cs_main);
+        BOOST_REQUIRE(m_node.chainman->ActiveChainstate().InvalidateBlock(state, m_node.chainman->BlockIndex().LookupBlockIndex(s2.GetHash())));
+    }
+    BOOST_REQUIRE(m_node.chainman->ActiveChainstate().ActivateBestChain(state, nullptr));
+    BOOST_CHECK(TipHash() == sizeChange.GetHash());
+    BOOST_CHECK(Status(f1) & BLOCK_FAILED_VALID);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
