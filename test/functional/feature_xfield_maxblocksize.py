@@ -745,6 +745,8 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
         # Each is rejected, with a warning for the peer's first; the peer is not penalised, and nothing is stored.
         self.reconnect_p2p(node)
         self.warned_unreadable_xfield = False
+        upgrade_warning = "a peer sent an xfield type this node does not know. This node may need an upgrade."
+        assert upgrade_warning not in node.getnetworkinfo()["warnings"]
         for stray in unknown_types:
             self.send_and_expect_warning(node, msg_headers([CBlockHeader(stray)]))
             self.send_and_expect_warning(node, msg_block(stray))
@@ -752,6 +754,8 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
             compact.initialize_from_block(stray)
             self.send_and_expect_warning(node, msg_cmpctblock(compact.to_p2p()))
             assert_raises_rpc_error(-5, "Block not found", node.getblockheader, stray.hash)
+        # The unknown types also tell the operator, in getnetworkinfo, that the node may need an upgrade.
+        assert upgrade_warning in node.getnetworkinfo()["warnings"]
         # A valid header in the same headers message is not processed either.
         unknown_types[1].hashPrevBlock = valid.sha256
         self.send_and_expect_warning(node, msg_headers([CBlockHeader(valid), CBlockHeader(unknown_types[1])]))

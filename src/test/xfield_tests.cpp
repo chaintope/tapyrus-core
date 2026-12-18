@@ -72,6 +72,9 @@ BOOST_AUTO_TEST_CASE(BadXFieldException_message)
             BOOST_CHECK(std::string(e.what()).find('\n') == std::string::npos);
         }
     }
+    // Only the unknown type says the node may need an upgrade.
+    BOOST_CHECK(BadXFieldException(static_cast<TAPYRUS_XFIELDTYPES>(3), XFieldMaxBlockSize(2000)).IsUnknownType());
+    BOOST_CHECK(!BadXFieldException(TAPYRUS_XFIELDTYPES::AGGPUBKEY, XFieldMaxBlockSize(2000)).IsUnknownType());
     // A known type whose value does not match it.
     BOOST_CHECK_EQUAL(std::string(BadXFieldException(TAPYRUS_XFIELDTYPES::AGGPUBKEY, XFieldMaxBlockSize(2000)).what()),
                       "Type and data mismatch in CXField. xfieldType=1 expected=2");
