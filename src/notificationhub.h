@@ -43,6 +43,8 @@ public:
     /** Sets the clock warning, telling the user how to fix their clock. */
     void ReportClockOutOfSync(std::chrono::minutes threshold) override;
     void ReportClockInSync() override;
+    /** Sets the warning that the node may need an upgrade; it stays until the node restarts. */
+    void ReportUnknownXFieldType() override;
     /** Sets the fork warning, running -alertnotify once per fork. */
     void ReportLargeWorkFork(const uint256& fork_base) override;
     void ReportInvalidChainAhead() override;
@@ -77,6 +79,7 @@ private:
         LARGE_WORK_FORK,
         LARGE_WORK_INVALID_CHAIN,
         CLOCK_OUT_OF_SYNC,
+        UNKNOWN_XFIELD_TYPE,
     };
 
     //! Each tells the GUI when the stored messages change, and returns whether they did.

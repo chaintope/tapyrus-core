@@ -21,6 +21,7 @@
 #include <netmessagemaker.h>
 #include <netbase.h>
 #include <partiallydownloadedblock.h>
+#include <peernotifications.h>
 #include <policy/fees.h>
 #include <policy/policy.h>
 #include <primitives/block.h>
@@ -580,7 +581,7 @@ bool PeerManager::BlockRequestAllowed(const CBlockIndex* pindex)
 }
 
 PeerManager::PeerManager(const OptionsBuilder& builder, CConnman& connman, ChainstateManager& chainman, CTxMemPool& mempool, CScheduler& scheduler, PeerNotifications& notifications)
-    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0), m_outbound_time_offsets(notifications) {
+    : m_options(builder.BuildPeerManagerOptions()), m_connman(connman), m_chainman(chainman), m_mempool(mempool), m_stale_tip_check_time(0), m_outbound_time_offsets(notifications), m_notifications(notifications) {
 
     // The recent-rejects filter is 1.3 MB, so it is built here rather than at declaration.
     recentRejects.reset(new CRollingBloomFilter(120000, 0.000001));
@@ -2907,6 +2908,8 @@ bool PeerManager::ProcessMessages(CNode* pfrom, std::atomic<bool>& interruptMsgP
         // A header or block whose xfield this node cannot read, such as a type added by a
         // later version: rejected with a warning, without penalising the peer.
         m_connman.PushMessage(pfrom, CNetMsgMaker(INIT_PROTO_VERSION).Make(NetMsgType::REJECT, strCommand, REJECT_MALFORMED, std::string("error parsing message")));
+        // A type this node does not know may be one the federation has started to use, so the node may need an upgrade.
+        if (e.IsUnknownType()) m_notifications.ReportUnknownXFieldType();
         // Warned about once per peer, so a peer repeating it cannot fill the log.
         LOCK(cs_main);
         CNodeState* nodestate = State(pfrom->GetId());

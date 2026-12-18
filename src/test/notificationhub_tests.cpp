@@ -63,6 +63,7 @@ public:
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override { m_log.push_back(m_name + " fatal error " + NotificationHub::FatalErrorMessage(reason, detail)); }
     void ReportClockOutOfSync(std::chrono::minutes threshold) override { m_log.push_back(m_name + " clock " + std::to_string(threshold.count())); }
     void ReportClockInSync() override { m_log.push_back(m_name + " clock ok"); }
+    void ReportUnknownXFieldType() override { m_log.push_back(m_name + " unknown xfield"); }
     void ReportLargeWorkFork(const uint256& fork_base) override { m_log.push_back(m_name + " fork " + fork_base.ToString()); }
     void ReportInvalidChainAhead() override { m_log.push_back(m_name + " invalid chain"); }
     void ReportForkResolved() override { m_log.push_back(m_name + " fork resolved"); }
@@ -100,6 +101,29 @@ BOOST_AUTO_TEST_CASE(later_warnings_take_the_status_bar)
     notifications.ReportClockInSync();
     BOOST_CHECK_EQUAL(notifications.GetWarnings("statusbar"), "System error: disk full");
     BOOST_CHECK_EQUAL(notifications.GetWarnings("gui"), GuiText("System error: disk full"));
+}
+
+BOOST_AUTO_TEST_CASE(an_unknown_xfield_type_warns_until_restart)
+{
+    NotificationHub notifications;
+    std::vector<std::string> log;
+    Recorder recorder{"r", log};
+    notifications.Subscribe(recorder);
+    BOOST_CHECK_EQUAL(notifications.GetWarnings("statusbar"), "");
+
+    notifications.ReportUnknownXFieldType();
+    const std::string warning{"Warning: a peer sent an xfield type this node does not know. This node may need an upgrade."};
+    BOOST_CHECK_EQUAL(notifications.GetWarnings("statusbar"), warning);
+    BOOST_CHECK_EQUAL(notifications.GetWarnings("gui"), warning);
+
+    // Told again, it is the same warning; it goes on to the subscribers each time and nothing clears it.
+    notifications.ReportUnknownXFieldType();
+    notifications.ReportClockInSync();
+    notifications.ReportForkResolved();
+    BOOST_CHECK_EQUAL(notifications.GetWarnings("statusbar"), warning);
+    BOOST_CHECK_EQUAL(log.front(), "r unknown xfield");
+    BOOST_CHECK_EQUAL(std::count(log.begin(), log.end(), "r unknown xfield"), 2);
+    notifications.Unsubscribe(recorder);
 }
 
 BOOST_AUTO_TEST_CASE(a_large_work_fork_hides_the_invalid_chain_warning)

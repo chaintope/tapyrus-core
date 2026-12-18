@@ -21,6 +21,7 @@ public:
     void ReportFatalError(FatalErrorReason reason, const std::string& detail) override {}
     void ReportClockOutOfSync(std::chrono::minutes threshold) override {}
     void ReportClockInSync() override {}
+    void ReportUnknownXFieldType() override {}
     void ReportLargeWorkFork(const uint256& fork_base) override {}
     void ReportInvalidChainAhead() override {}
     void ReportForkResolved() override {}

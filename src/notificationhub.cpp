@@ -109,6 +109,14 @@ void NotificationHub::ReportClockInSync()
     for (Notifications* subscriber : Subscribers()) subscriber->ReportClockInSync();
 }
 
+void NotificationHub::ReportUnknownXFieldType()
+{
+    // A peer can send it as well, so it only says that the node may need an upgrade.
+    const std::string message{"Warning: a peer sent an xfield type this node does not know. This node may need an upgrade."};
+    if (Store(WarningId::UNKNOWN_XFIELD_TYPE, message)) LogPrintf("%s\n", message);
+    for (Notifications* subscriber : Subscribers()) subscriber->ReportUnknownXFieldType();
+}
+
 void NotificationHub::ReportLargeWorkFork(const uint256& fork_base)
 {
     // While the warning is set, this fork has been announced.
