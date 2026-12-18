@@ -1329,8 +1329,9 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                 return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
             return state.DoS(10, error("%s: prev block not found", __func__), 0, "prev-blk-not-found");
         }
-        // A parent that failed because its branch forks past an xfield change is no fault of the peer: it may be on
-        // the other side of the change, so only the other invalid parents are penalised.
+        // A parent on a branch that forks below the last xfield change is not penalised, whatever made it fail: the
+        // peer may be on the other side of the change. This also lets through parents that failed for another reason
+        // on such a branch, which costs little because their headers are not stored. Other invalid parents score 100.
         if (pindexPrev->nStatus & BLOCK_FAILED_MASK)
             return state.DoS(IsOnForkPastXFieldChange(*pindexPrev) ? 0 : 100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
 
@@ -1352,6 +1353,7 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                         blockIndex.MarkDirty(invalid_walk);
                         invalid_walk = invalid_walk->pprev;
                     }
+                    // Same score rule as for a parent already marked failed above.
                     return state.DoS(IsOnForkPastXFieldChange(*pindexPrev) ? 0 : 100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
                 }
             }
