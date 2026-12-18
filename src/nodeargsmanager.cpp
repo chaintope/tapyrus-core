@@ -245,7 +245,7 @@ void NodeArgsManager::RegisterOptions()
 
 bool NodeArgsManager::SelectNetwork(std::string& error)
 {
-    return NetworkSelection::Select(*this, error);
+    return SelectNetworkFromArgs(*this, error);
 }
 
 CFeeRate NodeArgsManager::ParseFeeRate(const std::string& name, CAmount default_fee) const
@@ -263,7 +263,7 @@ CFeeRate NodeArgsManager::ParseMinRelayTxFee(const CFeeRate& incremental_relay_f
     const CFeeRate min_relay_tx_fee(DEFAULT_MIN_RELAY_TX_FEE);
     if (incremental_relay_fee > min_relay_tx_fee) {
         // Allow only setting incrementalRelayFee to control both
-        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", incremental_relay_fee.ToString());
+        LogOnce(strprintf("Increasing minrelaytxfee to %s to match incrementalrelayfee", incremental_relay_fee.ToString()));
         return incremental_relay_fee;
     }
     return min_relay_tx_fee;
@@ -400,7 +400,12 @@ ChainstateManager::Options NodeArgsManager::BuildChainstateOptions() const
     options.hashAssumeValid = uint256S(GetArg("-assumevalid", ""));
     options.nMaxTipAge = GetArg("-maxtipage", options.nMaxTipAge);
     options.nScriptCheckThreads = ParseScriptCheckThreads();
-    options.nCoinCacheUsage = CacheSettings(*this).nCoinCacheUsage;
+    options.reindex = GetBoolArg("-reindex", options.reindex);
+    const CacheSettings cache(*this);
+    options.nCoinCacheUsage = cache.nCoinCacheUsage;
+    options.block_tree_db_cache = cache.nBlockTreeDBCache;
+    options.coin_db_cache = cache.nCoinDBCache;
+    options.validation_cache_bytes = cache.nValidationCacheBytes;
     options.nStopAtHeight = GetArg("-stopatheight", options.nStopAtHeight);
     options.nCheckBlocks = GetArg("-checkblocks", options.nCheckBlocks);
     options.nCheckLevel = GetArg("-checklevel", options.nCheckLevel);
@@ -416,7 +421,7 @@ uint64_t NodeArgsManager::ParsePruneTarget() const
     const int64_t nPruneArg = GetArg("-prune", 0);
     if (nPruneArg < 0) throw OptionsError(_("Prune cannot be configured with a negative value."));
     if (nPruneArg == 1) {  // manual pruning: -prune=1
-        LogPrintf("Block pruning enabled.  Use RPC call pruneblockchain(height) to manually prune block and undo files.\n");
+        LogOnce("Block pruning enabled.  Use RPC call pruneblockchain(height) to manually prune block and undo files.");
         return std::numeric_limits<uint64_t>::max();
     }
     const uint64_t prune_target = static_cast<uint64_t>(nPruneArg) * 1024 * 1024;
@@ -424,7 +429,7 @@ uint64_t NodeArgsManager::ParsePruneTarget() const
         if (prune_target < BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES) {
             throw OptionsError(strprintf(_("Prune configured below the minimum of %d MiB.  Please use a higher number."), BlockFileManager::MIN_DISK_SPACE_FOR_BLOCK_FILES / 1024 / 1024));
         }
-        LogPrintf("Prune configured to target %uMiB on disk for block and undo files.\n", prune_target / 1024 / 1024);
+        LogOnce(strprintf("Prune configured to target %uMiB on disk for block and undo files.", prune_target / 1024 / 1024));
     }
     return prune_target;
 }
@@ -551,6 +556,29 @@ void NodeArgsManager::InterpretParameters()
     WarnForSectionOnlyArgs();
 }
 
+bool NodeArgsManager::CheckPaths(std::string& error) const
+{
+#if ENABLE_WALLET
+    // The wallets start only after the node, so a bad -walletdir is reported here, before anything starts.
+    if (!IsWalletDisabled() && IsArgSet("-walletdir")) {
+        const fs::path wallet_dir = GetArg("-walletdir", "");
+        if (!fs::exists(wallet_dir)) {
+            error = strprintf(_("Specified -walletdir \"%s\" does not exist"), wallet_dir.string());
+            return false;
+        }
+        if (!fs::is_directory(wallet_dir)) {
+            error = strprintf(_("Specified -walletdir \"%s\" is not a directory"), wallet_dir.string());
+            return false;
+        }
+        if (!wallet_dir.is_absolute()) {
+            error = strprintf(_("Specified -walletdir \"%s\" is a relative path"), wallet_dir.string());
+            return false;
+        }
+    }
+#endif
+    return true;
+}
+
 bool NodeArgsManager::CheckParameters(std::string& error) const
 {
     if (!fs::is_directory(FederationParams().Paths().BlocksDir())) {
@@ -666,7 +694,7 @@ NodeArgsManager::ConnectionLimits NodeArgsManager::BuildConnectionLimits() const
     const int32_t nBind = static_cast<int32_t>(std::max<uint64_t>(GetArgs("-bind").size() + GetArgs("-whitebind").size(), 1));
     // Trim requested connection counts, to fit into system limitations
     // <int> in std::min<int>(...) to work around FreeBSD compilation issue described in #2695
-    int32_t max_connections = std::max(std::min<int>(std::max(limits.user_max_connections, 0), FD_SETSIZE - nBind - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS), 0);
+    const int32_t max_connections = std::max(std::min<int>(std::max(limits.user_max_connections, 0), FD_SETSIZE - nBind - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS), 0);
     limits.available_fds = RaiseFileDescriptorLimit(max_connections + MIN_CORE_FILEDESCRIPTORS + MAX_ADDNODE_CONNECTIONS);
     if (limits.available_fds < MIN_CORE_FILEDESCRIPTORS) throw OptionsError(_("Not enough file descriptors available."));
     limits.max_connections = std::min(limits.available_fds - MIN_CORE_FILEDESCRIPTORS - MAX_ADDNODE_CONNECTIONS, max_connections);
@@ -707,7 +735,7 @@ bool NodeArgsManager::BuildNetOptions(NetOptions& options, std::string& error) c
     }
 
     for (const std::string& snet : GetArgs("-onlynet")) {
-        enum Network net = ParseNetwork(snet);
+        const enum Network net = ParseNetwork(snet);
         if (net == NET_UNROUTABLE) {
             error = strprintf(_("Unknown network specified in -onlynet: '%s'"), snet);
             return false;
@@ -829,7 +857,7 @@ CConnman::Options NodeArgsManager::BuildConnmanOptions() const
         service_target = options.vBinds.front();
         target_is_clearnet = true;
         if (listen_onion) {
-            InitWarning(strprintf(_("No onion bind is given, so the Tor onion service forwards to the clearnet listener %s and its peers are not tagged as Tor. Add -bind=<addr>=onion to listen for them separately."), service_target.ToStringIPPort()));
+            WarnOnce(strprintf(_("No onion bind is given, so the Tor onion service forwards to the clearnet listener %s and its peers are not tagged as Tor. Add -bind=<addr>=onion to listen for them separately."), service_target.ToStringIPPort()));
         }
     } else {
         if (listen && default_onion_port > 65535) throw OptionsError(no_default_onion_port);
@@ -842,7 +870,7 @@ CConnman::Options NodeArgsManager::BuildConnmanOptions() const
 
     if (listen) {
         if (options.vBinds.empty() && !options.bind_on_any) {
-            InitWarning(_("Every -bind is an onion bind, so clearnet peers can connect only to a -whitebind. Add -bind=<addr> to listen for them."));
+            WarnOnce(_("Every -bind is an onion bind, so clearnet peers can connect only to a -whitebind. Add -bind=<addr> to listen for them."));
         }
         // On some platforms both binds succeed, and clearnet peers on the shared port are then tagged as Tor.
         for (const CService& onion_bind : options.onion_binds) {
@@ -883,7 +911,7 @@ CConnman::Options NodeArgsManager::BuildConnmanOptions() const
                 if (listen_onion && target_is_clearnet) {
                     throw OptionsError(strprintf(_("-whitelist=%s covers %s, an address Tor inbound peers can connect from, and the onion service forwards to the clearnet listener %s, so they would be whitelisted. Add an onion bind with -bind=<addr>=onion, narrow the range, or use -listenonion=0."), range->ToString(), tor_addr.ToString(), service_target.ToStringIPPort()));
                 }
-                LogPrintf("Warning: -whitelist=%s covers %s, an address Tor inbound peers can connect from. Peers on the onion bind are never whitelisted, so an onion service set up in torrc must forward to the onion bind, not to a clearnet port.\n", range->ToString(), tor_addr.ToString());
+                LogOnce(strprintf("Warning: -whitelist=%s covers %s, an address Tor inbound peers can connect from. Peers on the onion bind are never whitelisted, so an onion service set up in torrc must forward to the onion bind, not to a clearnet port.", range->ToString(), tor_addr.ToString()));
                 break;
             }
         }
@@ -891,7 +919,7 @@ CConnman::Options NodeArgsManager::BuildConnmanOptions() const
 
     if (listen_onion) {
         if (options.onion_binds.size() > 1) {
-            InitWarning(strprintf(_("More than one onion bind address is provided. Using %s for the automatically created Tor onion service."), service_target.ToStringIPPort()));
+            WarnOnce(strprintf(_("More than one onion bind address is provided. Using %s for the automatically created Tor onion service."), service_target.ToStringIPPort()));
         }
         options.tor_control = tor;
     }
@@ -914,7 +942,7 @@ ServiceFlags NodeArgsManager::LocalServices() const
     if (GetBoolArg("-peerbloomfilters", DEFAULT_PEERBLOOMFILTERS)) services = ServiceFlags(services | NODE_BLOOM);
     // A pruning node cannot serve the whole chain; the blockstore itself is pruned at step 10.
     if (GetArg("-prune", 0) != 0) {
-        LogPrintf("Unsetting NODE_NETWORK on prune mode\n");
+        LogOnce("Unsetting NODE_NETWORK on prune mode");
         services = ServiceFlags(services & ~NODE_NETWORK);
     }
     return services;
@@ -999,6 +1027,22 @@ CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
     return options;
 }
 
+bool NodeArgsManager::FirstTime(const std::string& message) const
+{
+    std::lock_guard<std::mutex> lock(m_shown_mutex);
+    return m_shown.insert(message).second;
+}
+
+void NodeArgsManager::WarnOnce(const std::string& message) const
+{
+    if (FirstTime(message)) InitWarning(message);
+}
+
+void NodeArgsManager::LogOnce(const std::string& message) const
+{
+    if (FirstTime(message)) LogPrintf("%s\n", message);
+}
+
 bool NodeArgsManager::ParseWalletFee(const std::string& name, std::optional<CAmount>& fee) const
 {
     if (!IsArgSet("-" + name)) return true;
@@ -1017,9 +1061,6 @@ WalletOptions NodeArgsManager::BuildWalletOptions() const
 {
     WalletOptions options;
     options.wallet_files = GetArgs("-wallet");
-    if (IsArgSet("-walletdir")) {
-        options.wallet_dir = GetArg("-walletdir", "");
-    }
     options.salvage_wallet = GetBoolArg("-salvagewallet", options.salvage_wallet);
     options.zap_wallet_txes = GetBoolArg("-zapwallettxes", options.zap_wallet_txes);
     options.zap_keep_metadata = GetArg("-zapwallettxes", "1") != "2";
@@ -1069,7 +1110,6 @@ NodeArgsManager::StartupOptions NodeArgsManager::BuildStartupOptions() const
     if (IsArgSet("-datadir") && !fs::path(GetArg("-datadir", "")).is_absolute()) {
         options.relative_data_dir = GetArg("-datadir", "");
     }
-    options.reindex = GetBoolArg("-reindex", options.reindex);
     options.txindex = GetBoolArg("-txindex", options.txindex);
     options.block_notify = GetArg("-blocknotify", options.block_notify);
     return options;
@@ -1079,7 +1119,7 @@ BlockImporter::Options NodeArgsManager::BuildBlockImportOptions() const
 {
     BlockImporter::Options options;
     for (const std::string& file : GetArgs("-loadblock")) {
-        options.load_blocks.push_back(file);
+        options.load_blocks.emplace_back(file);
     }
     options.stop_after_import = GetBoolArg("-stopafterblockimport", options.stop_after_import);
     options.persist_mempool = GetBoolArg("-persistmempool", options.persist_mempool);

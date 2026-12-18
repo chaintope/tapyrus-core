@@ -132,7 +132,7 @@ static int AppInitRPC(ArgsManager& argsman, int argc, char* argv[])
         return EXIT_FAILURE;
     }
     // Check for -dev parameter (FederationParams() calls are only valid after this clause)
-    if (!NetworkSelection::Select(argsman, error)) {
+    if (!SelectNetworkFromArgs(argsman, error)) {
         fprintf(stderr, "Error: %s\n", error.c_str());
         return EXIT_FAILURE;
     }
@@ -309,7 +309,7 @@ private:
     const bool m_named;
 };
 
-static UniValue CallRPC(const ArgsManager& argsman, BaseRequestHandler *rh, const std::string& strMethod, const std::vector<std::string>& args)
+static UniValue CallRPC(const ArgsManager& argsman, BaseRequestHandler& rh, const std::string& strMethod, const std::vector<std::string>& args)
 {
     std::string host;
     // In preference order, we choose the following for the port:
@@ -354,7 +354,7 @@ static UniValue CallRPC(const ArgsManager& argsman, BaseRequestHandler *rh, cons
     evhttp_add_header(output_headers, "Authorization", (std::string("Basic ") + EncodeBase64(strRPCUserColonPass)).c_str());
 
     // Attach request data
-    std::string strRequest = rh->PrepareRequest(strMethod, args).write() + "\n";
+    std::string strRequest = rh.PrepareRequest(strMethod, args).write() + "\n";
     struct evbuffer* output_buffer = evhttp_request_get_output_buffer(req.get());
     assert(output_buffer);
     evbuffer_add(output_buffer, strRequest.data(), strRequest.size());
@@ -362,7 +362,7 @@ static UniValue CallRPC(const ArgsManager& argsman, BaseRequestHandler *rh, cons
     // check if we should use a special wallet endpoint
     std::string endpoint = "/";
     if (!argsman.GetArgs("-rpcwallet").empty()) {
-        std::string walletName = argsman.GetArg("-rpcwallet", "");
+        const std::string walletName = argsman.GetArg("-rpcwallet", "");
         char *encodedURI = evhttp_uriencode(walletName.c_str(), walletName.size(), false);
         if (encodedURI) {
             endpoint = "/wallet/"+ std::string(encodedURI);
@@ -403,7 +403,7 @@ static UniValue CallRPC(const ArgsManager& argsman, BaseRequestHandler *rh, cons
     UniValue valReply(UniValue::VSTR);
     if (!valReply.read(response.body))
         throw std::runtime_error("couldn't parse reply from server");
-    const UniValue reply = rh->ProcessReply(valReply);
+    const UniValue reply = rh.ProcessReply(valReply);
     if (reply.empty())
         throw std::runtime_error("expected reply to have result, error and id properties");
 
@@ -438,10 +438,10 @@ static int CommandLineRPC(ArgsManager& argsman, int argc, char *argv[])
         std::unique_ptr<BaseRequestHandler> rh;
         std::string method;
         if (argsman.GetBoolArg("-getinfo", false)) {
-            rh.reset(new GetinfoRequestHandler());
+            rh = std::make_unique<GetinfoRequestHandler>();
             method = "";
         } else {
-            rh.reset(new DefaultRequestHandler(argsman.GetBoolArg("-named", DEFAULT_NAMED)));
+            rh = std::make_unique<DefaultRequestHandler>(argsman.GetBoolArg("-named", DEFAULT_NAMED));
             if (args.size() < 1) {
                 throw std::runtime_error("too few parameters (need at least command)");
             }
@@ -453,7 +453,7 @@ static int CommandLineRPC(ArgsManager& argsman, int argc, char *argv[])
         const bool fWait = argsman.GetBoolArg("-rpcwait", false);
         do {
             try {
-                const UniValue reply = CallRPC(argsman, rh.get(), method, args);
+                const UniValue reply = CallRPC(argsman, *rh, method, args);
 
                 // Parse reply
                 const UniValue& result = reply.find_value("result");
@@ -525,7 +525,7 @@ int main(int argc, char* argv[])
 
     ArgsManager argsman;
     try {
-        int ret = AppInitRPC(argsman, argc, argv);
+        const int ret = AppInitRPC(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }

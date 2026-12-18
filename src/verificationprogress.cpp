@@ -82,5 +82,6 @@ double VerificationProgress::Guess(const CBlockIndex* pindex) const
         fTxTotal = pindex->nChainTx + (nNow - pindex->GetBlockTime()) * m_data.dTxRate;
     }
 
-    return pindex->nChainTx / fTxTotal;
+    // A tip stamped ahead of the clock would count as more than done, as in Core.
+    return std::min<double>(pindex->nChainTx / fTxTotal, 1.0);
 }

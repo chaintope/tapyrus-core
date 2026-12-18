@@ -58,7 +58,7 @@ static QString ipcServerName()
     // Append a simple hash of the datadir
     // Note that NetDataDir() returns a different path
     // for different network ids
-    QString ddir(GUIUtil::pathToQString(FederationParams().Paths().NetDataDir()));
+    const QString ddir(GUIUtil::pathToQString(FederationParams().Paths().NetDataDir()));
     name.append(QString::number(qHash(ddir)));
 
     return name;

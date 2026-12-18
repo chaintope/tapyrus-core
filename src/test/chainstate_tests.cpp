@@ -22,6 +22,12 @@
 #include <checkblock.h>
 #include <test/test_tapyrus.h>
 #include <chainstatemanager.h>
+#include <genesisblock.h>
+#include <nodecontext.h>
+#include <noui.h>
+#include <streams.h>
+#include <ui_interface.h>
+#include <federationparams.h>
 #include <validation.h>
 #include <consensus/validation.h>
 #include <coin.h>
@@ -31,7 +37,6 @@
 #include <primitives/transaction.h>
 #include <blockfilemanager.h>
 #include <verifydb.h>
-#include <transactioncolorchecker.h>
 #include <key.h>
 #include <coloridentifier.h>
 #include <issuedcolorids.h>
@@ -43,6 +48,7 @@
 
 #include <limits>
 
+#include <boost/signals2/connection.hpp>
 #include <boost/test/unit_test.hpp>
 
 BOOST_FIXTURE_TEST_SUITE(chainstate_tests, TestChainSetup)
@@ -937,7 +943,7 @@ BOOST_AUTO_TEST_CASE(duplicate_nonreissuable_issuance_rejected)
 
         CValidationState state;
         PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight, m_node.chainman->IssuedColorIds());
-        bool valid = TransactionColorChecker(colorData).CheckOutputColorIds(state);
+        bool valid = colorData.CheckOutputColorIds(state);
 
         BOOST_CHECK(!valid);
         BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-colorid-already-issued");
@@ -1098,7 +1104,7 @@ BOOST_AUTO_TEST_CASE(duplicate_nft_issuance_after_burn_rejected)
 
         CValidationState state;
         PrecomputedColorData colorData(CTransaction(reissueTx), syntheticView, m_node.chainman->Settings(), m_node.chainman->ActiveChain().Tip()->nHeight, m_node.chainman->IssuedColorIds());
-        bool valid = TransactionColorChecker(colorData).CheckOutputColorIds(state);
+        bool valid = colorData.CheckOutputColorIds(state);
 
         BOOST_CHECK(!valid);
         BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-colorid-already-issued");
@@ -1166,7 +1172,7 @@ BOOST_AUTO_TEST_CASE(verifytoken_no_tpc_input_dos_score_is_zero)
     CAmount minRelayFee = 1000;
     LOCK(cs_main);
     const PrecomputedColorData colorData(CTransaction(tx), view, m_node.chainman->Settings(), std::numeric_limits<int32_t>::max(), CIssuedColorIds{});
-    bool ok = TransactionColorChecker(colorData).CheckTokenBalances(state, minRelayFee);
+    bool ok = colorData.CheckTokenBalances(state, minRelayFee);
 
     // Must be rejected …
     BOOST_CHECK(!ok);
@@ -1213,7 +1219,7 @@ public:
         const CAmount minRelayFee{1000};
         LOCK(cs_main);
         const PrecomputedColorData colorData(CTransaction(m_tx), m_view, m_settings, std::numeric_limits<int32_t>::max(), CIssuedColorIds{});
-        return TransactionColorChecker(colorData).CheckTokenBalances(state, minRelayFee);
+        return colorData.CheckTokenBalances(state, minRelayFee);
     }
 
 private:
@@ -1356,6 +1362,62 @@ BOOST_AUTO_TEST_CASE(connectblock_premature_coinbase_dos_score_is_zero)
     int nDoS = -1;
     state.IsInvalid(nDoS);
     BOOST_CHECK_EQUAL(nDoS, 0);
+}
+
+// LoadChain() on a fresh data directory, with the basic fixture, whose chain is not loaded yet.
+
+BOOST_FIXTURE_TEST_CASE(a_fresh_chain_loads_without_a_tip, BasicTestingSetup)
+{
+    FederationParams().Paths().CreateDirectories();
+    ChainstateManager& chainman = *m_node.chainman;
+    const ChainstateLoadResult result{chainman.LoadChain()};
+    BOOST_CHECK(result.status == ChainstateLoadStatus::SUCCESS);
+    BOOST_CHECK(result.error.empty());
+    LOCK(cs_main);
+    // A fresh chain has only the genesis block on disk; the block import activates it.
+    BOOST_CHECK(!chainman.ActiveChain().Tip());
+    BOOST_CHECK(chainman.BlockIndex().LookupBlockIndex(chainman.Settings().GenesisBlock().GetHash()));
+    BOOST_CHECK(!m_node.shutdown_status.IsShutdownRequested());
+}
+
+BOOST_FIXTURE_TEST_CASE(a_shutdown_request_interrupts_the_chain_load, BasicTestingSetup)
+{
+    FederationParams().Paths().CreateDirectories();
+    m_node.notifications.ReportShutdownRequested();
+    const ChainstateLoadResult result{m_node.chainman->LoadChain()};
+    BOOST_CHECK(result.status == ChainstateLoadStatus::INTERRUPTED);
+    BOOST_CHECK(result.error.empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(another_networks_chain_is_refused, BasicTestingSetup)
+{
+    FederationParams().Paths().CreateDirectories();
+
+    // Store this network's chain, then close its databases for the next manager.
+    ChainstateManager& chainman = *m_node.chainman;
+    BOOST_REQUIRE(chainman.LoadChain().status == ChainstateLoadStatus::SUCCESS);
+    // Written out as at a shutdown, so the next load finds this network's genesis block.
+    chainman.ActiveChainstate().ForceFlushStateToDisk();
+    {
+        LOCK(cs_main);
+        chainman.ActiveChainstate().ResetCoinsViews();
+        chainman.BlockIndex().CloseDB();
+    }
+
+    // The same data directory with another network's genesis block.
+    CKey key;
+    key.MakeNewKey(true);
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << createGenesisBlock(key.GetPubKey(), key);
+    const std::vector<unsigned char> other_genesis(stream.begin(), stream.end());
+    NodeContext other;
+    ChainstateManager other_chainman(TestChainstateArgs({}, TEST_COIN_CACHE_USAGE), FederationParams(), other_genesis, *m_node.mempool,
+                                     other.notifications, other.shutdown_status, m_node.signals->ValidationSignals());
+    const ChainstateLoadResult result{other_chainman.LoadChain()};
+    BOOST_CHECK(result.status == ChainstateLoadStatus::FAILURE_INCOMPATIBLE_DB);
+    BOOST_CHECK(result.error.find("Incorrect or no genesis block found") != std::string::npos);
+    // Reporting the failure and stopping is init's to do.
+    BOOST_CHECK(!other.shutdown_status.IsShutdownRequested());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

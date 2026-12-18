@@ -98,6 +98,7 @@ BASE_SCRIPTS = [
     'rpc_rawtransaction.py --scheme SCHNORR',
     'wallet_address_types.py',
     'feature_reindex.py',
+    'feature_shutdown_during_startup.py',
     'feature_serialization.py',
     'feature_serialization.py --scheme SCHNORR',
     # vv Tests less than 30s vv

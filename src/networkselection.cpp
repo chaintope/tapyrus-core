@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <exception>
 
-bool NetworkSelection::Select(ArgsManager& args, std::string& error)
+bool SelectNetworkFromArgs(ArgsManager& args, std::string& error)
 {
     const TAPYRUS_OP_MODE mode = args.GetChainMode();
     try {

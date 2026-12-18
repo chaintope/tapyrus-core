@@ -25,7 +25,8 @@
  * loops stop, and wakes the thread that runs init and the shutdown (the main
  * thread). The main thread processes the requests: it sets
  * SHUTDOWN_IN_PROGRESS and tells every listener, so the components are always
- * told on it, holding no locks.
+ * told on it, holding no locks. A cause that was posted before, such as a
+ * second stop request, is not told again.
  *
  * On POSIX a pipe holds one byte while a shutdown is requested, so a request
  * only changes the status and writes, and a signal handler may make one.
@@ -41,7 +42,7 @@ public:
 
     //! Records the calling thread as the one that runs init and the shutdown.
     void SetMainThread();
-    //! Any thread; never blocks. Queues cause and requests a shutdown, or on the main thread also processes it at once.
+    //! Any thread; never blocks. Requests a shutdown and queues cause unless it was posted before; on the main thread also processes it at once.
     void Post(const ShutdownCause& cause);
     //! The main thread: once anything was posted, sets SHUTDOWN_IN_PROGRESS and tells every listener of each cause, in the order posted.
     void Process();
@@ -73,6 +74,8 @@ private:
     mutable Mutex m_mutex;
     std::thread::id m_main_thread GUARDED_BY(m_mutex);
     std::vector<ShutdownCause> m_pending GUARDED_BY(m_mutex);
+    //! Every cause posted so far, told or not.
+    std::vector<ShutdownCause> m_posted_causes GUARDED_BY(m_mutex);
     bool m_posted GUARDED_BY(m_mutex){false};
     std::vector<ShutdownListener*> m_listeners GUARDED_BY(m_mutex);
     std::atomic<bool> m_fatal_error{false};

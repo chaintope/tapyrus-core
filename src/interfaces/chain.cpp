@@ -85,6 +85,13 @@ public:
         return it != m_node.mempool->mapTx.end() && it->GetCountWithDescendants() > 1;
     }
 
+    std::vector<CTransactionRef> mempoolTransactions() const override
+    {
+        std::vector<CTransactionRef> txs;
+        for (const TxMempoolInfo& info : m_node.mempool->infoAll()) txs.push_back(info.tx);
+        return txs;
+    }
+
     void getTransactionAncestry(const uint256& txid, size_t& ancestors, size_t& descendants) const override
     {
         m_node.mempool->GetTransactionAncestry(txid, ancestors, descendants);
@@ -350,7 +357,7 @@ public:
         return tx;
     }
 
-    std::vector<uint256> generateBlocks(std::shared_ptr<CReserveScript> coinbase_script, int num_blocks, const CKey& privkey) override
+    std::vector<uint256> generateBlocks(const std::shared_ptr<CReserveScript>& coinbase_script, int num_blocks, const CKey& privkey) override
     {
         assert(m_node.policy);
         const UniValue hashes{::generateBlocks(Chainman(), *m_node.policy, coinbase_script, num_blocks, /*keepScript=*/true, privkey)};
@@ -380,7 +387,7 @@ private:
     //! never waits on the read; a block without data reads as null.
     void FillBlockData(const CBlockIndex* index, const FoundBlock& block) LOCKS_EXCLUDED(cs_main)
     {
-        if (index && block.m_data && !Chainman().ReadBlock(*block.m_data, index)) block.m_data->SetNull();
+        if (index && block.m_data && !Chainman().ReadBlock(*block.m_data, *index)) block.m_data->SetNull();
     }
 
     NodeContext& m_node;

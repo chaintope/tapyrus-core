@@ -347,6 +347,7 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   blockindexmap.cpp
   cachesettings.cpp
   chain.cpp
+  chainload.cpp
   chainstate.cpp
   chainstatemanager.cpp
   coinsviews.cpp
@@ -372,7 +373,6 @@ add_library(tapyrus_chainstate STATIC EXCLUDE_FROM_ALL
   blockimporter.cpp
   chainservicesmanager.cpp
   signalsmanager.cpp
-  transactioncolorchecker.cpp
   txdb.cpp
   txmempool.cpp
   utxo_snapshot.cpp

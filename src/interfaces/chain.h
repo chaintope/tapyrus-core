@@ -174,7 +174,7 @@ public:
     //! Mines and signs num_blocks blocks on the tip with privkey, paying
     //! coinbase_script, which is kept once used. Returns the block hashes, and
     //! throws, as the RPCs do, if a block cannot be made or is not accepted.
-    virtual std::vector<uint256> generateBlocks(std::shared_ptr<CReserveScript> coinbase_script, int num_blocks, const CKey& privkey) = 0;
+    virtual std::vector<uint256> generateBlocks(const std::shared_ptr<CReserveScript>& coinbase_script, int num_blocks, const CKey& privkey) = 0;
 
     //! Fee rate to confirm within num_blocks, or CFeeRate(0) without enough data.
     virtual CFeeRate estimateSmartFee(int num_blocks, bool conservative, FeeCalculation* calc) const = 0;
@@ -192,6 +192,9 @@ public:
 
     //! Whether a mempool transaction has descendants in the mempool.
     virtual bool hasDescendantsInMempool(const uint256& txid) const = 0;
+
+    //! Every transaction in the mempool now, for a wallet that started after they were added.
+    virtual std::vector<CTransactionRef> mempoolTransactions() const = 0;
 
     //! Ancestor and descendant counts of a mempool transaction, both zero when it is absent.
     virtual void getTransactionAncestry(const uint256& txid, size_t& ancestors, size_t& descendants) const = 0;

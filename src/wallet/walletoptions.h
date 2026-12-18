@@ -34,8 +34,6 @@ static const bool DEFAULT_FLUSHWALLET = true;
 struct WalletOptions {
     //! -wallet: the wallets loaded at start-up.
     std::vector<std::string> wallet_files;
-    //! -walletdir, unchecked; FileSystemPaths gives the directory in use.
-    std::optional<std::string> wallet_dir;
     //! -salvagewallet: recover the private keys of a corrupt wallet.
     bool salvage_wallet{false};
     //! -zapwallettxes: delete the wallet's transactions before loading it.
