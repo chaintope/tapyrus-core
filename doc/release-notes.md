@@ -21,6 +21,11 @@ Block validation
   warning in the log for the first such message from each peer. It used to
   print an exception to the log and to stderr for every message.
   The peer is not penalised, since a later version may add xfield types.
+  For an unknown xfield type the node also sets a warning, shown in the
+  `warnings` field of `getnetworkinfo` and in the GUI until the node
+  restarts, saying that a peer sent an xfield type the node does not know
+  and that it may need an upgrade. A peer can trigger it as well, so it is
+  not proof that an upgrade is needed.
 
 - Each transaction in a block is now checked against the maximum block size
   in effect at that block's height, as the block itself already was. It used

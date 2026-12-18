@@ -157,6 +157,8 @@ private:
     /** Clock offsets reported by outbound peers; warns when the median is too large. */
     TimeOffsets m_outbound_time_offsets;
 
+    PeerNotifications& m_notifications;
+
     /** Number of nodes with fSyncStarted. */
     int nSyncStarted GUARDED_BY(cs_main) = 0;
 

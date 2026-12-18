@@ -158,6 +158,9 @@ public:
         return message.c_str();
     }
 
+    //! Whether the xfield type is not one this node knows, as opposed to a known type with the wrong value.
+    bool IsUnknownType() const { return unknown; }
+
 private:
     void constructMessage(TAPYRUS_XFIELDTYPES type, const XFieldData& xfieldValue);
 };
