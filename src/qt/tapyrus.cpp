@@ -201,7 +201,7 @@ public:
 
     /// Request core initialization
     void requestInitialize();
-    /// Request core shutdown
+    /// Ask the node to shut down. This GUI is told, as every component is, once the request is processed.
     void RequestShutdown();
 
     /// Get process return value
@@ -248,8 +248,12 @@ private:
     int returnValue;
     const PlatformStyle *platformStyle;
     std::unique_ptr<QWidget> shutdownWindow;
+    //! Tells this GUI of every shutdown cause, on whichever thread the requests are processed.
+    std::unique_ptr<interfaces::Handler> m_handler_shutdown;
 
     void startThread();
+    //! Shuts the GUI down and starts the node's shutdown on the core thread. The GUI thread, when the node tells of a shutdown.
+    void ShutdownGui();
 };
 
 #include <qt/tapyrus.moc>
@@ -269,6 +273,7 @@ void TapyrusCore::initialize()
 {
     try
     {
+        RenameThread("tapyrus-qt-init");
         qDebug() << __func__ << ": Running initialization in thread";
         bool rv = m_node.appInitMain();
         Q_EMIT initializeResult(rv);
@@ -285,6 +290,7 @@ void TapyrusCore::shutdown()
 {
     try
     {
+        RenameThread("tapyrus-qt-shutoff");
         qDebug() << __func__ << ": Running Shutdown in thread";
         m_node.appShutdown();
         Q_EMIT shutdownResult();
@@ -313,6 +319,9 @@ TapyrusApplication::TapyrusApplication(interfaces::Node& node, int &argc, char *
     platformStyle(0)
 {
     setQuitOnLastWindowClosed(false);
+    m_handler_shutdown = m_node.handleShutdownRequested([this](const ShutdownCause&) {
+        QMetaObject::invokeMethod(this, &TapyrusApplication::ShutdownGui, Qt::QueuedConnection);
+    });
 }
 
 void TapyrusApplication::setupPlatformStyle()
@@ -330,6 +339,8 @@ void TapyrusApplication::setupPlatformStyle()
 
 TapyrusApplication::~TapyrusApplication()
 {
+    m_handler_shutdown.reset();
+
     // Close the shutdown window immediately so it doesn't stay frozen
     // while we wait for the core thread. The window would otherwise
     // remain visible (and unresponsive) until the destructor fully
@@ -408,7 +419,8 @@ void TapyrusApplication::startThread()
     connect(executor, &TapyrusCore::shutdownResult, this, &TapyrusApplication::shutdownResult);
     connect(executor, &TapyrusCore::runawayException, this, &TapyrusApplication::handleRunawayException);
     connect(this, &TapyrusApplication::requestedInitialize, executor, &TapyrusCore::initialize);
-    connect(this, &TapyrusApplication::requestedShutdown, executor, &TapyrusCore::shutdown);
+    // The node shuts down once, however many causes the GUI is told of.
+    connect(this, &TapyrusApplication::requestedShutdown, executor, &TapyrusCore::shutdown, Qt::SingleShotConnection);
     /*  make sure executor object is deleted in its own thread */
     connect(this, &TapyrusApplication::stopThread, executor, &QObject::deleteLater);
     connect(this, &TapyrusApplication::stopThread, coreThread, &QThread::quit);
@@ -435,26 +447,25 @@ void TapyrusApplication::requestInitialize()
 
 void TapyrusApplication::RequestShutdown()
 {
-    // Prevent multiple shutdown requests
-    if (m_node.IsShutdownRequested())
-        return;
+    // The same path as any other request: the components and this GUI are told together.
+    m_node.RequestShutdown();
+    m_node.ProcessShutdownRequests();
+}
 
+void TapyrusApplication::ShutdownGui()
+{
     // Show a simple window indicating shutdown status
     // Do this first as some of the steps may take some time below,
     // for example the RPC console may still be executing a command.
     shutdownWindow.reset(ShutdownWindow::showShutdownWindow(window));
 
-    qDebug() << __func__ << ": Requesting shutdown";
+    qDebug() << __func__ << ": Shutting down";
     startThread();
-    window->hide();
+    window->hideForShutdown();
 
     // Must disconnect node signals otherwise current thread can deadlock since
     // no event loop is running.
     window->unsubscribeFromCoreSignals();
-
-    // Request node shutdown, which can interrupt long operations, like
-    // rescanning a wallet.
-    m_node.RequestShutdown();
 
     window->setClientModel(0);
     pollShutdownTimer->stop();
@@ -573,12 +584,6 @@ void TapyrusApplication::shutdownResult()
 bool TapyrusApplication::event(QEvent* e)
 {
     if (e->type() == QEvent::Quit) {
-        if (m_node.IsShutdownRequested()) {
-            // Shutdown already complete (e.g. Qt6 quit() re-posted
-            // QEvent::Quit). Let the base class handle it so exit() is
-            // actually called and exec() returns.
-            return QApplication::event(e);
-        }
         RequestShutdown();
         return true;
     }
@@ -614,7 +619,7 @@ static void SetupUIArgs(ArgsManager& args)
 #ifndef BITCOIN_QT_TEST
 int main(int argc, char *argv[])
 {
-    ThreadSetInternalName("main");
+    ThreadSetInternalName("tapyrus-qt-main");
     SetupEnvironment();
 
     NodeContext node_context;
@@ -684,32 +689,15 @@ int main(int argc, char *argv[])
     if (!Intro::pickDataDirectory(*node))
         return EXIT_SUCCESS;
 
-    /// 6. Determine availability of data and blocks directory and parse tapyrus.conf
-    /// - Do not call FederationParams() before step 7 finishes
-    if (args.GetDataDirBase().empty())
-    {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
-                              QObject::tr("Error: Specified data directory \"%1\" does not exist.").arg(QString::fromStdString(args.GetArg("-datadir", ""))));
-        return EXIT_FAILURE;
-    }
-    if (!node->readConfigFiles(error)) {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME),
-            QObject::tr("Error: Cannot parse configuration file: %1.").arg(QString::fromStdString(error)));
-        return EXIT_FAILURE;
-    }
-
-    /// 7. Determine network (and switch to network specific options)
-    // - Do not call Params() before this step
-    // - Do this after parsing the configuration file, as the network can be switched there
+    /// 6. Check the data directory, parse tapyrus.conf, determine the network (and switch to its options)
+    ///    and create the directories: the same steps as tapyrusd's, shared in LoadConfiguration().
+    // - Do not call Params() or FederationParams() before this step
     // - QSettings() will use the new application name after this, resulting in network-specific settings
     // - Needs to be done before createOptionsModel
-
-    // Check for -dev and -networkid (Params() and FederationParams() calls are only valid after this clause)
-    if (!args.SelectNetwork(error)) {
-        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QObject::tr("Error: %1").arg(QString::fromStdString(error)));
+    if (!node->loadConfiguration(error)) {
+        QMessageBox::critical(0, QObject::tr(PACKAGE_NAME), QString::fromStdString(error));
         return EXIT_FAILURE;
     }
-    FederationParams().Paths().CreateDirectories();
 
     QScopedPointer<const NetworkStyle> networkStyle(NetworkStyle::instantiate(QString::fromStdString(TAPYRUS_MODES::GetChainName(args.GetChainMode()))));
     assert(!networkStyle.isNull());

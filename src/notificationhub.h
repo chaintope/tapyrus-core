@@ -12,11 +12,14 @@
 #include <sync.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
 class NodeShutdownRequestManager;
+class ShutdownStatus;
 
 /**
  * What the components in this process publish to. It keeps the current message
@@ -58,6 +61,8 @@ public:
     void ReportStopHeightReached(int height) override;
     /** Shows the upgrade's progress in the GUI. */
     void ReportUpgradeProgress(int percent) override;
+    /** Records the tip, wakes the waiter below, then passes it on to the subscribers. */
+    void ReportBlockTip(const CBlockIndex& tip) override;
     /** Each of the four below shows its warning to the user as a start-up warning. */
     void ReportFeeSettingHigh(WalletFeeSetting setting) override;
     void ReportWalletFileSalvaged(const std::string& wallet_file, const std::string& backup_file, const std::string& wallet_dir) override;
@@ -76,6 +81,10 @@ public:
 
     /** What the log and the warnings say about the fatal error. */
     static std::string FatalErrorMessage(FatalErrorReason reason, const std::string& detail);
+
+    /** Waits until the chain has a tip, true, or a shutdown is requested, false: a fresh chain has one
+     *  once the block import connects the genesis block. */
+    bool WaitForTip(const ShutdownStatus& status);
 
 private:
     //! What a warning is about; each has at most one current message.
@@ -102,6 +111,15 @@ private:
     std::map<WarningId, std::string> m_messages GUARDED_BY(cs_warnings);
     std::vector<Notifications*> m_subscribers GUARDED_BY(cs_warnings);
     NodeShutdownRequestManager* m_shutdown_requests{nullptr};
+
+    //! Waits until the predicate holds or a shutdown is requested; false for the latter.
+    template <typename Predicate>
+    bool WaitForChain(const ShutdownStatus& status, Predicate ready);
+
+    //! What start-up waits on: the chain's tip.
+    std::mutex m_chain_mutex;
+    std::condition_variable m_chain_cv;
+    const CBlockIndex* m_tip{nullptr};
 };
 
 /** Shows a fatal error to the user. */
