@@ -134,6 +134,7 @@ CBlockIndex MinerTestingSetup::CreateBlockIndex(int nHeight)
 bool MinerTestingSetup::TestSequenceLocks(const CTransaction &tx, int flags)
 {
     CTxMemPool& mempool = *m_node.mempool;
+    LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
     LOCK(mempool.cs);
     CCoinsViewCache& coins_tip = m_node.chainman->ActiveChainstate().CoinsTip();
     CCoinsViewMemPool viewMemPool(&coins_tip, mempool);
@@ -462,6 +463,7 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     while (m_node.chainman->ActiveChain().Tip()->nHeight < 209999) {
         CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
         CBlockIndex* next = InsertBlockIndexForTest(m_node.chainman->BlockIndex(), InsecureRand256());
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
         next->pprev = prev;
         next->nHeight = prev->nHeight + 1;
@@ -476,6 +478,7 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     while (m_node.chainman->ActiveChain().Tip()->nHeight < 210000) {
         CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
         CBlockIndex* next = InsertBlockIndexForTest(m_node.chainman->BlockIndex(), InsecureRand256());
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
         next->pprev = prev;
         next->nHeight = prev->nHeight + 1;
@@ -509,6 +512,7 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     while (m_node.chainman->ActiveChain().Tip()->nHeight > nHeight) {
         CBlockIndex* del = m_node.chainman->ActiveChain().Tip();
         m_node.chainman->ActiveChain().SetTip(del->pprev);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(del->pprev->GetBlockHash());
         EraseBlockIndexForTest(m_node.chainman->BlockIndex(), del->GetBlockHash());
     }

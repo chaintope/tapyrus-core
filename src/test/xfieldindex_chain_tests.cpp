@@ -330,6 +330,7 @@ BOOST_AUTO_TEST_CASE(index_is_rebuilt_when_the_block_index_loads)
     BOOST_REQUIRE(AcceptHeader(b11, state));
     {
         LOCK(cs_main);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         BOOST_REQUIRE(m_node.chainman->ActiveChainstate().FlushStateToDisk(state, FlushStateMode::ALWAYS));
     }
 

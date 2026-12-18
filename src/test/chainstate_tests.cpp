@@ -814,6 +814,7 @@ BOOST_AUTO_TEST_CASE(disconnect_block_dry_run_preserves_colorid_state)
         CBlockIndex* pindex = m_node.chainman->ActiveChain().Tip();
         BOOST_REQUIRE(pindex->GetBlockHash() == issueBlock.GetHash());
 
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         CCoinsViewCache coins(&m_node.chainman->ActiveChainstate().CoinsTip());
         DisconnectResult res = m_node.chainman->ActiveChainstate().DisconnectBlock(
             issueBlock, pindex, coins, m_node.chainman->IssuedColorIds(), /*fDryRun=*/true);
@@ -829,6 +830,7 @@ BOOST_AUTO_TEST_CASE(disconnect_block_dry_run_preserves_colorid_state)
     // Level 3 disconnects without reconnecting, so it must erase from a copy, not the live set.
     {
         LOCK(cs_main);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         BOOST_REQUIRE(CVerifyDB().VerifyDB(m_node.chainman->ActiveChainstate(), &m_node.chainman->ActiveChainstate().CoinsTip(), 3, 0));
         BOOST_CHECK(m_node.chainman->IssuedColorIds().IsIssued(colorid));
     }
@@ -1400,6 +1402,7 @@ BOOST_FIXTURE_TEST_CASE(another_networks_chain_is_refused, BasicTestingSetup)
     chainman.ActiveChainstate().ForceFlushStateToDisk();
     {
         LOCK(cs_main);
+        LOCK(chainman.ActiveChainstate().m_cs_utxo);
         chainman.ActiveChainstate().ResetCoinsViews();
         chainman.BlockIndex().CloseDB();
     }

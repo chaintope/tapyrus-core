@@ -70,6 +70,7 @@ BOOST_FIXTURE_TEST_SUITE(validation_flush_tests, TestingSetup)
 BOOST_FIXTURE_TEST_CASE(getcoinscachesizestate, SmallCacheTestingSetup)
 {
     LOCK(cs_main);
+    LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
     CCoinsViewCache& view = m_node.chainman->ActiveChainstate().CoinsTip();
 
     // An empty cache should occupy well under one pool chunk (~256 KiB).

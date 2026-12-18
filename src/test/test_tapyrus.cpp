@@ -253,6 +253,7 @@ void TestingSetup::TearDown()
         m_node.connman.reset();
         m_node.chainman->UnloadBlockIndex();
         LOCK(cs_main);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().ResetCoinsViews();
         blockIndex.CloseDB();
 }
