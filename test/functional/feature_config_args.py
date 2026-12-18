@@ -8,12 +8,14 @@
 import os
 
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.test_node import ErrorMatch
 from test_framework.util import NetworkDirName
 
 class ConfArgsTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
-        self.num_nodes = 1
+        # The second node only tries to start on the first node's data directory.
+        self.num_nodes = 2
 
     def test_config_file_parser(self):
         # Assume node is stopped
@@ -33,8 +35,34 @@ class ConfArgsTest(BitcoinTestFramework):
         with open(inc_conf_file_path, 'w', encoding='utf-8') as conf:
             conf.write('')  # clear
 
-    def run_test(self):
+    def test_early_start_up_failures(self):
+        # Assume both nodes are stopped. Each failure must print its reason and exit with status 1.
+        self.log.info("an unexpected token on the command line")
+        self.nodes[0].assert_start_raises_init_error(['foo'], "Error: Command line contains unexpected token 'foo', see tapyrusd -h for a list of options.")
+
+        if os.name == 'posix':
+            import resource
+            self.log.info("a failure before the node exists: too few file descriptors for the shutdown pipe")
+            # stdin, stdout and stderr leave one free: enough to load the program, too few for a pipe.
+            self.nodes[0].assert_start_raises_init_error(
+                expected_msg='Could not create the shutdown request pipe', match=ErrorMatch.PARTIAL_REGEX,
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (4, 4)))
+
+        self.log.info("a locked data directory leaves the running node's pid file alone")
+        self.start_node(0)
+        pid_file = os.path.join(self.nodes[0].datadir, NetworkDirName(), 'tapyrus.pid')
+        assert os.path.exists(pid_file)
+        self.nodes[1].assert_start_raises_init_error(
+            ['-datadir={}'.format(self.nodes[0].datadir), '-noserver'],
+            'Cannot obtain a lock on data directory', match=ErrorMatch.PARTIAL_REGEX)
+        assert os.path.exists(pid_file)
         self.stop_node(0)
+        assert not os.path.exists(pid_file)
+
+    def run_test(self):
+        self.stop_nodes()
+
+        self.test_early_start_up_failures()
 
         self.test_config_file_parser()
 

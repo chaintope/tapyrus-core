@@ -96,6 +96,17 @@ void BCLog::Logger::SetRateLimiting(std::shared_ptr<LogRateLimiter> limiter)
     m_limiter = std::move(limiter);
 }
 
+void BCLog::Logger::ResetRateLimiting()
+{
+    std::shared_ptr<LogRateLimiter> limiter;
+    {
+        std::lock_guard<std::mutex> lock(m_cs);
+        limiter = m_limiter;
+    }
+    // Outside m_cs: the reset logs what each location dropped.
+    if (limiter) limiter->Reset();
+}
+
 struct CLogCategoryDesc
 {
     BCLog::LogFlags flag;
@@ -416,18 +427,6 @@ void BCLog::Logger::LogPrintLegacyStr(const std::string& str, const SourceLocati
 
 BCLog::LogRateLimiter::LogRateLimiter(uint64_t max_bytes, std::chrono::seconds reset_window)
     : m_max_bytes{max_bytes}, m_reset_window{reset_window} {}
-
-std::shared_ptr<BCLog::LogRateLimiter> BCLog::LogRateLimiter::Create(
-    SchedulerFunction&& scheduler_func, uint64_t max_bytes, std::chrono::seconds reset_window)
-{
-    auto limiter{std::shared_ptr<LogRateLimiter>(new LogRateLimiter(max_bytes, reset_window))};
-    std::weak_ptr<LogRateLimiter> weak_limiter{limiter};
-    auto reset = [weak_limiter] {
-        if (auto shared_limiter{weak_limiter.lock()}) shared_limiter->Reset();
-    };
-    scheduler_func(reset, limiter->m_reset_window);
-    return limiter;
-}
 
 BCLog::LogRateLimiter::Status BCLog::LogRateLimiter::Consume(
     const SourceLocation& source_loc,

@@ -3,8 +3,10 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <clientversion.h>
+#include <nodecontext.h>
 #include <noui.h>
 #include <notificationhub.h>
+#include <shutdownlistener.h>
 #include <test/test_tapyrus.h>
 #include <ui_interface.h>
 
@@ -279,6 +281,76 @@ BOOST_AUTO_TEST_CASE(upgrade_progress_reaches_the_gui)
     BOOST_CHECK(shown == expected);
 }
 
+/** Records every shutdown request it is told of. */
+class CauseRecorder : public ShutdownListener
+{
+public:
+    void OnShutdownRequested(const ShutdownCause& cause) override { m_causes.push_back(cause); }
+    std::vector<ShutdownCause> m_causes;
+};
+
+BOOST_AUTO_TEST_CASE(every_shutdown_report_tells_the_listeners_its_cause)
+{
+    // Posted on the main thread, so the listeners are told at once.
+    NodeContext node;
+    CauseRecorder listener;
+    node.node_shutdown.Subscribe(listener);
+    node.notifications.ReportShutdownRequested();
+    node.notifications.ReportStopHeightReached(42);
+    node.notifications.ReportFatalError(FatalErrorReason::DISK_SPACE_LOW, "");
+    node.node_shutdown.Unsubscribe(listener);
+
+    BOOST_REQUIRE_EQUAL(listener.m_causes.size(), 3U);
+    BOOST_CHECK(listener.m_causes[0].kind == ShutdownCause::Kind::USER_REQUEST);
+    BOOST_CHECK(listener.m_causes[1].kind == ShutdownCause::Kind::STOP_HEIGHT);
+    BOOST_CHECK(listener.m_causes[2].kind == ShutdownCause::Kind::FATAL_ERROR);
+    BOOST_CHECK(listener.m_causes[2].fatal_error == FatalErrorReason::DISK_SPACE_LOW);
+    BOOST_CHECK(!listener.m_causes[0].fatal_error);
+}
+
+BOOST_AUTO_TEST_CASE(a_fatal_error_stops_the_node_with_a_failure)
+{
+    NodeContext node;
+    node.notifications.ReportFatalError(FatalErrorReason::COINS_WRITE_FAILED, "");
+    BOOST_CHECK(node.shutdown_status.IsShutdownRequested());
+    BOOST_CHECK(node.node_shutdown.FatalErrorOccurred());
+}
+
+BOOST_AUTO_TEST_CASE(a_request_from_another_thread_waits_for_the_main_thread)
+{
+    NodeContext node;
+    CauseRecorder listener;
+    node.node_shutdown.Subscribe(listener);
+    std::thread reporter([&] { node.notifications.ReportFatalError(FatalErrorReason::COINS_WRITE_FAILED, ""); });
+    reporter.join();
+    // The reporter only posted and woke the main thread; the components are told when it processes.
+    BOOST_CHECK(node.shutdown_status.Get() == ShutdownStatus::State::SHUTDOWN_REQUESTED);
+    BOOST_CHECK(listener.m_causes.empty());
+    node.node_shutdown.Process();
+    BOOST_CHECK(node.shutdown_status.Get() == ShutdownStatus::State::SHUTDOWN_IN_PROGRESS);
+    BOOST_REQUIRE_EQUAL(listener.m_causes.size(), 1U);
+    BOOST_CHECK(listener.m_causes[0].fatal_error == FatalErrorReason::COINS_WRITE_FAILED);
+    // Processed once only.
+    node.node_shutdown.Process();
+    BOOST_CHECK_EQUAL(listener.m_causes.size(), 1U);
+    node.node_shutdown.Unsubscribe(listener);
+}
+
+BOOST_AUTO_TEST_CASE(the_chain_manager_stops_its_loops_on_a_request)
+{
+    // Its long loops read the node's status, which the request changes on the reporting thread.
+    BOOST_CHECK(!m_node.chainman->GetShutdownStatus().IsShutdownRequested());
+    m_node.notifications.ReportFatalError(FatalErrorReason::BLOCK_WRITE_FAILED, "");
+    BOOST_CHECK(m_node.chainman->GetShutdownStatus().IsShutdownRequested());
+}
+
+BOOST_AUTO_TEST_CASE(a_new_node_context_stops_on_a_hub_request_before_init)
+{
+    NodeContext node;
+    node.notifications.ReportShutdownRequested();
+    BOOST_CHECK(node.shutdown_status.IsShutdownRequested());
+}
+
 // Negative cases: what must not show, change or happen.
 
 BOOST_AUTO_TEST_CASE(reaching_the_stop_height_is_not_an_error)
@@ -457,6 +529,53 @@ BOOST_AUTO_TEST_CASE(unsubscribing_a_stranger_changes_nothing)
     notifications.ReportInvalidChainAhead();
     const std::vector<std::string> expected{"subscribed invalid chain"};
     BOOST_CHECK_EQUAL_COLLECTIONS(log.begin(), log.end(), expected.begin(), expected.end());
+}
+
+BOOST_AUTO_TEST_CASE(a_requested_or_stop_height_shutdown_is_not_a_failure)
+{
+    NodeContext node;
+    node.notifications.ReportStopHeightReached(42);
+    node.notifications.ReportShutdownRequested();
+    BOOST_CHECK(node.shutdown_status.IsShutdownRequested());
+    BOOST_CHECK(!node.node_shutdown.FatalErrorOccurred());
+}
+
+BOOST_AUTO_TEST_CASE(an_unsubscribed_or_warning_only_listener_hears_no_shutdown)
+{
+    NodeContext node;
+    NotificationHub& notifications = node.notifications;
+    CauseRecorder gone;
+    CauseRecorder kept;
+    node.node_shutdown.Subscribe(gone);
+    node.node_shutdown.Subscribe(kept);
+    node.node_shutdown.Unsubscribe(gone);
+    // Warnings are not shutdown requests.
+    notifications.ReportClockOutOfSync(std::chrono::minutes{70});
+    notifications.ReportLargeWorkFork(uint256());
+    BOOST_CHECK(kept.m_causes.empty());
+    notifications.ReportShutdownRequested();
+    BOOST_CHECK(gone.m_causes.empty());
+    BOOST_CHECK_EQUAL(kept.m_causes.size(), 1U);
+    node.node_shutdown.Unsubscribe(kept);
+}
+
+BOOST_AUTO_TEST_CASE(processing_with_nothing_posted_does_not_begin_the_shutdown)
+{
+    NodeContext node;
+    CauseRecorder listener;
+    node.node_shutdown.Subscribe(listener);
+    node.node_shutdown.Process();
+    BOOST_CHECK(node.shutdown_status.Get() == ShutdownStatus::State::STARTING);
+    BOOST_CHECK(listener.m_causes.empty());
+    node.node_shutdown.Unsubscribe(listener);
+}
+
+BOOST_AUTO_TEST_CASE(a_new_node_context_ignores_warnings)
+{
+    NodeContext node;
+    node.notifications.ReportInvalidChainAhead();
+    node.notifications.ReportClockOutOfSync(std::chrono::minutes{10});
+    BOOST_CHECK(!node.shutdown_status.IsShutdownRequested());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -169,12 +169,8 @@ BOOST_AUTO_TEST_CASE(logging_levels)
 
 BOOST_AUTO_TEST_CASE(logging_rate_limiter)
 {
-    std::function<void()> reset_window;
     const uint64_t max_bytes{1000};
-    auto limiter{BCLog::LogRateLimiter::Create(
-        [&](std::function<void()> func, std::chrono::milliseconds) { reset_window = std::move(func); },
-        max_bytes, std::chrono::seconds{3600})};
-    BOOST_REQUIRE(reset_window);
+    auto limiter{std::make_shared<BCLog::LogRateLimiter>(max_bytes, std::chrono::seconds{3600})};
 
     const SourceLocation loc_a{__func__};
     const SourceLocation loc_b{__func__};
@@ -188,7 +184,7 @@ BOOST_AUTO_TEST_CASE(logging_rate_limiter)
     // Other source locations have their own allowance.
     BOOST_CHECK(limiter->Consume(loc_b, chunk) == Status::UNSUPPRESSED);
 
-    reset_window();
+    limiter->Reset();
     BOOST_CHECK(!limiter->SuppressionsActive());
     BOOST_CHECK(limiter->Consume(loc_a, chunk) == Status::UNSUPPRESSED);
 }
@@ -196,8 +192,7 @@ BOOST_AUTO_TEST_CASE(logging_rate_limiter)
 BOOST_AUTO_TEST_CASE(logging_rate_limited_lines_skip_the_file)
 {
     CaptureLogger logger;
-    logger.SetRateLimiting(BCLog::LogRateLimiter::Create(
-        [](std::function<void()>, std::chrono::milliseconds) {}, uint64_t{100}, std::chrono::seconds{3600}));
+    logger.SetRateLimiting(std::make_shared<BCLog::LogRateLimiter>(uint64_t{100}, std::chrono::seconds{3600}));
     const std::string long_msg(150, 'x');
 
     // The first line over the limit is still written, after a warning about the suppression.
@@ -212,6 +207,32 @@ BOOST_AUTO_TEST_CASE(logging_rate_limited_lines_skip_the_file)
     LogFromOneLocation(logger, "not limited", false);
     BOOST_REQUIRE_EQUAL(logger.m_lines.size(), 3U);
     BOOST_CHECK_EQUAL(logger.m_lines[2], "[*] not limited\n");
+}
+
+BOOST_AUTO_TEST_CASE(a_new_rate_limiting_window_lets_a_suppressed_location_log_again)
+{
+    CaptureLogger logger;
+    logger.SetRateLimiting(std::make_shared<BCLog::LogRateLimiter>(uint64_t{100}, std::chrono::seconds{3600}));
+    LogFromOneLocation(logger, std::string(150, 'x'), true);
+    LogFromOneLocation(logger, "short", true);
+    BOOST_REQUIRE_EQUAL(logger.m_lines.size(), 2U);
+
+    logger.ResetRateLimiting();
+    LogFromOneLocation(logger, "short", true);
+    BOOST_REQUIRE_EQUAL(logger.m_lines.size(), 3U);
+    // Nothing is suppressed any more, so the line is not marked.
+    BOOST_CHECK_EQUAL(logger.m_lines[2], "short\n");
+}
+
+BOOST_AUTO_TEST_CASE(a_new_window_without_rate_limiting_changes_nothing)
+{
+    CaptureLogger logger;
+    logger.ResetRateLimiting();
+    const std::string long_msg(150, 'x');
+    LogFromOneLocation(logger, long_msg, true);
+    LogFromOneLocation(logger, long_msg, true);
+    BOOST_REQUIRE_EQUAL(logger.m_lines.size(), 2U);
+    BOOST_CHECK_EQUAL(logger.m_lines[1], long_msg + "\n");
 }
 
 BOOST_AUTO_TEST_CASE(debug_log_file_early_buffer_limit)

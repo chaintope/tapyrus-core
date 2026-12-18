@@ -267,6 +267,7 @@ HEAVY_SCRIPTS = [
     'feature_pruning.py',
     'feature_dbcrash.py',
     'feature_dbcrash.py --scheme SCHNORR',
+    'feature_peers_dump.py',
 ]
 
 # Place EXTENDED_SCRIPTS first since it has the 3 longest running tests

@@ -70,6 +70,9 @@ public:
         return m_node.fee_estimator->HighestTargetTracked(FeeEstimateHorizon::LONG_HALFLIFE);
     }
 
+    void RequestShutdown() override { m_node.notifications.ReportShutdownRequested(); }
+    bool IsShutdownRequested() override { return m_node.shutdown_status.IsShutdownRequested(); }
+
     CFeeRate mempoolMinFee() const override
     {
         return m_node.mempool->GetMinFee();

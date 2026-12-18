@@ -22,7 +22,11 @@
 #include <txmempool.h>
 #include <walletmanagerinterface.h>
 
-NodeContext::NodeContext() = default;
+NodeContext::NodeContext()
+{
+    // From the start, so a request made before init gets far still stops the node.
+    notifications.SetShutdownRequests(&node_shutdown);
+}
 
 NodeContext::~NodeContext()
 {

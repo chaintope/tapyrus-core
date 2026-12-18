@@ -7,10 +7,11 @@
 #include <blockimporter.h>
 
 #include <blockfilemanager.h>
+#include <chainnotifications.h>
 #include <chainstatemanager.h>
 #include <consensus/validation.h>
 #include <diskblockpos.h>
-#include <shutdown.h>
+#include <shutdownstatus.h>
 #include <txdb.h>
 #include <util.h>
 #include <validation.h>
@@ -29,8 +30,8 @@ BlockImporter::ImportingNow::~ImportingNow()
     m_block_files.SetImporting(false);
 }
 
-BlockImporter::BlockImporter(const OptionsBuilder& builder, ChainstateManager& chainman)
-    : m_options(builder.BuildBlockImportOptions()), m_chainman(chainman) {}
+BlockImporter::BlockImporter(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications)
+    : m_options(builder.BuildBlockImportOptions()), m_chainman(chainman), m_notifications(notifications) {}
 
 void BlockImporter::Import()
 {
@@ -93,18 +94,18 @@ void BlockImporter::Import()
     CValidationState state;
     if (!m_chainman.ActiveChainstate().ActivateBestChain(state, nullptr)) {
         LogPrintf("Failed to connect best block (%s)\n", FormatStateMessage(state));
-        StartShutdown();
+        m_notifications.ReportShutdownRequested();
         return;
     }
 
     if (m_options.stop_after_import) {
         LogPrintf("Stopping after block import\n");
-        StartShutdown();
+        m_notifications.ReportShutdownRequested();
         return;
     }
     } // End scope of ImportingNow
     if (m_options.persist_mempool) {
         m_chainman.ActiveChainstate().LoadMempool();
     }
-    m_mempool_loaded = !ShutdownRequested();
+    m_mempool_loaded = !m_chainman.GetShutdownStatus().IsShutdownRequested();
 }

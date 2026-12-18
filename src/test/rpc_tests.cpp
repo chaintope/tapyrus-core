@@ -52,6 +52,30 @@ UniValue RPCTestingSetup::CallRPC(std::string args)
 }
 
 
+//! TestChainSetup whose dumptxoutset calls carry its NodeContext, so there are coins to write.
+class RPCTestChainSetup : public TestChainSetup
+{
+public:
+    //! Writes the snapshot to file in the data directory; throws the RPC error's message.
+    UniValue DumpTxOutSet(const std::string& file);
+    fs::path DataDirFile(const std::string& file) const { return FederationParams().Paths().NetDataDir() / file; }
+};
+
+UniValue RPCTestChainSetup::DumpTxOutSet(const std::string& file)
+{
+    JSONRPCRequest request(m_node);
+    request.strMethod = "dumptxoutset";
+    request.params = UniValue(UniValue::VARR);
+    request.params.push_back(file);
+    request.fHelp = false;
+    try {
+        return (*tableRPC["dumptxoutset"]->actor)(request);
+    } catch (const UniValue& objError) {
+        throw std::runtime_error(objError.find_value("message").get_str());
+    }
+}
+
+
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, RPCTestingSetup)
 
 BOOST_AUTO_TEST_CASE(rpc_rawparams)
@@ -497,6 +521,24 @@ BOOST_AUTO_TEST_CASE(rpc_getblockstats_calculate_percentiles_by_size)
     for (int64_t i = 0; i < NUM_GETBLOCKSTATS_PERCENTILES; i++) {
         BOOST_CHECK_EQUAL(result4[i], 1);
     }
+}
+
+BOOST_FIXTURE_TEST_CASE(dumptxoutset_writes_every_coin, RPCTestChainSetup)
+{
+    const UniValue result{DumpTxOutSet("utxo.dat")};
+    BOOST_CHECK_EQUAL(result.find_value("coins_written").get_int64(), int64_t{5});
+    BOOST_CHECK(fs::exists(DataDirFile("utxo.dat")));
+    BOOST_CHECK(!fs::exists(DataDirFile("utxo.dat.incomplete")));
+}
+
+BOOST_FIXTURE_TEST_CASE(dumptxoutset_stops_on_a_shutdown_request_and_leaves_no_file, RPCTestChainSetup)
+{
+    m_node.notifications.ReportShutdownRequested();
+    BOOST_CHECK_EXCEPTION(DumpTxOutSet("utxo.dat"), std::runtime_error, [](const std::runtime_error& e) {
+        return std::string{e.what()} == "Shutting down";
+    });
+    BOOST_CHECK(!fs::exists(DataDirFile("utxo.dat")));
+    BOOST_CHECK(!fs::exists(DataDirFile("utxo.dat.incomplete")));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

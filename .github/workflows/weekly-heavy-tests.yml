@@ -4,7 +4,8 @@
 
 # Purpose: weekly checks too slow or too environment-dependent for the daily run.
 #   heavy-tests: feature_pruning and feature_dbcrash, which need hours and
-#     several GB of disk; one job each so they don't share the 6h job limit.
+#     several GB of disk, and feature_peers_dump, which waits 30 minutes of
+#     real time; one job each so they don't share the 6h job limit.
 #   build-from-scratch: builds depends and Tapyrus with no caches, at the
 #     minimum and at the current dependency versions in doc/dependencies.md,
 #     on every native platform (with tests) and cross target (build only),
@@ -76,6 +77,10 @@ jobs:
             script: 'feature_dbcrash.py'
           - name: feature_dbcrash_schnorr
             script: 'feature_dbcrash.py --scheme SCHNORR'
+          # Waits two 15-minute dump periods in real time, longer than
+          # test_runner.py's default 1800 s test timeout.
+          - name: feature_peers_dump
+            script: 'feature_peers_dump.py'
     name: ${{ matrix.config.name }} test (Linux x86_64 RelWithDebInfo)
     runs-on: ubuntu-latest
     # 5.5h, same as build-from-scratch: a real timeout fails legibly, while

@@ -60,6 +60,8 @@ public:
     void ScheduleEvery(std::function<void()> task, std::chrono::milliseconds interval);
     //! Drops the periodic tasks, waiting for one in progress to finish; events are still delivered.
     void CancelTasks();
+    //! Drops the periodic tasks without waiting; safe on any thread.
+    void InterruptTasks();
 
     //! Returns at once on the wallet thread, which cannot wait for itself.
     void Sync() override;

@@ -14,8 +14,8 @@
 #include <assert.h>
 #include <utility>
 
-ChainstateManager::ChainstateManager(const OptionsBuilder& builder, CMainSignals& signals)
-    : m_options(builder.BuildChainstateOptions()), m_signals(signals) {}
+ChainstateManager::ChainstateManager(const OptionsBuilder& builder, const ShutdownStatus& shutdown_status, CMainSignals& signals)
+    : m_options(builder.BuildChainstateOptions()), m_shutdown_status(shutdown_status), m_signals(signals) {}
 
 ChainstateManager::~ChainstateManager() = default;
 
