@@ -243,7 +243,7 @@ public:
     // Block (dis)connection on a given view and issued colorIds:
     DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view, CIssuedColorIds& issuedColorIds, bool fDryRun = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex,
-                    CCoinsViewCache& view, CIssuedColorIds& issuedColorIds, bool fJustCheck = false);
+                    CCoinsViewCache& view, CIssuedColorIds& issuedColorIds, bool fJustCheck = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     //! As above, on the manager's live issued colorIds.
     DisconnectResult DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex, CCoinsViewCache& view, bool fJustCheck = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
