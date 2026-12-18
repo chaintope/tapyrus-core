@@ -29,6 +29,7 @@ CVerifyDB::~CVerifyDB()
 bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nCheckLevel, int nCheckDepth)
 {
     AssertLockHeld(cs_main);
+    AssertLockHeld(chainstate.m_cs_utxo);
     ChainstateManager& chainman = chainstate.Chainman();
     if (chainstate.m_chain.Tip() == nullptr || chainstate.m_chain.Tip()->pprev == nullptr)
         return true;

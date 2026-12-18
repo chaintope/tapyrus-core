@@ -34,7 +34,7 @@ protected:
     // every allocate/deallocate). Reordering these is undefined behavior.
     mutable CCoinsMapMemoryResource m_cache_coins_memory_resource{};
     // cacheCoins, m_sentinel (and the underlying memory resource) must only be
-    // accessed while cs_main is held. PoolResource is not thread-safe — concurrent
+    // accessed while the chainstate's m_cs_utxo is held. PoolResource is not thread-safe — concurrent
     // access from multiple threads is undefined behavior.
     /* The starting sentinel of the flagged entry circular doubly linked list. */
     mutable CoinsCachePair m_sentinel;

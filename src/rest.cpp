@@ -570,14 +570,15 @@ bool RESTHandler::rest_getutxos(HTTPRequest* req, const std::string& strURIPart)
         if (fCheckMemPool) {
             // use db+mempool as cache backend in case user likes to query mempool
             CTxMemPool& mempool = *m_node.mempool;
-            LOCK2(cs_main, mempool.cs);
+            LOCK2(cs_main, chainman.ActiveChainstate().m_cs_utxo);
+            LOCK(mempool.cs);
             CCoinsViewCache& viewChain = chainman.ActiveChainstate().CoinsTip();
             CCoinsViewMemPool viewMempool(&viewChain, mempool);
             process_utxos(viewMempool, &mempool);
             chainHeight = chainman.ActiveChain().Height();
             chainTip = chainman.ActiveChain().Tip()->GetBlockHash();
         } else {
-            LOCK(cs_main);  // no need to lock mempool!
+            LOCK2(cs_main, chainman.ActiveChainstate().m_cs_utxo);  // no need to lock mempool!
             process_utxos(chainman.ActiveChainstate().CoinsTip(), nullptr);
             chainHeight = chainman.ActiveChain().Height();
             chainTip = chainman.ActiveChain().Tip()->GetBlockHash();

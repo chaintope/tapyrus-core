@@ -35,6 +35,5 @@ CoinsViews::~CoinsViews() = default;
 
 void CoinsViews::InitCache()
 {
-    AssertLockHeld(cs_main);
     m_cacheview = std::make_unique<CCoinsViewCache>(&m_catcherview);
 }

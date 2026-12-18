@@ -152,6 +152,7 @@ static UniValue gettxoutsetinfo(const JSONRPCRequest& request)
     CCoinsViewDB* coinsdb;
     {
         LOCK(cs_main);
+        LOCK(chainman.ActiveChainstate().m_cs_utxo);
         coinsdb = &chainman.ActiveChainstate().CoinsDB();
     }
     if (GetUTXOStats(chainman, *coinsdb, stats)) {
@@ -354,6 +355,7 @@ UniValue scantxoutset(const JSONRPCRequest& request)
         {
             LOCK(cs_main);
             chainman.ActiveChainstate().ForceFlushStateToDisk();
+            LOCK(chainman.ActiveChainstate().m_cs_utxo);
             pcursor = std::unique_ptr<CCoinsViewCursor>(chainman.ActiveChainstate().CoinsDB().Cursor());
             assert(pcursor);
         }
@@ -418,6 +420,7 @@ static void CreateUTXOSnapshot(
         LOCK(::cs_main);
 
         chainman.ActiveChainstate().ForceFlushStateToDisk();
+        LOCK(chainman.ActiveChainstate().m_cs_utxo);
 
         auto success = GetUTXOStats(chainman, chainman.ActiveChainstate().CoinsDB(), maybe_stats);
         if (!success) {

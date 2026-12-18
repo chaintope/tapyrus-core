@@ -626,6 +626,7 @@ UniValue gettxout(const JSONRPCRequest& request)
         );
 
     LOCK(cs_main);
+    LOCK(chainman.ActiveChainstate().m_cs_utxo);
 
     UniValue ret(UniValue::VOBJ);
 
@@ -691,6 +692,7 @@ static UniValue verifychain(const JSONRPCRequest& request)
         );
 
     LOCK(cs_main);
+    LOCK(chainman.ActiveChainstate().m_cs_utxo);
 
     if (!request.params[0].isNull())
         nCheckLevel = request.params[0].get_int();

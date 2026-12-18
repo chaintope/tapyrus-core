@@ -9,7 +9,6 @@
 
 #include <coinsview.h>
 #include <coinsviewcache.h>
-#include <cs_main.h>
 #include <sync.h>
 
 #include <cstddef>
@@ -48,11 +47,12 @@ public:
     //! Defined in the .cpp, so this header needs only a forward declaration of CCoinsViewDB.
     ~CoinsViews();
 
-    void InitCache() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    //! The members below are guarded by the owning Chainstate's m_cs_utxo, which this class cannot name.
+    void InitCache();
 
-    std::unique_ptr<CCoinsViewDB> m_dbview GUARDED_BY(cs_main);
-    CCoinsViewErrorCatcher m_catcherview GUARDED_BY(cs_main);
-    std::unique_ptr<CCoinsViewCache> m_cacheview GUARDED_BY(cs_main);
+    std::unique_ptr<CCoinsViewDB> m_dbview;
+    CCoinsViewErrorCatcher m_catcherview;
+    std::unique_ptr<CCoinsViewCache> m_cacheview;
 };
 
 #endif // TAPYRUS_COINSVIEWS_H

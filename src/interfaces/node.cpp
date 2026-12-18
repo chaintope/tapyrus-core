@@ -260,7 +260,9 @@ public:
     bool getUnspentOutput(const COutPoint& output, Coin& coin) override
     {
         LOCK(::cs_main);
-        return m_context.chainman->ActiveChainstate().CoinsTip().GetCoin(output, coin);
+        Chainstate& chainstate = m_context.chainman->ActiveChainstate();
+        LOCK(chainstate.m_cs_utxo);
+        return chainstate.CoinsTip().GetCoin(output, coin);
     }
     std::vector<std::unique_ptr<Wallet>> getWallets() override
     {

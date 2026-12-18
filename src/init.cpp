@@ -872,7 +872,11 @@ void Shutdown(NodeContext& node)
     bool fCanFlush = false;
     {
         LOCK(cs_main);
-        fCanFlush = node.chainman && node.chainman->HasChainstate() && node.chainman->ActiveChainstate().CanFlushToDisk();
+        if (node.chainman && node.chainman->HasChainstate()) {
+            Chainstate& chainstate = node.chainman->ActiveChainstate();
+            LOCK(chainstate.m_cs_utxo);
+            fCanFlush = chainstate.CanFlushToDisk();
+        }
     }
     if (fCanFlush) {
         node.chainman->ActiveChainstate().ForceFlushStateToDisk();
@@ -896,9 +900,15 @@ void Shutdown(NodeContext& node)
         ChainstateManager& chainman = *node.chainman;
         if (chainman.HasChainstate()) {
             Chainstate& chainstate = chainman.ActiveChainstate();
-            if (chainstate.CanFlushToDisk()) {
+            bool can_flush;
+            {
+                LOCK(chainstate.m_cs_utxo);
+                can_flush = chainstate.CanFlushToDisk();
+            }
+            if (can_flush) {
                 chainstate.ForceFlushStateToDisk();
             }
+            LOCK(chainstate.m_cs_utxo);
             chainstate.ResetCoinsViews();
         }
         chainman.IssuedColorIds() = CIssuedColorIds();
