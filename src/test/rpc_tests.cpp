@@ -3,6 +3,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chain.h>
+#include <chainstatemanager.h>
 #include <rpc/server.h>
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
@@ -12,6 +14,8 @@
 #include <key_io.h>
 #include <netbase.h>
 #include <pstt.h>
+#include <chrono>
+#include <future>
 #include <stdexcept>
 
 #include <test/test_tapyrus.h>
@@ -28,9 +32,17 @@ class RPCTestingSetup : public TestingSetup
 {
 public:
     UniValue CallRPC(std::string args);
+    //! CallRPC without the Boost checks, which only the test thread may use; throws the RPC error's message.
+    UniValue CallRPCFromAnyThread(std::string args);
 };
 
 UniValue RPCTestingSetup::CallRPC(std::string args)
+{
+    BOOST_CHECK(tableRPC[args.substr(0, args.find_first_of(" \t"))]);
+    return CallRPCFromAnyThread(args);
+}
+
+UniValue RPCTestingSetup::CallRPCFromAnyThread(std::string args)
 {
     std::vector<std::string> vArgs;
     boost::split(vArgs, args, boost::is_any_of(" \t"));
@@ -40,7 +52,7 @@ UniValue RPCTestingSetup::CallRPC(std::string args)
     request.strMethod = strMethod;
     request.params = RPCConvertValues(strMethod, vArgs);
     request.fHelp = false;
-    BOOST_CHECK(tableRPC[strMethod]);
+    if (!tableRPC[strMethod]) throw std::runtime_error("unknown RPC " + strMethod);
     rpcfn_type method = tableRPC[strMethod]->actor;
     try {
         UniValue result = (*method)(request);
@@ -77,6 +89,39 @@ UniValue RPCTestChainSetup::DumpTxOutSet(const std::string& file)
 
 
 BOOST_FIXTURE_TEST_SUITE(rpc_tests, RPCTestingSetup)
+
+//! Calls each RPC on its own thread while this one holds cs_main, and returns the futures of the calls.
+static std::vector<std::future<UniValue>> CallRPCsHoldingCsMain(RPCTestingSetup& setup, const std::vector<std::string>& rpcs)
+{
+    std::vector<std::future<UniValue>> calls;
+    for (const std::string& rpc : rpcs) {
+        calls.push_back(std::async(std::launch::async, [&setup, rpc] { return setup.CallRPCFromAnyThread(rpc); }));
+    }
+    return calls;
+}
+
+// The RPCs that lock cs_main wait for it, and finish once it is released. The tip RPCs lock it too, as the tip and the mempool change together at the end of a reorg.
+BOOST_AUTO_TEST_CASE(rpcs_that_lock_cs_main_wait_for_it)
+{
+    std::string hash;
+    {
+        LOCK(cs_main);
+        hash = m_node.chainman->ActiveChain().Tip()->GetBlockHash().GetHex();
+    }
+    const std::vector<std::string> rpcs{"getblockcount", "getbestblockhash", "getmininginfo", "getblockchaininfo", "getblockhash 0", "getblockheader " + hash, "getblock " + hash, "getchaintips", "getblockstats 0", "getchaintxstats", "verifychain"};
+    std::vector<std::future<UniValue>> calls;
+    {
+        LOCK(cs_main);
+        calls = CallRPCsHoldingCsMain(*this, rpcs);
+        for (size_t i = 0; i < calls.size(); ++i) {
+            BOOST_CHECK_MESSAGE(calls[i].wait_for(std::chrono::milliseconds{200}) == std::future_status::timeout, rpcs[i] << " did not wait for cs_main");
+        }
+    }
+    for (size_t i = 0; i < calls.size(); ++i) {
+        BOOST_CHECK_MESSAGE(calls[i].wait_for(std::chrono::seconds{30}) == std::future_status::ready, rpcs[i] << " did not finish once cs_main was released");
+        BOOST_CHECK_NO_THROW(calls[i].get());
+    }
+}
 
 BOOST_AUTO_TEST_CASE(rpc_rawparams)
 {
