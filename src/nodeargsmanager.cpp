@@ -625,7 +625,7 @@ bool NodeArgsManager::CheckParameters(std::string& error) const
         InitWarning(_("Unsupported argument -whitelistalwaysrelay ignored, use -whitelistrelay and/or -whitelistforcerelay."));
 
     if (IsArgSet("-blockminsize"))
-        InitWarning("Unsupported argument -blockminsize ignored.");
+        InitWarning(_("Unsupported argument -blockminsize ignored."));
 
     if (GetBoolArg("-reloadxfield", false))
         InitWarning(_("Deprecated argument -reloadxfield ignored: the xfield changes are rebuilt from the block headers at every start-up."));

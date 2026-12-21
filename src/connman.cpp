@@ -1606,7 +1606,7 @@ bool CConnman::BindListenPort(const CService &addrBind, std::string& strError, b
     socklen_t len = sizeof(sockaddr);
     if (!addrBind.GetSockAddr((struct sockaddr*)&sockaddr, &len))
     {
-        strError = strprintf("Error: Bind address family for %s not supported", addrBind.ToString());
+        strError = strprintf(_("Error: Bind address family for %s not supported"), addrBind.ToString());
         LogWarning("%s\n", strError);
         return false;
     }
@@ -1614,7 +1614,7 @@ bool CConnman::BindListenPort(const CService &addrBind, std::string& strError, b
     SOCKET hListenSocket = CreateSocket(addrBind);
     if (hListenSocket == INVALID_SOCKET)
     {
-        strError = strprintf("Error: Couldn't open socket for incoming connections (socket returned error %s)", NetworkErrorString(WSAGetLastError()));
+        strError = strprintf(_("Error: Couldn't open socket for incoming connections (socket returned error %s)"), NetworkErrorString(WSAGetLastError()));
         LogWarning("%s\n", strError);
         return false;
     }

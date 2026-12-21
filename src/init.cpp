@@ -160,7 +160,7 @@ static bool SetupProcess()
 #endif
 
     if (!SetupNetworking())
-        return InitError("Initializing networking failed");
+        return InitError(_("Initializing networking failed"));
 
 #ifndef WIN32
     // Ignore SIGPIPE, otherwise it will bring the daemon down if the client closes unexpectedly
@@ -178,12 +178,12 @@ static bool SetupProcess()
 static bool InitSanityCheck(void)
 {
     if(!ECC_InitSanityCheck()) {
-        InitError("Elliptic curve cryptography sanity check failure. Aborting.");
+        InitError(_("Elliptic curve cryptography sanity check failure. Aborting."));
         return false;
     }
 
     if (!Random_SanityCheck()) {
-        InitError("OS cryptographic RNG sanity check failure. Aborting.");
+        InitError(_("OS cryptographic RNG sanity check failure. Aborting."));
         return false;
     }
 
@@ -446,7 +446,7 @@ static bool OpenDebugLog(const NodeArgsManager& args)
             g_debug_log_file->Shrink();
         }
         if (!g_debug_log_file->Open()) {
-            return InitError(strprintf("Could not open debug log file %s",
+            return InitError(strprintf(_("Could not open debug log file %s"),
                                        g_debug_log_file->m_file_path.string()));
         }
     }
