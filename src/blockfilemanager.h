@@ -112,6 +112,9 @@ public:
     bool WriteUndoDataForBlock(const CBlockUndo& blockundo, CValidationState& state, CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void FlushBlockFile(bool fFinalize = false);
 
+    /** Where the block's data is, null if it is pruned or not stored; read under the position lock, so it needs no cs_main. */
+    CDiskBlockPos BlockPosition(const CBlockIndex& pindex) const;
+
     /** Functions for disk access for blocks */
     bool ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos, const BlockVerificationRules& consensusAtHeight) const;
     /** consensusAtHeight are the rules at pindex's height, which the header is checked against. */
@@ -199,6 +202,9 @@ private:
     void FindFilesToPrune(std::set<int>& setFilesToPrune, const CBlockIndex* tip, bool fInitialBlockDownload) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     const Options m_options;
+    //! Readers of a block's or undo data's position and file hold it shared, pruning holds it exclusive
+    //! while it clears positions and deletes files. A leaf: taken inside cs_main and cs_LastBlockFile.
+    mutable SharedMutex m_cs_block_pos;
     //! Read by the network thread while the import thread sets it.
     std::atomic_bool m_importing{false};
     BlockIndexMap& m_block_index;

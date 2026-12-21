@@ -358,11 +358,8 @@ bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos
 
 bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex& pindex, const BlockVerificationRules& consensusAtHeight) const
 {
-    CDiskBlockPos blockPos;
-    {
-        LOCK(cs_main);
-        blockPos = pindex.GetBlockPos();
-    }
+    READ_LOCK(m_cs_block_pos);
+    const CDiskBlockPos blockPos = pindex.GetBlockPos();
 
     if (!ReadBlockFromDisk(block, blockPos, consensusAtHeight))
         return false;
@@ -372,8 +369,15 @@ bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex& pinde
     return true;
 }
 
+CDiskBlockPos BlockFileManager::BlockPosition(const CBlockIndex& pindex) const
+{
+    READ_LOCK(m_cs_block_pos);
+    return pindex.GetBlockPos();
+}
+
 bool BlockFileManager::UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex& pindex, const CBlock& block) const
 {
+    READ_LOCK(m_cs_block_pos);
     CDiskBlockPos pos = pindex.GetUndoPos();
     if (pos.IsNull()) {
         return error("no undo data available for %s", pos.ToString());
@@ -478,6 +482,7 @@ uint64_t BlockFileManager::CalculateCurrentUsage()
 void BlockFileManager::PruneOneBlockFile(const int fileNumber)
 {
     LOCK(cs_LastBlockFile);
+    LOCK(m_cs_block_pos);
 
     for (const auto& entry : m_block_index.Entries()) {
         CBlockIndex* pindex = entry.second;
@@ -503,6 +508,7 @@ void BlockFileManager::PruneOneBlockFile(const int fileNumber)
 
 void BlockFileManager::UnlinkPrunedFiles(const std::set<int>& setFilesToPrune) const
 {
+    LOCK(m_cs_block_pos);
     for (const auto& fileNum : setFilesToPrune) {
         CDiskBlockPos pos(fileNum, 0);
         fs::remove(GetBlockPosFilename(pos, "blk"));
