@@ -297,6 +297,8 @@ void Chainstate::UpdateTip()
     AssertLockHeld(::cs_main);
     AssertLockHeld(m_cs_utxo);
     const CBlockIndex* pindexNew = m_chain.Tip();
+    // Readers that hold only m_cs_utxo take the tip for the coins' best block.
+    assert(CoinsTip().GetBestBlock() == pindexNew->GetBlockHash());
 
     // New best block
     m_mempool.AddTransactionsUpdated(1);

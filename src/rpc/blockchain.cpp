@@ -587,7 +587,6 @@ static UniValue pruneblockchain(const JSONRPCRequest& request)
 UniValue gettxout(const JSONRPCRequest& request)
 {
     ChainstateManager& chainman = EnsureChainman(request.context);
-    BlockIndexMap& blockIndex = chainman.BlockIndex();
     if (request.fHelp || request.params.size() < 2 || request.params.size() > 3)
         throw std::runtime_error(
             "gettxout \"txid\" n ( include_mempool )\n"
@@ -625,7 +624,6 @@ UniValue gettxout(const JSONRPCRequest& request)
             + HelpExampleRpc("gettxout", "\"txid\", 1")
         );
 
-    LOCK(cs_main);
     LOCK(chainman.ActiveChainstate().m_cs_utxo);
 
     UniValue ret(UniValue::VOBJ);
@@ -653,7 +651,8 @@ UniValue gettxout(const JSONRPCRequest& request)
         }
     }
 
-    const CBlockIndex* pindex = blockIndex.LookupBlockIndex(chainman.ActiveChainstate().CoinsTip().GetBestBlock());
+    // A connect or disconnect step moves the coins' best block and the tip together under m_cs_utxo.
+    const CBlockIndex* pindex = chainman.ActiveChain().Tip();
     ret.pushKV("bestblock", pindex->GetBlockHash().GetHex());
     if (coin.nHeight == MEMPOOL_HEIGHT) {
         ret.pushKV("confirmations", 0);

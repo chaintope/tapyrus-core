@@ -259,7 +259,6 @@ public:
     void rpcUnsetTimerInterface(RPCTimerInterface* iface) override { RPCUnsetTimerInterface(iface); }
     bool getUnspentOutput(const COutPoint& output, Coin& coin) override
     {
-        LOCK(::cs_main);
         Chainstate& chainstate = m_context.chainman->ActiveChainstate();
         LOCK(chainstate.m_cs_utxo);
         return chainstate.CoinsTip().GetCoin(output, coin);
