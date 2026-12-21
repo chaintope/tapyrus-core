@@ -507,6 +507,12 @@ BOOST_FIXTURE_TEST_CASE(a_wallet_being_loaded_cannot_be_loaded_again, TestChainS
     // Released, the file may be loaded again.
     first.reset();
     BOOST_CHECK(manager.VerifyWalletFile("reserved", false, error, salvaged));
+
+    // Close the environments here: closing them at exit, once the test directory is gone, makes BerkeleyDB report an error.
+    fs::path ignored;
+    for (const char* name : {"reserved", "other"}) {
+        GetWalletEnv(FederationParams().Paths().WalletDir() / name, ignored)->Flush(true);
+    }
 }
 
 // Check that UniValue generate(const JSONRPCRequest& request) with privkey generate process.
