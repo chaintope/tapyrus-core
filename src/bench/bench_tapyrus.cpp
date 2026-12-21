@@ -83,10 +83,10 @@ int main(int argc, char** argv)
     const PolicySettings policy{BenchOptionsBuilder{}};
     g_policy_settings = &policy;
 
-    int64_t evaluations = args.GetArg("-evals", DEFAULT_BENCH_EVALUATIONS);
-    std::string regex_filter = args.GetArg("-filter", DEFAULT_BENCH_FILTER);
-    std::string scaling_str = args.GetArg("-scaling", DEFAULT_BENCH_SCALING);
-    bool is_list_only = args.GetBoolArg("-list", false);
+    const int64_t evaluations = args.GetArg("-evals", DEFAULT_BENCH_EVALUATIONS);
+    const std::string regex_filter = args.GetArg("-filter", DEFAULT_BENCH_FILTER);
+    const std::string scaling_str = args.GetArg("-scaling", DEFAULT_BENCH_SCALING);
+    const bool is_list_only = args.GetBoolArg("-list", false);
 
     double scaling_factor;
     if (!ParseDouble(scaling_str, &scaling_factor)) {
@@ -95,7 +95,7 @@ int main(int argc, char** argv)
     }
 
     std::unique_ptr<benchmark::Printer> printer(new benchmark::ConsolePrinter());
-    std::string printer_arg = args.GetArg("-printer", DEFAULT_BENCH_PRINTER);
+    const std::string printer_arg = args.GetArg("-printer", DEFAULT_BENCH_PRINTER);
     if ("plot" == printer_arg) {
         printer.reset(new benchmark::PlotlyPrinter(
             args.GetArg("-plot-plotlyurl", DEFAULT_PLOT_PLOTLYURL),

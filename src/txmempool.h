@@ -430,7 +430,7 @@ public:
      * all inputs are in the mapNextTx array). If sanity-checking is turned off,
      * check does nothing.
      */
-    void check(const CCoinsViewCache *pcoins, int64_t spendheight) const;
+    void check(const CCoinsViewCache& pcoins, int64_t spendheight) const;
 
     // addUnchecked must updated state for all ancestors of a given transaction,
     // to track size/count of descendant transactions.  First version of
@@ -446,7 +446,7 @@ public:
     /** After a reorg, removes (with their descendants) the transactions is_final rejects and
      *  those spending a coinbase output pcoins no longer has. is_final may refresh the entry's
      *  lock points. */
-    void removeForReorg(const CCoinsViewCache *pcoins, const std::function<bool(txiter)>& is_final) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    void removeForReorg(const CCoinsViewCache& pcoins, const std::function<bool(txiter)>& is_final) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void removeConflicts(const CTransaction &tx) EXCLUSIVE_LOCKS_REQUIRED(cs);
     void removeForBlock(const std::vector<CTransactionRef>& vtx, unsigned int nBlockHeight);
     /** Removes, with their descendants, the transactions should_remove picks. */

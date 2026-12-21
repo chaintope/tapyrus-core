@@ -16,6 +16,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 class NodeShutdownRequestManager;
@@ -39,7 +40,7 @@ public:
     };
 
     //! Sets the options once at start-up, before any component publishes; tests set them on their own hub.
-    void InitOptions(const Options& options) { m_options = options; }
+    void InitOptions(Options options) { m_options = std::move(options); }
 
     void Subscribe(Notifications& subscriber);
     void Unsubscribe(Notifications& subscriber);

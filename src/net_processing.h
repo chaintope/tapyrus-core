@@ -242,13 +242,13 @@ private:
     void UpdateBlockAvailability(NodeId nodeid, const uint256& hash) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool TipMayBeStale() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     bool CanDirectFetch() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    static bool PeerHasHeader(CNodeState* state, const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    static bool PeerHasHeader(const CNodeState& state, const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     void FindNextBlocksToDownload(NodeId nodeid, unsigned int count, std::vector<const CBlockIndex*>& vBlocks, NodeId& nodeStaller) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     static bool IsOutboundDisconnectionCandidate(const CNode* node);
     void AddToCompactExtraTransactions(const CTransactionRef& tx) EXCLUSIVE_LOCKS_REQUIRED(m_tx_download_mutex);
     bool BlockRequestAllowed(const CBlockIndex* pindex);
     bool AlreadyHave(const CInv& inv) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_tx_download_mutex);
-    CTransactionRef FindTxForGetData(const CNode* peer, const uint256& txid, std::chrono::seconds mempool_req, std::chrono::seconds now);
+    CTransactionRef FindTxForGetData(const CNode& peer, const uint256& txid, std::chrono::seconds mempool_req, std::chrono::seconds now);
 
     void PushNodeVersion(CNode* pnode, int64_t nTime);
     void MaybeSetPeerAsAnnouncingHeaderAndIDs(NodeId nodeid);

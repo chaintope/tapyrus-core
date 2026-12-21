@@ -42,7 +42,7 @@ public:
         ~OptionsBuilder() = default;
     };
 
-    //! Opens the transaction index the options ask for, wiped when the chain is reindexing.
+    //! Opens the transaction index the options ask for.
     ChainServicesManager(const OptionsBuilder& builder, ChainstateManager& chainman, ChainNotifications& notifications);
     ~ChainServicesManager();
     ChainServicesManager(const ChainServicesManager&) = delete;
@@ -66,7 +66,10 @@ private:
     //! The import thread: imports the blocks, then starts the index when the node goes on.
     void ImportAndStartIndex();
 
-    std::unique_ptr<TxIndex> m_txindex;
+    //! Null without -txindex; the index is wiped when the chain is reindexing.
+    static std::unique_ptr<TxIndex> MakeTxIndex(const Options& options, ChainstateManager& chainman, ChainNotifications& notifications);
+
+    const std::unique_ptr<TxIndex> m_txindex;
     BlockImporter m_importer;
     std::thread m_import_thread;
 };

@@ -694,10 +694,10 @@ static void MutateTx(const ArgsManager& argsman, CMutableTransaction& tx, const 
     else if (command == "outaddr")
         MutateTxAddOutAddr(tx, commandVal);
     else if (command == "outpubkey") {
-        ecc.reset(new Secp256k1Init());
+        ecc = std::make_unique<Secp256k1Init>();
         MutateTxAddOutPubKey(tx, commandVal);
     } else if (command == "outmultisig") {
-        ecc.reset(new Secp256k1Init());
+        ecc = std::make_unique<Secp256k1Init>();
         MutateTxAddOutMultiSig(tx, commandVal);
     } else if (command == "outscript")
         MutateTxAddOutScript(tx, commandVal);
@@ -705,7 +705,7 @@ static void MutateTx(const ArgsManager& argsman, CMutableTransaction& tx, const 
         MutateTxAddOutData(tx, commandVal);
 
     else if (command == "sign") {
-        ecc.reset(new Secp256k1Init());
+        ecc = std::make_unique<Secp256k1Init>();
         MutateTxSign(argsman, tx, commandVal);
     }
 
@@ -850,7 +850,7 @@ int main(int argc, char* argv[])
 
     ArgsManager argsman;
     try {
-        int ret = AppInitRawTx(argsman, argc, argv);
+        const int ret = AppInitRawTx(argsman, argc, argv);
         if (ret != CONTINUE_EXECUTION)
             return ret;
     }

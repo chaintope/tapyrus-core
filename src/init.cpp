@@ -88,6 +88,7 @@
 #include <boost/interprocess/sync/file_lock.hpp>
 
 #include <thread>
+#include <optional>
 #include <vector>
 
 #if ENABLE_ZMQ
@@ -192,11 +193,11 @@ static bool InitSanityCheck(void)
 static bool CheckCrypto()
 {
     // Initialize elliptic curve code
-    std::string sha256_algo = SHA256AutoDetect();
+    const std::string sha256_algo = SHA256AutoDetect();
     LogPrintf("Using the '%s' SHA256 implementation\n", sha256_algo);
     RandomInit();
     ECC_Start();
-    globalVerifyHandle.reset(new ECCVerifyHandle());
+    globalVerifyHandle = std::make_unique<ECCVerifyHandle>();
 
     if (!InitSanityCheck())
         return InitError(strprintf(_("Initialization sanity check failed. %s is shutting down."), _(PACKAGE_NAME)));
@@ -325,14 +326,15 @@ static bool CheckStartupParameters(const NodeArgsManager& args)
     return true;
 }
 
-static bool ReadGenesisFile(std::vector<unsigned char>& genesis_block)
+//! The genesis block's bytes, or nothing, with the error reported, if the file cannot be read.
+static std::optional<std::vector<unsigned char>> ReadGenesisFile()
 {
     try {
-        genesis_block = ReadGenesisBlock(FederationParams().Paths().GenesisFile());
+        return ReadGenesisBlock(FederationParams().Paths().GenesisFile());
     } catch (const std::exception& e) {
-        return InitError(e.what());
+        InitError(e.what());
+        return std::nullopt;
     }
-    return true;
 }
 
 static bool LockOrProbeDataDirectory(bool probeOnly)
@@ -500,7 +502,9 @@ static bool VerifyWallets(NodeContext& node, const NodeArgsManager& args)
 bool CheckBeforeStart(NodeContext& node, const NodeArgsManager& args, std::vector<unsigned char>& genesis_block)
 {
     if (!CheckStartupParameters(args)) return false;
-    if (!ReadGenesisFile(genesis_block)) return false;
+    std::optional<std::vector<unsigned char>> genesis{ReadGenesisFile()};
+    if (!genesis) return false;
+    genesis_block = std::move(*genesis);
     if (!ProbeDataDirectory()) return false;
     RegisterShutdownSignals(node);
     return true;
@@ -619,7 +623,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     node.node_shutdown.Subscribe(*node.connman);
     CConnman& connman = *node.connman;
 
-    node.peerman.reset(new PeerManager(args, connman, chainman, *node.mempool, node.notifications));
+    node.peerman = std::make_unique<PeerManager>(args, connman, chainman, *node.mempool, node.notifications);
     node.peerman->Start();
 
     if (!net_options.only_nets.empty()) {
@@ -660,7 +664,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
 
 #if ENABLE_ZMQ
     node.zmq = CZMQNotificationInterface::Create(args, node.signals->ValidationSignals(),
-        [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, pindex); });
+        [&chainman = *node.chainman](CBlock& block, const CBlockIndex* pindex) { return chainman.ReadBlock(block, *pindex); });
     if (node.zmq) node.zmq->Start();
 #endif
 
@@ -731,7 +735,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     node.chain_services = std::make_unique<ChainServicesManager>(args, chainman, node.notifications);
     node.node_shutdown.Subscribe(*node.chain_services);
 
-    BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
+    const BlockFileManager& blockFileManager = chainman.GetBlockFileManager();
     // Each reports its own error; as in Core, either directory short of space stops the start.
     if (!blockFileManager.CheckDiskSpace()) return false;
     if (!blockFileManager.CheckDiskSpace(0, true)) return false;
@@ -937,8 +941,8 @@ void Shutdown(NodeContext& node)
 
 std::string CopyrightInfo()
 {
-    std::string strCopyrightHolderBitcoin = strprintf("Copyright (C) %i-%i %s", 2009, COPYRIGHT_YEAR, COPYRIGHT_HOLDERS_FINAL);
-    std::string strCopyrightHolderChaintope = strprintf("Copyright (C) %i-%i %s", COPYRIGHT_YEAR, COPYRIGHT_YEAR_CHAINTOPE, COPYRIGHT_HOLDER_CHAINTOPE);
+    const std::string strCopyrightHolderBitcoin = strprintf("Copyright (C) %i-%i %s", 2009, COPYRIGHT_YEAR, COPYRIGHT_HOLDERS_FINAL);
+    const std::string strCopyrightHolderChaintope = strprintf("Copyright (C) %i-%i %s", COPYRIGHT_YEAR, COPYRIGHT_YEAR_CHAINTOPE, COPYRIGHT_HOLDER_CHAINTOPE);
 
     return strCopyrightHolderBitcoin + "\n" + strCopyrightHolderChaintope + "\n";
 }

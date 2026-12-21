@@ -107,6 +107,8 @@ public:
     //! ui_interface hears about bans and network activity; null in tests.
     CConnman(const OptionsBuilder& builder, uint64_t seed0, uint64_t seed1, CClientUIInterface* ui_interface = nullptr);
     ~CConnman();
+    CConnman(const CConnman&) = delete;
+    CConnman& operator=(const CConnman&) = delete;
     //! Also starts the UPnP port mapping and the Tor control connection the options ask for; msgproc handles the peers' messages.
     bool Start(NetEventsInterface* msgproc);
     //! Starts or stops the UPnP port mapping, for the GUI's setting.
@@ -122,7 +124,7 @@ public:
     void OpenNetworkConnection(const CAddress& addrConnect, bool fCountFailure, CSemaphoreGrant *grantOutbound = nullptr, const char *strDest = nullptr, bool fOneShot = false, bool fFeeler = false, bool manual_connection = false);
     bool CheckIncomingNonce(uint64_t nonce);
 
-    bool ForNode(NodeId id, std::function<bool(CNode* pnode)> func);
+    bool ForNode(NodeId id, const std::function<bool(CNode* pnode)>& func);
 
     void PushMessage(CNode* pnode, CSerializedNetMsg&& msg);
 
@@ -318,20 +320,20 @@ private:
     // Network usage totals
     RecursiveMutex cs_totalBytesRecv;
     RecursiveMutex cs_totalBytesSent;
-    uint64_t nTotalBytesRecv GUARDED_BY(cs_totalBytesRecv);
-    uint64_t nTotalBytesSent GUARDED_BY(cs_totalBytesSent);
+    uint64_t nTotalBytesRecv GUARDED_BY(cs_totalBytesRecv){0};
+    uint64_t nTotalBytesSent GUARDED_BY(cs_totalBytesSent){0};
 
     // outbound limit & stats
-    uint64_t nMaxOutboundTotalBytesSentInCycle GUARDED_BY(cs_totalBytesSent);
-    uint64_t nMaxOutboundCycleStartTime GUARDED_BY(cs_totalBytesSent);
+    uint64_t nMaxOutboundTotalBytesSentInCycle GUARDED_BY(cs_totalBytesSent){0};
+    uint64_t nMaxOutboundCycleStartTime GUARDED_BY(cs_totalBytesSent){0};
 
     std::vector<ListenSocket> vhListenSocket;
-    std::atomic<bool> fNetworkActive;
+    std::atomic<bool> fNetworkActive{true};
     banmap_t setBanned;
     RecursiveMutex cs_setBanned;
     CRollingBloomFilter m_discouraged GUARDED_BY(cs_setBanned){50000, 0.000001};
-    bool setBannedIsDirty;
-    bool fAddressesInitialized;
+    bool setBannedIsDirty{false};
+    bool fAddressesInitialized{false};
     CAddrMan addrman;
     std::deque<std::string> vOneShots;
     RecursiveMutex cs_vOneShots;
@@ -340,7 +342,7 @@ private:
     std::vector<CNode*> vNodes;
     std::list<CNode*> vNodesDisconnected;
     mutable RecursiveMutex cs_vNodes;
-    std::atomic<NodeId> nLastNodeId;
+    std::atomic<NodeId> nLastNodeId{0};
 
     std::unique_ptr<CSemaphore> semOutbound;
     std::unique_ptr<CSemaphore> semAddnode;
@@ -348,18 +350,18 @@ private:
     PortMapper m_port_mapper;
     //! Set when the options ask for an onion service. After m_options, whose Tor options it refers to, so destroyed first.
     std::unique_ptr<TorControl> m_tor_control;
-    CClientUIInterface* clientInterface;
+    CClientUIInterface* const clientInterface;
     NetEventsInterface* m_msgproc{nullptr};
 
     /** SipHasher seeds for deterministic randomness */
     const uint64_t nSeed0, nSeed1;
 
     /** flag for waking the message processor. */
-    bool fMsgProcWake;
+    bool fMsgProcWake{false};
 
     std::condition_variable condMsgProc;
     Mutex mutexMsgProc;
-    std::atomic<bool> flagInterruptMsgProc;
+    std::atomic<bool> flagInterruptMsgProc{false};
 
     CThreadInterrupt interruptNet;
 

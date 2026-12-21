@@ -50,7 +50,7 @@ unsigned int ParseConfirmTarget(const UniValue& value, unsigned int max_target)
     return (unsigned int)target;
 }
 
-UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& policy, std::shared_ptr<CReserveScript> coinbaseScript, int nGenerate, bool keepScript, const CKey& privKey)
+UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& policy, const std::shared_ptr<CReserveScript>& coinbaseScript, int nGenerate, bool keepScript, const CKey& privKey)
 {
     uint32_t nHeightEnd = 0;
     uint32_t nHeight = 0;
@@ -75,7 +75,7 @@ UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& polic
         CBlock *pblock = &pblocktemplate->block;
         {
             LOCK(cs_main);
-            IncrementExtraNonce(pblock, chainman.ActiveChain().Tip(), nExtraNonce);
+            IncrementExtraNonce(*pblock, *chainman.ActiveChain().Tip(), nExtraNonce);
         }
 
         std::vector<unsigned char> proof;
@@ -259,7 +259,7 @@ UniValue getnewblock(const JSONRPCRequest& request)
         // IncrementExtraNonce sets coinbase flags and builds merkle tree
         LOCK(cs_main);
         unsigned int nExtraNonce = 0;
-        IncrementExtraNonce(&pblocktemplate->block, chainman.ActiveChain().Tip(), nExtraNonce);
+        IncrementExtraNonce(pblocktemplate->block, *chainman.ActiveChain().Tip(), nExtraNonce);
     }
 
     CDataStream ssBlock(SER_NETWORK, PROTOCOL_VERSION);
@@ -547,7 +547,7 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
     assert(pindexPrev);
     CBlock* pblock = &pblocktemplate->block; // pointer for convenience
     // Update nTime
-    UpdateTime(pblock, pindexPrev);
+    UpdateTime(*pblock, *pindexPrev);
 
     UniValue aCaps(UniValue::VARR); aCaps.push_back("proposal");
 

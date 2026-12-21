@@ -357,7 +357,7 @@ public:
         return tx;
     }
 
-    std::vector<uint256> generateBlocks(std::shared_ptr<CReserveScript> coinbase_script, int num_blocks, const CKey& privkey) override
+    std::vector<uint256> generateBlocks(const std::shared_ptr<CReserveScript>& coinbase_script, int num_blocks, const CKey& privkey) override
     {
         assert(m_node.policy);
         const UniValue hashes{::generateBlocks(Chainman(), *m_node.policy, coinbase_script, num_blocks, /*keepScript=*/true, privkey)};
@@ -387,7 +387,7 @@ private:
     //! never waits on the read; a block without data reads as null.
     void FillBlockData(const CBlockIndex* index, const FoundBlock& block) LOCKS_EXCLUDED(cs_main)
     {
-        if (index && block.m_data && !Chainman().ReadBlock(*block.m_data, index)) block.m_data->SetNull();
+        if (index && block.m_data && !Chainman().ReadBlock(*block.m_data, *index)) block.m_data->SetNull();
     }
 
     NodeContext& m_node;
