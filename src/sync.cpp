@@ -17,8 +17,7 @@
 #ifdef DEBUG_LOCKCONTENTION
 void PrintLockContention(const char* pszName, const char* pszFile, int nLine)
 {
-    LogInfo("LOCKCONTENTION: %s\n", pszName);
-    LogInfo("Locker: %s:%d\n", pszFile, nLine);
+    LogInfo("LOCKCONTENTION: %s waited for at %s:%d\n", pszName, pszFile, nLine);
 }
 #else
 // Provide stub implementation when DEBUG_LOCKCONTENTION is not enabled
