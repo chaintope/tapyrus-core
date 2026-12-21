@@ -45,7 +45,7 @@ static std::shared_ptr<CBlock> PrepareBlock(ChainstateManager& chainman, const C
     std::shared_ptr<CBlock> block;
     {
         // Held across both, so the template builds on the tip the options read.
-        LOCK(cs_main);
+        LOCK2(cs_main, chainman.ActiveChainstate().m_cs_utxo);
         block = std::make_shared<CBlock>(BlockAssembler(chainman, *g_policy_settings).CreateNewBlock(coinbase_scriptPubKey)->block);
     }
 

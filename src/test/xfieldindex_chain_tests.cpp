@@ -47,7 +47,7 @@ struct KeyChangeSetup : public TestChainSetup {
     {
         std::unique_ptr<CBlockTemplate> blockTemplate;
         {
-            LOCK(cs_main);
+            LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
             blockTemplate = BlockAssembler(*m_node.chainman, *m_node.policy).CreateNewBlock(CScript() << OP_TRUE);
         }
         CBlock block = blockTemplate->block;

@@ -1096,7 +1096,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& pbl
 bool Chainstate::TestBlockValidity(CValidationState& state, const CBlock& block, bool fCheckPOW, bool fCheckMerkleRoot)
 {
     AssertLockHeld(cs_main);
-    LOCK(m_cs_utxo);
+    AssertLockHeld(m_cs_utxo);
     CBlockIndex* const pindexPrev{m_chain.Tip()};
     assert(pindexPrev);
     CCoinsViewCache viewNew(&CoinsTip());

@@ -79,7 +79,7 @@ LockData& GetLockData() {
 
 static thread_local LockStack g_lockstack;
 
-static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch, const LockStack& s1, const LockStack& s2)
+static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch, const LockStack& s1, const LockStack& s2, const CLockLocation& locklocation)
 {
     LogError("POTENTIAL DEADLOCK DETECTED\n");
     LogError("Previous lock order was:\n");
@@ -97,7 +97,7 @@ static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch,
         LogError("%s %s\n", prefix, i.second.ToString());
     }
     if (g_debug_lockorder_abort) {
-        fprintf(stderr, "Assertion failed: detected inconsistent lock order at %s:%i, details in debug log.\n", __FILE__, __LINE__);
+        fprintf(stderr, "Assertion failed: detected inconsistent lock order when taking %s, details in debug log.\n", locklocation.ToString().c_str());
         abort();
     }
     throw std::logic_error("potential deadlock detected");
@@ -147,7 +147,7 @@ static void push_lock(void* c, const CLockLocation& locklocation, bool fRecursiv
         if (lockdata.lockorders.count(p2)) {
             // The lock is not taken, so the thread's stack must not keep it when the report throws.
             g_lockstack.pop_back();
-            potential_deadlock_detected(p1, lockdata.lockorders[p2], lockdata.lockorders[p1]);
+            potential_deadlock_detected(p1, lockdata.lockorders[p2], lockdata.lockorders[p1], locklocation);
         }
     }
 }

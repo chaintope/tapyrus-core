@@ -171,7 +171,7 @@ public:
     //! Runs the mempool's consistency check, if enabled, against the coins tip and the next height.
     void CheckMempool() EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     //! Checks block is completely valid from start to finish, built on the active tip.
-    bool TestBlockValidity(CValidationState& state, const CBlock& block, bool fCheckPOW = true, bool fCheckMerkleRoot = true) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
+    bool TestBlockValidity(CValidationState& state, const CBlock& block, bool fCheckPOW = true, bool fCheckMerkleRoot = true) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
 
     /** Loads mempool.dat into this chainstate's mempool. */
     bool LoadMempool();

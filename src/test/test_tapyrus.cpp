@@ -315,7 +315,7 @@ TestChainSetup::CreateAndProcessBlock(const std::vector<CMutableTransaction>& tx
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     {
         // Held across both, so the template builds on the tip the options read.
-        LOCK(cs_main);
+        LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
         pblocktemplate = BlockAssembler(*m_node.chainman, *m_node.policy).CreateNewBlock(scriptPubKey);
     }
     CBlock& block = pblocktemplate->block;

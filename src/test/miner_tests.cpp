@@ -38,15 +38,17 @@ namespace miner_tests {
 struct MinerTestingSetup : public TestingSetup {
     explicit MinerTestingSetup(const ChainstateArgs& chainstate_args = {}) : TestingSetup(TAPYRUS_MODES::PROD, chainstate_args) {}
     BlockAssembler AssemblerForTest();
+    //! A block template for a test that holds no lock; the tests that hold the mempool lock take cs_main and the coins lock first and call CreateNewBlock themselves.
+    std::unique_ptr<CBlockTemplate> NewBlockForTest(const CScript& script, int required_age_in_secs = 0);
     //! Options read from the active tip, with -blockmaxsize set to max_size.
     BlockAssembler::Options OptionsWithMaxSize(const std::string& max_size);
     //! An index entry at nHeight whose parent is the active tip.
     CBlockIndex CreateBlockIndex(int nHeight);
-    bool TestSequenceLocks(const CTransaction &tx, int flags) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool TestSequenceLocks(const CTransaction &tx, int flags) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
     void CreateBlocks(const CChainParams &chainparams,
                       std::unique_ptr<CBlockTemplate> &pblocktemplate, int &baseheight,
                       std::vector<CTransactionRef> &txFirst);
-    void TestPackageSelection(const CChainParams& chainparams, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(m_node.mempool->cs);
+    void TestPackageSelection(const CChainParams& chainparams, const std::vector<CTransactionRef>& txFirst) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo, m_node.mempool->cs);
 };
 
 /** Mines with checkpoints off, so the test's blocks need not pass the network's checkpoints. */
@@ -76,6 +78,12 @@ BlockAssembler MinerTestingSetup::AssemblerForTest() {
     args.ForceSetArg("-blockmaxsize", std::to_string(m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize()));
     const PolicySettings policy(args);
     return BlockAssembler(*m_node.chainman, policy);
+}
+
+std::unique_ptr<CBlockTemplate> MinerTestingSetup::NewBlockForTest(const CScript& script, int required_age_in_secs)
+{
+    LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
+    return AssemblerForTest().CreateNewBlock(script, required_age_in_secs);
 }
 
 BlockAssembler::Options MinerTestingSetup::OptionsWithMaxSize(const std::string& max_size)
@@ -134,7 +142,6 @@ CBlockIndex MinerTestingSetup::CreateBlockIndex(int nHeight)
 bool MinerTestingSetup::TestSequenceLocks(const CTransaction &tx, int flags)
 {
     CTxMemPool& mempool = *m_node.mempool;
-    LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
     LOCK(mempool.cs);
     CCoinsViewCache& coins_tip = m_node.chainman->ActiveChainstate().CoinsTip();
     CCoinsViewMemPool viewMemPool(&coins_tip, mempool);
@@ -150,7 +157,7 @@ void MinerTestingSetup::CreateBlocks(const CChainParams &chainparams,
                                      std::vector<CTransactionRef> &txFirst)
 {
     // Simple block creation, nothing special yet:
-    pblocktemplate = AssemblerForTest().CreateNewBlock(scriptPubKey);
+    pblocktemplate = NewBlockForTest(scriptPubKey);
     BOOST_CHECK(pblocktemplate != nullptr);
     // We can't make transactions until we have inputs
     // Therefore, load 100 blocks :)
@@ -191,7 +198,7 @@ void MinerTestingSetup::CreateBlocks(const CChainParams &chainparams,
         pblock->hashPrevBlock = pblock->GetHash();
     }
 
-    LOCK(cs_main);
+    LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
     LOCK(m_node.mempool->cs);
 
     // Just to make sure we can still make simple blocks
@@ -330,7 +337,7 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     std::vector<CTransactionRef> txFirst;
     CreateBlocks(Params(), pblocktemplate, baseheight, txFirst);
 
-    LOCK(cs_main);
+    LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
     LOCK(m_node.mempool->cs);
 
     CMutableTransaction tx;
@@ -463,7 +470,6 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     while (m_node.chainman->ActiveChain().Tip()->nHeight < 209999) {
         CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
         CBlockIndex* next = InsertBlockIndexForTest(m_node.chainman->BlockIndex(), InsecureRand256());
-        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
         next->pprev = prev;
         next->nHeight = prev->nHeight + 1;
@@ -478,7 +484,6 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     while (m_node.chainman->ActiveChain().Tip()->nHeight < 210000) {
         CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
         CBlockIndex* next = InsertBlockIndexForTest(m_node.chainman->BlockIndex(), InsecureRand256());
-        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
         next->pprev = prev;
         next->nHeight = prev->nHeight + 1;
@@ -512,7 +517,6 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_validity, NoCheckpointsMinerTestingSetup)
     while (m_node.chainman->ActiveChain().Tip()->nHeight > nHeight) {
         CBlockIndex* del = m_node.chainman->ActiveChain().Tip();
         m_node.chainman->ActiveChain().SetTip(del->pprev);
-        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(del->pprev->GetBlockHash());
         EraseBlockIndexForTest(m_node.chainman->BlockIndex(), del->GetBlockHash());
     }
@@ -651,7 +655,7 @@ BOOST_FIXTURE_TEST_CASE(CreateNewBlock_required_age_in_secs, NoCheckpointsMinerT
         hashPastTimeTx = tx.GetHashMalFix();
         m_node.mempool->addUnchecked(entry.Fee(1000).Time(GetTime() - 60).SpendsCoinbase(true).FromTx(tx));
     }
-    pblocktemplate = AssemblerForTest().CreateNewBlock(scriptPubKey, 60);
+    pblocktemplate = NewBlockForTest(scriptPubKey, 60);
     BOOST_CHECK(pblocktemplate != nullptr);
     BOOST_CHECK(pblocktemplate->block.vtx.size() == 2); // index 0 is coinbase tx.
     BOOST_CHECK(pblocktemplate->block.vtx[1]->GetHashMalFix() == hashPastTimeTx);
@@ -699,7 +703,10 @@ BOOST_FIXTURE_TEST_CASE(a_template_is_refused_once_the_tip_has_moved, NoCheckpoi
         tip = m_node.chainman->ActiveChain().Tip();
         BOOST_REQUIRE(m_node.chainman->ActiveChainstate().InvalidateBlock(state, tip));
     }
-    BOOST_CHECK_THROW(BlockAssembler(*m_node.chainman, options).CreateNewBlock(scriptPubKey), std::runtime_error);
+    {
+        LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
+        BOOST_CHECK_THROW(BlockAssembler(*m_node.chainman, options).CreateNewBlock(scriptPubKey), std::runtime_error);
+    }
 
     {
         LOCK(cs_main);
@@ -707,6 +714,7 @@ BOOST_FIXTURE_TEST_CASE(a_template_is_refused_once_the_tip_has_moved, NoCheckpoi
     }
     BOOST_REQUIRE(m_node.chainman->ActiveChainstate().ActivateBestChain(state, nullptr));
     // Back on the tip the options were read from, the template is built.
+    LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
     BOOST_CHECK(BlockAssembler(*m_node.chainman, options).CreateNewBlock(scriptPubKey) != nullptr);
 }
 
