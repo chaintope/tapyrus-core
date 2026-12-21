@@ -44,9 +44,17 @@ protected:
     ChainNotifications& m_notifications;
 
 private:
-    /// The active chain's block after pindex_prev, or after its fork point if
-    /// pindex_prev left the chain; the genesis block when pindex_prev is null.
-    const CBlockIndex* NextSyncBlock(const CBlockIndex* pindex_prev) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    /// The block after pindex_prev on the chain ending in tip, or after their
+    /// fork point if pindex_prev is not on it; the genesis block when
+    /// pindex_prev is null, nullptr when there is none. Reads ancestors only,
+    /// so it needs no lock.
+    static const CBlockIndex* NextSyncBlock(const CBlockIndex* pindex_prev, const CBlockIndex* tip);
+
+    /// Orders the sync thread's hand-over to BlockConnected against
+    /// BlockConnected itself: the thread sets m_synced only if its best block
+    /// is still the chain tip, and BlockConnected reads m_synced and writes its
+    /// block under it, so a block is indexed once, by one of them.
+    Mutex m_cs_index;
 
     /// Whether the index is in sync with the main chain. The flag is flipped
     /// from false to true once, after which point this starts processing
@@ -66,8 +74,8 @@ private:
     /// over and the sync thread exits.
     void ThreadSync();
 
-    /// Write the current chain block locator to the DB.
-    bool WriteBestBlock(const CBlockIndex* block_index);
+    /// Write the block locator of block_index to the DB.
+    bool WriteBestBlock(const CBlockIndex& block_index);
 
 protected:
     BaseIndex(ChainstateManager& chainman, ChainNotifications& notifications) : m_chainman(chainman), m_notifications(notifications) {}

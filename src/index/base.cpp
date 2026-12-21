@@ -9,6 +9,7 @@
 #include <blockfilemanager.h>
 #include <chainnotifications.h>
 #include <chainstatemanager.h>
+#include <chain.h>
 
 constexpr char DB_BEST_BLOCK = 'B';
 
@@ -52,20 +53,17 @@ bool BaseIndex::Init()
     return true;
 }
 
-const CBlockIndex* BaseIndex::NextSyncBlock(const CBlockIndex* pindex_prev) const
+const CBlockIndex* BaseIndex::NextSyncBlock(const CBlockIndex* pindex_prev, const CBlockIndex* tip)
 {
-    AssertLockHeld(cs_main);
+    if (!tip) {
+        return nullptr;
+    }
 
     if (!pindex_prev) {
-        return m_chainman.ActiveChain().Genesis();
+        return tip->GetAncestor(0);
     }
 
-    const CBlockIndex* pindex = m_chainman.ActiveChain().Next(pindex_prev);
-    if (pindex) {
-        return pindex;
-    }
-
-    return m_chainman.ActiveChain().Next(m_chainman.ActiveChain().FindFork(pindex_prev));
+    return tip->GetAncestor(LastCommonAncestor(pindex_prev, tip)->nHeight + 1);
 }
 
 void BaseIndex::ThreadSync()
@@ -77,15 +75,15 @@ void BaseIndex::ThreadSync()
         int64_t last_locator_write_time = 0;
         while (true) {
             if (m_interrupt) {
-                WriteBestBlock(pindex);
+                if (pindex) WriteBestBlock(*pindex);
                 return;
             }
 
             {
-                LOCK(cs_main);
-                const CBlockIndex* pindex_next = NextSyncBlock(pindex);
+                LOCK(m_cs_index);
+                const CBlockIndex* pindex_next = NextSyncBlock(pindex, m_chainman.ActiveChain().Tip());
                 if (!pindex_next) {
-                    WriteBestBlock(pindex);
+                    if (pindex) WriteBestBlock(*pindex);
                     m_best_block_index = pindex;
                     m_synced = true;
                     break;
@@ -101,7 +99,7 @@ void BaseIndex::ThreadSync()
             }
 
             if (last_locator_write_time + SYNC_LOCATOR_WRITE_INTERVAL < current_time) {
-                WriteBestBlock(pindex);
+                WriteBestBlock(*pindex);
                 last_locator_write_time = current_time;
             }
 
@@ -124,10 +122,9 @@ void BaseIndex::ThreadSync()
     }
 }
 
-bool BaseIndex::WriteBestBlock(const CBlockIndex* block_index)
+bool BaseIndex::WriteBestBlock(const CBlockIndex& block_index)
 {
-    LOCK(cs_main);
-    if (!GetDB().WriteBestBlock(m_chainman.ActiveChain().GetLocator(block_index))) {
+    if (!GetDB().WriteBestBlock(CChain::LocatorFor(&block_index))) {
         return error("%s: Failed to write locator to disk", __func__);
     }
     return true;
@@ -136,6 +133,7 @@ bool BaseIndex::WriteBestBlock(const CBlockIndex* block_index)
 void BaseIndex::BlockConnected(const std::shared_ptr<const CBlock>& block, const CBlockIndex* pindex,
                                const std::vector<CTransactionRef>& txn_conflicted)
 {
+    LOCK(m_cs_index);
     if (!m_synced) {
         return;
     }
@@ -214,7 +212,6 @@ bool BaseIndex::BlockUntilSyncedToCurrentChain()
     {
         // Skip the queue-draining stuff if we know we're caught up with
         // the active tip.
-        LOCK(cs_main);
         const CBlockIndex* chain_tip = m_chainman.ActiveChain().Tip();
         const CBlockIndex* best_block_index = m_best_block_index.load();
         if (best_block_index->GetAncestor(chain_tip->nHeight) == chain_tip) {
