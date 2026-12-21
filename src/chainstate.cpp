@@ -70,14 +70,14 @@ void Chainstate::CheckForkWarningConditions()
     {
         if (pindexBestForkTip && pindexBestForkBase)
         {
-            LogWarning("%s: Warning: Large valid fork found\n  forking the chain at height %d (%s)\n  lasting to height %d (%s).\nChain state database corruption likely.\n", __func__,
+            LogWarning("%s: Large valid fork found, forking the chain at height %d (%s), lasting to height %d (%s). Chain state database corruption likely.\n", __func__,
                    pindexBestForkBase->nHeight, pindexBestForkBase->phashBlock->ToString(),
                    pindexBestForkTip->nHeight, pindexBestForkTip->phashBlock->ToString());
             notifications.ReportLargeWorkFork(pindexBestForkBase->GetBlockHash());
         }
         else
         {
-            LogWarning("%s: Warning: Found invalid chain at least ~6 blocks longer than our best chain.\nChain state database corruption likely.\n", __func__);
+            LogWarning("%s: Found invalid chain at least ~6 blocks longer than our best chain. Chain state database corruption likely.\n", __func__);
             notifications.ReportInvalidChainAhead();
         }
     }

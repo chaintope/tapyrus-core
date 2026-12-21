@@ -794,7 +794,7 @@ bool WalletBatch::RecoverKeysOnlyFilter(void *callbackData, CDataStream ssKey, C
         return false;
     if (!fReadOK)
     {
-        LogWarning("WARNING: WalletBatch::Recover skipping %s: %s\n", strType, strErr);
+        LogWarning("WalletBatch::Recover skipping %s: %s\n", strType, strErr);
         return false;
     }
 

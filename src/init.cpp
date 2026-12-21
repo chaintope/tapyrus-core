@@ -130,7 +130,7 @@ void WalletManagerInterface::RegisterOptions(ArgsManager& args)
     // Since LogInfo may itself allocate memory, set the handler directly
     // to terminate first.
     std::set_new_handler(std::terminate);
-    LogError("Error: Out of memory. Terminating.\n");
+    LogError("Out of memory. Terminating.\n");
 
     // The log was successful, terminate now.
     std::terminate();
@@ -462,7 +462,7 @@ static bool OpenDebugLog(const NodeArgsManager& args)
     // Warn about relative -datadir path.
     const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
     if (!startup.relative_data_dir.empty()) {
-        LogWarning("Warning: relative datadir option '%s' specified, which will be interpreted relative to the "
+        LogWarning("Relative datadir option '%s' specified, which will be interpreted relative to the "
                    "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
                    "from a different location, it will be unable to locate the current data files. There could "
                    "also be data loss if tapyrus is started while in a temporary directory.\n",

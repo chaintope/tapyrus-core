@@ -111,7 +111,7 @@ void NotificationHub::ReportClockOutOfSync(std::chrono::minutes threshold)
         "take some time. You can inspect the `timeoffset` field of the `getpeerinfo` and `getnetworkinfo` "
         "RPC methods to get more info."
     ), threshold.count())};
-    LogWarning("Warning: %s\n", message);
+    LogWarning("%s\n", message);
     Store(WarningId::CLOCK_OUT_OF_SYNC, message);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportClockOutOfSync(threshold);
 }

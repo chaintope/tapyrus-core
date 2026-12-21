@@ -2758,13 +2758,13 @@ bool PeerManager::MaybeDiscourageAndDisconnect(CNode* pnode)
     if (state.m_should_discourage) {
         state.m_should_discourage = false;
         if (pnode->fWhitelisted)
-            LogWarning("Warning: not punishing whitelisted peer %s!\n", pnode->addr.ToString());
+            LogWarning("Not punishing whitelisted peer %s!\n", pnode->addr.ToString());
         else if (pnode->m_manual_connection)
-            LogWarning("Warning: not punishing manually-connected peer %s!\n", pnode->addr.ToString());
+            LogWarning("Not punishing manually-connected peer %s!\n", pnode->addr.ToString());
         else {
             pnode->fDisconnect = true;
             if (pnode->addr.IsLocal())
-                LogWarning("Warning: disconnecting but not discouraging local peer %s!\n", pnode->addr.ToString());
+                LogWarning("Disconnecting but not discouraging local peer %s!\n", pnode->addr.ToString());
             else
             {
                 LogInfo("Disconnecting and discouraging peer %s!\n", pnode->addr.ToString());

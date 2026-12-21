@@ -204,7 +204,6 @@ static bool AppInit(int argc, char* argv[])
         // Phase 5. Joined first: the init thread may still be building components.
         if (init_thread.joinable()) init_thread.join();
         RenameThread("tapyrusd-shutoff");
-        ThreadLifetimeLog lifetime_log("shutoff");
         Interrupt(node);
         Shutdown(node);
         // A node stopped by a fatal error exits with a failure, so a service manager can tell.

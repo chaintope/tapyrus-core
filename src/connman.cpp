@@ -704,7 +704,7 @@ void CConnman::AcceptConnection(const ListenSocket& hListenSocket) {
 
     if (hSocket != INVALID_SOCKET) {
         if (!addr.SetSockAddr((const struct sockaddr*)&sockaddr)) {
-            LogWarning("Warning: Unknown socket family\n");
+            LogWarning("Unknown socket family\n");
         }
     }
 

@@ -19,7 +19,8 @@ const int64_t nStartupTime = GetTime();
 
 CTranslationInterface translationInterface;
 
-static std::string FormatException(const std::exception* pex, std::string_view thread_name)
+// The lines of the message end with line_end, so the log can have the whole message on one line.
+static std::string FormatException(const std::exception* pex, std::string_view thread_name, std::string_view line_end)
 {
 #ifdef WIN32
     char module[MAX_PATH] = "";
@@ -29,17 +30,16 @@ static std::string FormatException(const std::exception* pex, std::string_view t
 #endif
     if (pex)
         return strprintf(
-            "EXCEPTION: %s       \n%s       \n%s in %s       \n", typeid(*pex).name(), pex->what(), module, thread_name);
+            "EXCEPTION: %s%s%s%s%s in %s%s", typeid(*pex).name(), line_end, pex->what(), line_end, module, thread_name, line_end);
     else
         return strprintf(
-            "UNKNOWN EXCEPTION       \n%s in %s       \n", module, thread_name);
+            "UNKNOWN EXCEPTION%s%s in %s%s", line_end, module, thread_name, line_end);
 }
 
 void PrintExceptionContinue(const std::exception* pex, std::string_view thread_name)
 {
-    std::string message = FormatException(pex, thread_name);
-    LogInfo("\n\n************************\n%s\n", message);
-    fprintf(stderr, "\n\n************************\n%s\n", message.c_str());
+    LogError("%s\n", FormatException(pex, thread_name, "; "));
+    fprintf(stderr, "\n\n************************\n%s\n", FormatException(pex, thread_name, "       \n").c_str());
 }
 
 void runCommand(const std::string& strCommand)

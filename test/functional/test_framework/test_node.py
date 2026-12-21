@@ -392,8 +392,8 @@ class TestNode():
     def debug_log_path(self):
         return os.path.join(self.datadir, NetworkDirName(self.networkid), 'debug.log')
 
-    def debug_log_size(self, **kwargs):
-        with open(self.debug_log_path, **kwargs) as dl:
+    def debug_log_size(self):
+        with open(self.debug_log_path, encoding="utf-8") as dl:
             dl.seek(0, 2)
             return dl.tell()
 
@@ -405,7 +405,7 @@ class TestNode():
         assert_equal(type(unexpected_msgs), list)
 
         time_end = time.time() + timeout
-        prev_size = self.debug_log_size(encoding="utf-8")  # Must use same encoding that is used to read() below
+        prev_size = self.debug_log_size()  # Must use same encoding that is used to read() below
 
         yield
 

@@ -41,7 +41,7 @@ enum Network ParseNetwork(std::string net) {
     if (net == "ipv6") return NET_IPV6;
     if (net == "onion") return NET_ONION;
     if (net == "tor") {
-        LogWarning("Warning: net name 'tor' is deprecated and will be removed in the future. You should use 'onion' instead.\n");
+        LogWarning("Net name 'tor' is deprecated and will be removed in the future. You should use 'onion' instead.\n");
         return NET_ONION;
     }
     return NET_UNROUTABLE;
@@ -405,7 +405,7 @@ static bool Socks5(const std::string& strDest, int port, const ProxyCredentials 
         return false;
     }
     if (pchRet2[2] != 0x00) { // Reserved field must be 0
-        return error("Error: malformed proxy response");
+        return error("Malformed proxy response");
     }
     uint8_t pchRet3[256];
     switch (pchRet2[3])
@@ -422,7 +422,7 @@ static bool Socks5(const std::string& strDest, int port, const ProxyCredentials 
             recvr = InterruptibleRecv(pchRet3, nRecv, SOCKS5_RECV_TIMEOUT, hSocket);
             break;
         }
-        default: return error("Error: malformed proxy response");
+        default: return error("Malformed proxy response");
     }
     if (recvr != IntrRecvError::OK) {
         return error("Error reading from proxy");

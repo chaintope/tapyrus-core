@@ -87,7 +87,7 @@ bool BlockImporter::Import()
             if (Interrupted()) return false;
             RenameOver(m_options.bootstrap_file, m_options.bootstrap_old_file);
         } else {
-            LogWarning("Warning: Could not open bootstrap file %s\n", m_options.bootstrap_file.string());
+            LogWarning("Could not open bootstrap file %s\n", m_options.bootstrap_file.string());
         }
     }
 
@@ -99,7 +99,7 @@ bool BlockImporter::Import()
             m_chainman.LoadExternalBlockFile(file);
             if (Interrupted()) return false;
         } else {
-            LogWarning("Warning: Could not open blocks file %s\n", path.string());
+            LogWarning("Could not open blocks file %s\n", path.string());
         }
     }
 
