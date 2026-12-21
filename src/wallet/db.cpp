@@ -500,8 +500,14 @@ BerkeleyBatch::BerkeleyBatch(BerkeleyDatabase& database, const char* pszMode, bo
             // be implemented, so no equality checks are needed at all. (Newer
             // versions of BDB have an set_lk_exclusive method for this
             // purpose, but the older version we use does not.)
-            for (auto& env : g_dbenvs) {
-                CheckUniqueFileid(env.second, strFilename, *pdb_temp);
+            //
+            // A mock database has no data file to clash with, and Db::open
+            // frees the mpool file handle that get_mpf() hands out for it, so
+            // asking that handle for its fileid reads freed memory.
+            if (!fMockDb) {
+                for (auto& env : g_dbenvs) {
+                    CheckUniqueFileid(env.second, strFilename, *pdb_temp);
+                }
             }
 
             pdb = pdb_temp.release();

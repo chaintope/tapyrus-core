@@ -17,6 +17,7 @@
 #include <script/transactionsignatureserializer.h>
 #include <test/test_tapyrus.h>
 #include <txmempool.h>
+#include <utiltime.h>
 #include <validation.h>
 
 #include <univalue.h>
@@ -239,7 +240,10 @@ BOOST_AUTO_TEST_CASE(the_progress_size_and_key_come_from_the_chain)
 {
     const uint256 tip = Tip()->GetBlockHash();
     const double progress{m_chain->guessVerificationProgress(tip)};
-    BOOST_CHECK(progress > 0.0 && progress <= 1.0);
+    const CBlockIndex* tip_index{Tip()};
+    BOOST_CHECK_MESSAGE(progress > 0.0 && progress <= 1.0,
+        "progress " << progress << " at height " << tip_index->nHeight << ", nChainTx " << tip_index->nChainTx
+        << ", nTx " << tip_index->nTx << ", block time " << tip_index->GetBlockTime() << ", now " << GetTime());
     BOOST_CHECK(!m_chain->havePruned());
     BOOST_CHECK(!m_chain->isPruneMode());
     BOOST_CHECK_EQUAL(m_chain->getMaxBlockSize(), m_node.chainman->XFieldIndex().GetCurrentMaxBlockSize());
