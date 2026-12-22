@@ -54,7 +54,7 @@ struct LocalServiceInfo {
     int nPort;
 };
 
-extern Mutex cs_mapLocalHost;
+extern GlobalMutex cs_mapLocalHost;
 extern std::map<CNetAddr, LocalServiceInfo> mapLocalHost;
 
 #endif // TAPYRUS_LOCALADDRESS_H
