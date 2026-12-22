@@ -57,6 +57,8 @@ void AssertLockHeldInternal(const char* pszName, const char* pszFile, int nLine,
 template <typename MutexType>
 void AssertLockNotHeldInternal(const char* pszName, const char* pszFile, int nLine, MutexType* cs) LOCKS_EXCLUDED(cs);
 void DeleteLock(void* cs);
+/** Whether the calling thread holds no lock the lock order checking knows of */
+bool LockStackEmpty();
 
 /**
  * Call abort() if a potential lock order deadlock bug is detected, instead of
@@ -73,6 +75,7 @@ void inline AssertLockHeldInternal(const char* pszName, const char* pszFile, int
 template <typename MutexType>
 void inline AssertLockNotHeldInternal(const char* pszName, const char* pszFile, int nLine, MutexType* cs) LOCKS_EXCLUDED(cs) {}
 void inline DeleteLock(void* cs) {}
+bool inline LockStackEmpty() { return true; }
 #endif
 #define AssertLockHeld(cs) AssertLockHeldInternal(#cs, __FILE__, __LINE__, &cs)
 #define AssertLockNotHeld(cs) AssertLockNotHeldInternal(#cs, __FILE__, __LINE__, &cs)

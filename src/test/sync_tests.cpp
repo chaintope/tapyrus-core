@@ -21,6 +21,7 @@ void TestPotentialDeadLockDetected(MutexType& mutex1, MutexType& mutex2)
     {
         LOCK2(mutex1, mutex2);
     }
+    BOOST_CHECK(LockStackEmpty());
     bool error_thrown = false;
     try {
         LOCK2(mutex2, mutex1);
@@ -28,6 +29,7 @@ void TestPotentialDeadLockDetected(MutexType& mutex1, MutexType& mutex2)
         BOOST_CHECK_EQUAL(e.what(), "potential deadlock detected");
         error_thrown = true;
     }
+    BOOST_CHECK(LockStackEmpty());
 #ifdef DEBUG_LOCKORDER
     BOOST_CHECK(error_thrown);
 #else

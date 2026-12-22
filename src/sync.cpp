@@ -203,6 +203,11 @@ void DeleteLock(void* cs)
     }
 }
 
+bool LockStackEmpty()
+{
+    return g_lockstack.empty();
+}
+
 bool g_debug_lockorder_abort = true;
 
 #endif /* DEBUG_LOCKORDER */
