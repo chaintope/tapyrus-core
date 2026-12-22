@@ -122,8 +122,11 @@ static void push_lock(void* c, const CLockLocation& locklocation)
 
         std::pair<void*, void*> p2 = std::make_pair(c, i.first);
         lockdata.invlockorders.insert(p2);
-        if (lockdata.lockorders.count(p2))
+        if (lockdata.lockorders.count(p2)) {
+            // The lock is not taken, so the thread's stack must not keep it when the report throws.
+            g_lockstack.pop_back();
             potential_deadlock_detected(p1, lockdata.lockorders[p2], lockdata.lockorders[p1]);
+        }
     }
 }
 
