@@ -137,6 +137,7 @@ add_executable(test_tapyrus
         sigopcount_tests.cpp
         skiplist_tests.cpp
         streams_tests.cpp
+        sync_tests.cpp
         test_tapyrus_main.cpp
         timeoffsets_tests.cpp
         torcontrol_tests.cpp
