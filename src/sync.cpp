@@ -104,7 +104,7 @@ static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch,
     throw std::logic_error("potential deadlock detected");
 }
 
-static void push_lock(void* c, const CLockLocation& locklocation)
+static void push_lock(void* c, const CLockLocation& locklocation, bool fRecursive)
 {
     LockData& lockdata = GetLockData();
     std::lock_guard<std::mutex> lock(lockdata.dd_mutex);
@@ -135,9 +135,9 @@ static void pop_lock()
     g_lockstack.pop_back();
 }
 
-void EnterCritical(const char* pszName, const char* pszFile, int nLine, void* cs, bool fTry)
+void EnterCriticalInternal(const char* pszName, const char* pszFile, int nLine, void* cs, bool fRecursive, bool fTry)
 {
-    push_lock(cs, CLockLocation(pszName, pszFile, nLine, fTry));
+    push_lock(cs, CLockLocation(pszName, pszFile, nLine, fTry), fRecursive);
 }
 
 void LeaveCritical()
