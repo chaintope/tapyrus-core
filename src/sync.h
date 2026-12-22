@@ -6,8 +6,10 @@
 #ifndef BITCOIN_SYNC_H
 #define BITCOIN_SYNC_H
 
+#include <lockwaitmonitor.h>
 #include <threadsafety.h>
 
+#include <chrono>
 #include <condition_variable>
 #include <shared_mutex>
 #include <thread>
@@ -87,7 +89,7 @@ bool inline LockStackEmpty() { return true; }
  * checking to a subset of the mutex API.
  */
 template <typename PARENT>
-class LOCKABLE AnnotatedMixin : public PARENT
+class LOCKABLE AnnotatedMixin : public PARENT, public LockWaitTag
 {
 public:
     ~AnnotatedMixin() {
@@ -189,6 +191,48 @@ public:
 void PrintLockContention(const char* pszName, const char* pszFile, int nLine);
 #endif
 
+#ifdef DEBUG_LOCKWAIT
+/** The tag of the mutex a deferred lock is for, or null for a mutex that carries none. */
+template <typename MutexType, typename LockType>
+LockWaitTag* TagOf(LockType& lock)
+{
+    if constexpr (std::is_base_of_v<LockWaitTag, MutexType>) {
+        // The lock may hold the mutex's std parent (Mutex's UniqueLock is a std::unique_lock<std::mutex>)
+        return static_cast<MutexType*>(lock.mutex());
+    } else {
+        return nullptr;
+    }
+}
+
+/**
+ * Locks a deferred unique or shared lock, timing the wait when it has to block.
+ * The mutex remembers the site, so a later waiter can name it.
+ */
+template <typename MutexType, typename LockType>
+void AcquireMeasured(LockType& lock, LockWaitKind kind, const char* name, const char* file, int line)
+{
+    LockWaitTag* tag = TagOf<MutexType>(lock);
+    const LockSite site{name, file, static_cast<int32_t>(line)};
+    if (lock.try_lock()) {
+        if (tag != nullptr) tag->Stamp(site);
+        return;
+    }
+    const LockSite holder = tag != nullptr ? tag->LastAcquirer() : LockSite{};
+    const auto start = std::chrono::steady_clock::now();
+    lock.lock();
+    const auto waited = std::chrono::steady_clock::now() - start;
+    LockWaitMonitor::Instance().Record(site, kind, holder, std::chrono::duration_cast<std::chrono::nanoseconds>(waited));
+    if (tag != nullptr) tag->Stamp(site);
+}
+
+template <typename MutexType, typename LockType>
+void StampAcquired(LockType& lock, const char* name, const char* file, int line)
+{
+    LockWaitTag* tag = TagOf<MutexType>(lock);
+    if (tag != nullptr && lock.owns_lock()) tag->Stamp(LockSite{name, file, static_cast<int32_t>(line)});
+}
+#endif
+
 /** The lock type of a mutex: its own UniqueLock, or std::unique_lock for a mutex that is not wrapped. */
 template <typename MutexType, typename = void>
 struct MutexUniqueLock {
@@ -207,13 +251,15 @@ private:
     void Enter(const char* pszName, const char* pszFile, int nLine)
     {
         EnterCritical(pszName, pszFile, nLine, Base::mutex());
-#ifdef DEBUG_LOCKCONTENTION
+#if defined(DEBUG_LOCKWAIT)
+        AcquireMeasured<MutexType>(static_cast<Base&>(*this), LockWaitKind::EXCLUSIVE, pszName, pszFile, nLine);
+#elif defined(DEBUG_LOCKCONTENTION)
         if (!Base::try_lock()) {
             PrintLockContention(pszName, pszFile, nLine);
-#endif
             Base::lock();
-#ifdef DEBUG_LOCKCONTENTION
         }
+#else
+        Base::lock();
 #endif
     }
 
@@ -222,6 +268,9 @@ private:
         EnterCritical(pszName, pszFile, nLine, Base::mutex(), true);
         if (!Base::try_lock())
             LeaveCritical();
+#ifdef DEBUG_LOCKWAIT
+        StampAcquired<MutexType>(static_cast<Base&>(*this), pszName, pszFile, nLine);
+#endif
         return Base::owns_lock();
     }
 
@@ -270,7 +319,11 @@ private:
     void Enter(const char* pszName, const char* pszFile, int nLine)
     {
         EnterCritical(pszName, pszFile, nLine, Base::mutex());
+#ifdef DEBUG_LOCKWAIT
+        AcquireMeasured<MutexType>(static_cast<Base&>(*this), LockWaitKind::SHARED, pszName, pszFile, nLine);
+#else
         Base::lock();
+#endif
     }
 
     bool TryEnter(const char* pszName, const char* pszFile, int nLine)
@@ -278,6 +331,9 @@ private:
         EnterCritical(pszName, pszFile, nLine, Base::mutex(), true);
         if (!Base::try_lock())
             LeaveCritical();
+#ifdef DEBUG_LOCKWAIT
+        StampAcquired<MutexType>(static_cast<Base&>(*this), pszName, pszFile, nLine);
+#endif
         return Base::owns_lock();
     }
 
