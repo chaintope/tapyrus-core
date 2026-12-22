@@ -67,6 +67,30 @@ void TestDoubleLock(bool should_throw)
 
     g_debug_lockorder_abort = prev;
 }
+
+/** Makes a lock order error throw instead of abort while it lives */
+class ThrowOnLockOrderError
+{
+public:
+    ThrowOnLockOrderError() : m_previous(g_debug_lockorder_abort) { g_debug_lockorder_abort = false; }
+    ~ThrowOnLockOrderError() { g_debug_lockorder_abort = m_previous; }
+    ThrowOnLockOrderError(const ThrowOnLockOrderError&) = delete;
+    ThrowOnLockOrderError& operator=(const ThrowOnLockOrderError&) = delete;
+
+private:
+    const bool m_previous;
+};
+
+bool IsDoubleLock(const std::logic_error& e)
+{
+    return std::string(e.what()) == "double lock detected";
+}
+
+// Each takes a lock for the caller's scope, which may already hold the mutex; the caller does not know that.
+void TakeReadLock(SharedMutex& m) { READ_LOCK(m); }
+void TakeWriteLock(SharedMutex& m) { LOCK(m); }
+void TakeWaitLock(Mutex& m) { WAIT_LOCK(m, lock); }
+void TakeTryLock(Mutex& m) { TRY_LOCK(m, lock); }
 #endif /* DEBUG_LOCKORDER */
 } // namespace
 
@@ -157,6 +181,64 @@ BOOST_AUTO_TEST_CASE(double_lock_mutex)
 BOOST_AUTO_TEST_CASE(double_lock_recursive_mutex)
 {
     TestDoubleLock<RecursiveMutex>(false /* should not throw */);
+}
+
+BOOST_AUTO_TEST_CASE(double_lock_global_mutex)
+{
+    TestDoubleLock<GlobalMutex>(true /* should throw */);
+}
+
+BOOST_AUTO_TEST_CASE(double_lock_shared_mutex)
+{
+    TestDoubleLock<SharedMutex>(true /* should throw */);
+}
+
+BOOST_AUTO_TEST_CASE(double_lock_shared_mutex_readers)
+{
+    ThrowOnLockOrderError throw_on_error;
+    SharedMutex shared;
+    {
+        // A second reader's lock on the same thread
+        READ_LOCK(shared);
+        BOOST_CHECK_EXCEPTION(TakeReadLock(shared), std::logic_error, IsDoubleLock);
+    }
+    BOOST_CHECK(LockStackEmpty());
+    {
+        // A writer's lock under the thread's own reader's lock
+        READ_LOCK(shared);
+        BOOST_CHECK_EXCEPTION(TakeWriteLock(shared), std::logic_error, IsDoubleLock);
+    }
+    BOOST_CHECK(LockStackEmpty());
+}
+
+BOOST_AUTO_TEST_CASE(double_lock_with_each_way_of_locking)
+{
+    ThrowOnLockOrderError throw_on_error;
+    Mutex mutex;
+    {
+        WAIT_LOCK(mutex, held);
+        BOOST_CHECK_EXCEPTION(TakeWaitLock(mutex), std::logic_error, IsDoubleLock);
+        BOOST_CHECK_EXCEPTION(TakeTryLock(mutex), std::logic_error, IsDoubleLock);
+    }
+    BOOST_CHECK(LockStackEmpty());
+}
+
+BOOST_AUTO_TEST_CASE(no_double_lock_for_other_orders)
+{
+    ThrowOnLockOrderError throw_on_error;
+    Mutex first;
+    Mutex second;
+    SharedMutex shared;
+    // The same mutex one after the other
+    BOOST_CHECK_NO_THROW({ LOCK(first); });
+    BOOST_CHECK_NO_THROW({ LOCK(first); });
+    // Different mutexes at once, in one fixed order
+    BOOST_CHECK_NO_THROW({ LOCK(first); LOCK(second); });
+    BOOST_CHECK_NO_THROW({ READ_LOCK(shared); LOCK(first); });
+    // Readers of a shared mutex one after the other
+    BOOST_CHECK_NO_THROW({ READ_LOCK(shared); });
+    BOOST_CHECK_NO_THROW({ READ_LOCK(shared); });
+    BOOST_CHECK(LockStackEmpty());
 }
 #endif /* DEBUG_LOCKORDER */
 
