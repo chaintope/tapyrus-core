@@ -104,6 +104,20 @@ static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch,
     throw std::logic_error("potential deadlock detected");
 }
 
+[[noreturn]] static void double_lock_detected(void* mutex, const LockStack& lock_stack)
+{
+    LogError("DOUBLE LOCK DETECTED\n");
+    LogError("Lock order:\n");
+    for (const std::pair<void*, CLockLocation>& i : lock_stack) {
+        LogError("%s %s\n", i.first == mutex ? " (*)" : "", i.second.ToString());
+    }
+    if (g_debug_lockorder_abort) {
+        fprintf(stderr, "Assertion failed: detected double lock at %s:%i, details in debug log.\n", __FILE__, __LINE__);
+        abort();
+    }
+    throw std::logic_error("double lock detected");
+}
+
 static void push_lock(void* c, const CLockLocation& locklocation, bool fRecursive)
 {
     LockData& lockdata = GetLockData();
@@ -111,9 +125,18 @@ static void push_lock(void* c, const CLockLocation& locklocation, bool fRecursiv
 
     g_lockstack.push_back(std::make_pair(c, locklocation));
 
-    for (const std::pair<void*, CLockLocation>& i : g_lockstack) {
-        if (i.first == c)
-            break;
+    // The entry just pushed is the last one; the loop looks at the locks the thread held before it.
+    for (uint64_t j = 0; j + 1 < g_lockstack.size(); ++j) {
+        const std::pair<void*, CLockLocation>& i = g_lockstack[j];
+        if (i.first == c) {
+            if (fRecursive) {
+                break;
+            }
+            // Locking the same non-recursive mutex twice from one thread is undefined behaviour.
+            const LockStack lock_stack_copy = g_lockstack;
+            g_lockstack.pop_back();
+            double_lock_detected(c, lock_stack_copy);
+        }
 
         std::pair<void*, void*> p1 = std::make_pair(i.first, c);
         if (lockdata.lockorders.count(p1))
