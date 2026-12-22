@@ -9,6 +9,7 @@
 #include <threadsafety.h>
 
 #include <condition_variable>
+#include <shared_mutex>
 #include <thread>
 #include <type_traits>
 #include <mutex>
@@ -139,6 +140,35 @@ using Mutex = AnnotatedMixin<std::mutex>;
  */
 class GlobalMutex : public Mutex { };
 
+/**
+ * Template mixin that adds the reader side of the thread-safety annotations to
+ * a mutex with a shared mode. Writers lock it as any AnnotatedMixin (LOCK);
+ * readers use READ_LOCK, so the analysis lets them read what is GUARDED_BY the
+ * mutex but not write it.
+ */
+template <typename PARENT>
+class LOCKABLE AnnotatedSharedMixin : public AnnotatedMixin<PARENT>
+{
+public:
+    void lock_shared() SHARED_LOCK_FUNCTION()
+    {
+        PARENT::lock_shared();
+    }
+
+    void unlock_shared() SHARED_UNLOCK_FUNCTION()
+    {
+        PARENT::unlock_shared();
+    }
+
+    bool try_lock_shared() SHARED_TRYLOCK_FUNCTION(true)
+    {
+        return PARENT::try_lock_shared();
+    }
+};
+
+/** Wrapped reader-writer mutex: many readers or one writer; no recursive locking, no upgrading a read lock */
+using SharedMutex = AnnotatedSharedMixin<std::shared_mutex>;
+
 /** Just a typedef for std::condition_variable, can be wrapped later if desired */
 typedef std::condition_variable CConditionVariable;
 
@@ -227,6 +257,51 @@ public:
     }
 };
 
+/**
+ * A reader's lock on a SharedMutex (std::shared_lock style), taken with
+ * READ_LOCK. Lock order checking sees it as any other acquisition.
+ */
+template <typename MutexType>
+class SCOPED_LOCKABLE CSharedCriticalBlock : public std::shared_lock<MutexType>
+{
+private:
+    using Base = std::shared_lock<MutexType>;
+
+    void Enter(const char* pszName, const char* pszFile, int nLine)
+    {
+        EnterCritical(pszName, pszFile, nLine, Base::mutex());
+        Base::lock();
+    }
+
+    bool TryEnter(const char* pszName, const char* pszFile, int nLine)
+    {
+        EnterCritical(pszName, pszFile, nLine, Base::mutex(), true);
+        if (!Base::try_lock())
+            LeaveCritical();
+        return Base::owns_lock();
+    }
+
+public:
+    CSharedCriticalBlock(MutexType& mutexIn, const char* pszName, const char* pszFile, int nLine, bool fTry = false) SHARED_LOCK_FUNCTION(mutexIn) : Base(mutexIn, std::defer_lock)
+    {
+        if (fTry)
+            TryEnter(pszName, pszFile, nLine);
+        else
+            Enter(pszName, pszFile, nLine);
+    }
+
+    ~CSharedCriticalBlock() UNLOCK_FUNCTION()
+    {
+        if (Base::owns_lock())
+            LeaveCritical();
+    }
+
+    operator bool()
+    {
+        return Base::owns_lock();
+    }
+};
+
 template <typename MutexArg>
 using DebugLock = CCriticalBlock<typename std::remove_reference<typename std::remove_pointer<MutexArg>::type>::type>;
 
@@ -239,6 +314,9 @@ using DebugLock = CCriticalBlock<typename std::remove_reference<typename std::re
     DebugLock<decltype(cs2)> criticalblock2(cs2, #cs2, __FILE__, __LINE__)
 #define TRY_LOCK(cs, name) DebugLock<decltype(cs)> name(cs, #cs, __FILE__, __LINE__, true)
 #define WAIT_LOCK(cs, name) DebugLock<decltype(cs)> name(cs, #cs, __FILE__, __LINE__)
+/** Locks a SharedMutex for reading until the end of the scope */
+#define READ_LOCK(cs) CSharedCriticalBlock<std::remove_reference_t<std::remove_pointer_t<decltype(cs)>>> PASTE2(readblock, __COUNTER__)(cs, #cs, __FILE__, __LINE__)
+#define TRY_READ_LOCK(cs, name) CSharedCriticalBlock<std::remove_reference_t<std::remove_pointer_t<decltype(cs)>>> name(cs, #cs, __FILE__, __LINE__, true)
 
 class CSemaphore
 {

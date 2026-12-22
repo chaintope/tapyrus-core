@@ -11,9 +11,9 @@
 #include <hasher.h>
 #include <script/interpreter.h>
 #include <script/transactionsignaturechecker.h>
+#include <sync.h>
 #include <uint256.h>
 
-#include <shared_mutex>
 #include <vector>
 
 // DoS prevention: limit cache size to 32MB (over 1000000 entries on 64-bit
@@ -36,8 +36,8 @@ private:
     //! Entries are SHA256(nonce || signature hash || public key || signature):
     uint256 nonce;
     typedef CuckooCache::cache<uint256, SignatureCacheHasher> map_type;
-    map_type setValid;
-    std::shared_mutex cs_sigcache;
+    SharedMutex cs_sigcache;
+    map_type setValid GUARDED_BY(cs_sigcache);
 
 public:
     SignatureCache();
