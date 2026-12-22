@@ -125,8 +125,8 @@ void NotificationHub::ReportClockInSync()
 void NotificationHub::ReportUnknownXFieldType()
 {
     // A peer can send it as well, so it only says that the node may need an upgrade.
-    const std::string message{_("Warning: a peer sent an xfield type this node does not know. This node may need an upgrade.")};
-    if (Store(WarningId::UNKNOWN_XFIELD_TYPE, message)) LogPrintf("%s\n", message);
+    const std::string text{"a peer sent an xfield type this node does not know. This node may need an upgrade."};
+    if (Store(WarningId::UNKNOWN_XFIELD_TYPE, "Warning: " + text)) LogWarning("%s\n", text);
     for (Notifications* subscriber : Subscribers()) subscriber->ReportUnknownXFieldType();
 }
 
@@ -249,9 +249,25 @@ std::string NotificationHub::GetWarnings(const std::string& strFor) const
         // A large-work fork already says the network disagrees.
         if (id == WarningId::LARGE_WORK_INVALID_CHAIN && m_messages.count(WarningId::LARGE_WORK_FORK)) continue;
         strStatusBar = message;
-        // The fork texts are stored in English, so the GUI translates them; the others are stored as shown.
-        const bool fork{id == WarningId::LARGE_WORK_FORK || id == WarningId::LARGE_WORK_INVALID_CHAIN};
-        strGUI += (strGUI.empty() ? "" : uiAlertSeperator) + (fork ? _(message.c_str()) : message);
+        // The fork and the unknown xfield texts are stored in English, so the RPC shows them as they are
+        // and the GUI translates them, each with its own literal so that the translation files list it;
+        // the others are stored as shown.
+        std::string gui_text{message};
+        switch (id) {
+        case WarningId::LARGE_WORK_FORK:
+            gui_text = _("Warning: The network does not appear to fully agree! Some miners appear to be experiencing issues.");
+            break;
+        case WarningId::LARGE_WORK_INVALID_CHAIN:
+            gui_text = _("Warning: We do not appear to fully agree with our peers! You may need to upgrade, or other nodes may need to upgrade.");
+            break;
+        case WarningId::UNKNOWN_XFIELD_TYPE:
+            gui_text = _("Warning: a peer sent an xfield type this node does not know. This node may need an upgrade.");
+            break;
+        case WarningId::FATAL_ERROR:
+        case WarningId::CLOCK_OUT_OF_SYNC:
+            break;
+        }
+        strGUI += (strGUI.empty() ? "" : uiAlertSeperator) + gui_text;
     }
 
     if (strFor == "gui")

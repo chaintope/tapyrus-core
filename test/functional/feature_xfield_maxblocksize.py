@@ -756,6 +756,11 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
             assert_raises_rpc_error(-5, "Block not found", node.getblockheader, stray.hash)
         # The unknown types also tell the operator, in getnetworkinfo, that the node may need an upgrade.
         assert upgrade_warning in node.getnetworkinfo()["warnings"]
+        # The log line carries the level once: "[warning] a peer sent ...", not "[warning] Warning: a peer sent ...".
+        with open(os.path.join(node.datadir, NetworkDirName(), "debug.log"), encoding="utf-8", errors="replace") as log:
+            upgrade_lines = [line for line in log.read().splitlines() if upgrade_warning in line]
+        assert len(upgrade_lines) >= 1
+        assert all("Warning: " + upgrade_warning not in line for line in upgrade_lines)
         # A valid header in the same headers message is not processed either.
         unknown_types[1].hashPrevBlock = valid.sha256
         self.send_and_expect_warning(node, msg_headers([CBlockHeader(valid), CBlockHeader(unknown_types[1])]))
@@ -800,7 +805,7 @@ class MaxBloxkSizeInXFieldTest(BitcoinTestFramework):
             log.seek(log_size)
             new_lines = [line for line in log.read().splitlines() if "has an xfield this node cannot read" in line]
         assert_equal(len(new_lines), 1)
-        assert_equal("Warning:" in new_lines[0], not self.warned_unreadable_xfield)
+        assert_equal("[warning]" in new_lines[0], not self.warned_unreadable_xfield)
         self.warned_unreadable_xfield = True
         assert node.p2p.is_connected
 
