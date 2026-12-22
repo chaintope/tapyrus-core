@@ -103,7 +103,7 @@ static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch,
     throw std::logic_error("potential deadlock detected");
 }
 
-[[noreturn]] static void double_lock_detected(void* mutex, const LockStack& lock_stack)
+[[noreturn]] static void double_lock_detected(void* mutex, const LockStack& lock_stack, const CLockLocation& locklocation)
 {
     LogError("DOUBLE LOCK DETECTED\n");
     LogError("Lock order:\n");
@@ -111,7 +111,7 @@ static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch,
         LogError("%s %s\n", i.first == mutex ? " (*)" : "", i.second.ToString());
     }
     if (g_debug_lockorder_abort) {
-        fprintf(stderr, "Assertion failed: detected double lock at %s:%i, details in debug log.\n", __FILE__, __LINE__);
+        fprintf(stderr, "Assertion failed: detected double lock when taking %s, details in debug log.\n", locklocation.ToString().c_str());
         abort();
     }
     throw std::logic_error("double lock detected");
@@ -134,7 +134,7 @@ static void push_lock(void* c, const CLockLocation& locklocation, bool fRecursiv
             // Locking the same non-recursive mutex twice from one thread is undefined behaviour.
             const LockStack lock_stack_copy = g_lockstack;
             g_lockstack.pop_back();
-            double_lock_detected(c, lock_stack_copy);
+            double_lock_detected(c, lock_stack_copy, locklocation);
         }
 
         std::pair<void*, void*> p1 = std::make_pair(i.first, c);
