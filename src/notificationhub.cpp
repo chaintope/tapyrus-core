@@ -133,15 +133,15 @@ void NotificationHub::ReportUnknownXFieldType()
 void NotificationHub::ReportLargeWorkFork(const uint256& fork_base)
 {
     // While the warning is set, this fork has been announced.
-    if (Store(WarningId::LARGE_WORK_FORK, _("Warning: The network does not appear to fully agree! Some miners appear to be experiencing issues."))) {
-        AlertNotify("'" + strprintf(_("Warning: Large-work fork detected, forking after block %s"), fork_base.ToString()) + "'");
+    if (Store(WarningId::LARGE_WORK_FORK, "Warning: The network does not appear to fully agree! Some miners appear to be experiencing issues.")) {
+        AlertNotify("'Warning: Large-work fork detected, forking after block " + fork_base.ToString() + "'");
     }
     for (Notifications* subscriber : Subscribers()) subscriber->ReportLargeWorkFork(fork_base);
 }
 
 void NotificationHub::ReportInvalidChainAhead()
 {
-    Store(WarningId::LARGE_WORK_INVALID_CHAIN, _("Warning: We do not appear to fully agree with our peers! You may need to upgrade, or other nodes may need to upgrade."));
+    Store(WarningId::LARGE_WORK_INVALID_CHAIN, "Warning: We do not appear to fully agree with our peers! You may need to upgrade, or other nodes may need to upgrade.");
     for (Notifications* subscriber : Subscribers()) subscriber->ReportInvalidChainAhead();
 }
 
@@ -240,7 +240,8 @@ std::string NotificationHub::GetWarnings(const std::string& strFor) const
     LOCK(cs_warnings);
 
     if (!CLIENT_VERSION_IS_RELEASE) {
-        strStatusBar = strGUI = _("This is a pre-release test build - use at your own risk - do not use for mining or merchant applications");
+        strStatusBar = "This is a pre-release test build - use at your own risk - do not use for mining or merchant applications";
+        strGUI = _("This is a pre-release test build - use at your own risk - do not use for mining or merchant applications");
     }
 
     // Later warnings take the status bar; the GUI shows them all.
@@ -248,7 +249,9 @@ std::string NotificationHub::GetWarnings(const std::string& strFor) const
         // A large-work fork already says the network disagrees.
         if (id == WarningId::LARGE_WORK_INVALID_CHAIN && m_messages.count(WarningId::LARGE_WORK_FORK)) continue;
         strStatusBar = message;
-        strGUI += (strGUI.empty() ? "" : uiAlertSeperator) + message;
+        // The fork texts are stored in English, so the GUI translates them; the others are stored as shown.
+        const bool fork{id == WarningId::LARGE_WORK_FORK || id == WarningId::LARGE_WORK_INVALID_CHAIN};
+        strGUI += (strGUI.empty() ? "" : uiAlertSeperator) + (fork ? _(message.c_str()) : message);
     }
 
     if (strFor == "gui")
