@@ -203,8 +203,10 @@ void AssertLockNotHeldInternal(const char* pszName, const char* pszFile, int nLi
 // These are the typedef names from sync.h and will work across all standard library implementations
 template void AssertLockHeldInternal<RecursiveMutex>(const char*, const char*, int, RecursiveMutex*);
 template void AssertLockHeldInternal<Mutex>(const char*, const char*, int, Mutex*);
+template void AssertLockHeldInternal<GlobalMutex>(const char*, const char*, int, GlobalMutex*);
 template void AssertLockNotHeldInternal<RecursiveMutex>(const char*, const char*, int, RecursiveMutex*);
 template void AssertLockNotHeldInternal<Mutex>(const char*, const char*, int, Mutex*);
+template void AssertLockNotHeldInternal<GlobalMutex>(const char*, const char*, int, GlobalMutex*);
 #endif
 
 void DeleteLock(void* cs)
