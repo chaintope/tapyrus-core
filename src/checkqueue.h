@@ -45,29 +45,29 @@ private:
 
     //! The queue of elements to be processed.
     //! As the order of booleans doesn't matter, it is used as a LIFO (stack)
-    std::vector<T> queue;
+    std::vector<T> queue GUARDED_BY(mutex);
 
     //! The number of workers (including the master) that are idle.
-    int nIdle;
+    int nIdle GUARDED_BY(mutex);
 
     //! The total number of workers (including the master).
-    int nTotal;
+    int nTotal GUARDED_BY(mutex);
 
     //! The first error result returned by any worker, or nullopt if all succeeded so far.
-    std::optional<R> m_result;
+    std::optional<R> m_result GUARDED_BY(mutex);
 
     /**
      * Number of verifications that haven't completed yet.
      * This includes elements that are no longer queued, but still in the
      * worker's own batches.
      */
-    unsigned int nTodo;
+    unsigned int nTodo GUARDED_BY(mutex);
 
     //! The maximum number of elements to be processed in one batch
     unsigned int nBatchSize;
 
     std::vector<std::thread> m_worker_threads;
-    bool m_request_stop;
+    bool m_request_stop GUARDED_BY(mutex);
 
     /** Internal function that does bulk of the verification work. */
     std::optional<R> Loop(bool fMaster = false)
@@ -80,7 +80,7 @@ private:
         do {
             bool do_work;
             {
-                WaitableLock lock(mutex);
+                WAIT_LOCK(mutex, lock);
                 // first do the clean-up of the previous loop run (allowing us to do it in the same critsect)
                 if (nNow) {
                     // Commit the first error seen by this worker into the shared result.
@@ -108,9 +108,9 @@ private:
                     nIdle++;
                     // Use condition variable with predicate to avoid spurious wakeups and race conditions
                     if (fMaster) {
-                        cond.wait(lock, [this]{ return !queue.empty() || m_request_stop || nTodo == 0; });
+                        cond.wait(lock, [this]() EXCLUSIVE_LOCKS_REQUIRED(mutex) { return !queue.empty() || m_request_stop || nTodo == 0; });
                     } else {
-                        cond.wait(lock, [this]{ return !queue.empty() || m_request_stop; });
+                        cond.wait(lock, [this]() EXCLUSIVE_LOCKS_REQUIRED(mutex) { return !queue.empty() || m_request_stop; });
                     }
                     nIdle--;
                 }
@@ -153,13 +153,13 @@ private:
 
 public:
     //! Mutex to ensure only one concurrent CCheckQueueControl
-    std::mutex ControlMutex;
+    Mutex ControlMutex;
 
     //! Create a new check queue
     explicit CCheckQueue(unsigned int batch_size, int worker_threads_num) : nIdle(0), nTotal(0), m_result(std::nullopt), nTodo(0), nBatchSize(batch_size), m_request_stop(false)
     {
         {
-            WaitableLock loc(mutex);
+            LOCK(mutex);
             nIdle = 0;
             nTotal = 0;
         }
@@ -194,7 +194,7 @@ public:
         }
 
         {
-            WaitableLock lock(mutex);
+            LOCK(mutex);
             queue.insert(queue.end(), std::make_move_iterator(vChecks.begin()), std::make_move_iterator(vChecks.end()));
             nTodo += vChecks.size();
         }
@@ -209,7 +209,7 @@ public:
     ~CCheckQueue()
     {
         {
-            WaitableLock lock(mutex);
+            LOCK(mutex);
             m_request_stop = true;
         }
         condWorker.notify_all();

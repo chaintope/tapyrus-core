@@ -203,7 +203,7 @@ bool FindScriptPubKey(std::atomic<int>& scan_progress, const std::atomic<bool>& 
 }
 
 /** RAII object to prevent concurrency issue when scanning the txout set */
-static std::mutex g_utxosetscan;
+static GlobalMutex g_utxosetscan;
 static std::atomic<int> g_scan_progress;
 static std::atomic<bool> g_scan_in_progress;
 static std::atomic<bool> g_should_abort_scan;
@@ -216,7 +216,7 @@ public:
 
     bool reserve() {
         assert (!m_could_reserve);
-        std::lock_guard<std::mutex> lock(g_utxosetscan);
+        LOCK(g_utxosetscan);
         if (g_scan_in_progress) {
             return false;
         }
@@ -227,7 +227,7 @@ public:
 
     ~CoinsViewScanReserver() {
         if (m_could_reserve) {
-            std::lock_guard<std::mutex> lock(g_utxosetscan);
+            LOCK(g_utxosetscan);
             g_scan_in_progress = false;
         }
     }
