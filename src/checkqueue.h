@@ -229,19 +229,16 @@ class CCheckQueueControl
 {
 private:
     CCheckQueue<T, R> * const pqueue;
+    //! Holds the queue's ControlMutex for this object's lifetime; holds nothing for a null queue
+    DebugLock<Mutex> m_lock;
     bool fDone;
 
 public:
     CCheckQueueControl() = delete;
     CCheckQueueControl(const CCheckQueueControl&) = delete;
     CCheckQueueControl& operator=(const CCheckQueueControl&) = delete;
-    explicit CCheckQueueControl(CCheckQueue<T, R> * const pqueueIn) : pqueue(pqueueIn), fDone(false)
-    {
-        // passed queue is supposed to be unused, or nullptr
-        if (pqueue != nullptr) {
-            ENTER_CRITICAL_SECTION(pqueue->ControlMutex);
-        }
-    }
+    // passed queue is supposed to be unused, or nullptr
+    explicit CCheckQueueControl(CCheckQueue<T, R> * const pqueueIn) : pqueue(pqueueIn), m_lock(pqueueIn != nullptr ? &pqueueIn->ControlMutex : nullptr, "pqueue->ControlMutex", __FILE__, __LINE__), fDone(false) {}
 
     //! Wait until execution finishes. Returns the first error if any check failed, or nullopt on success.
     std::optional<R> Complete()
@@ -263,9 +260,6 @@ public:
     {
         if (!fDone)
             Complete();
-        if (pqueue != nullptr) {
-            LEAVE_CRITICAL_SECTION(pqueue->ControlMutex);
-        }
     }
 };
 
