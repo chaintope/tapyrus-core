@@ -287,8 +287,6 @@ public:
     CBlockIndex* FindForkInGlobalIndex(const CBlockLocator& locator) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 private:
-    //! AcceptToMemoryPool for a caller that already holds m_cs_utxo, as UpdateMempoolForReorg does.
-    bool AcceptToMemoryPoolLocked(const CTransactionRef& tx, const MempoolAcceptOptions& options, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     /** AcceptToMemoryPool reading inputs through view; a package shares one view across its transactions,
      *  whose inputs need not be on disk yet. */
     bool AcceptSingleTransaction(const CTransactionRef& tx, const MempoolAcceptOptions& options, CCoinsViewMemPool& view, bool in_package, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);

@@ -686,13 +686,6 @@ bool Chainstate::AcceptToMemoryPool(const CTransactionRef& tx, const MempoolAcce
 {
     AssertLockHeld(cs_main);
     LOCK(m_cs_utxo);
-    return AcceptToMemoryPoolLocked(tx, options, result);
-}
-
-bool Chainstate::AcceptToMemoryPoolLocked(const CTransactionRef& tx, const MempoolAcceptOptions& options, MempoolAcceptResult& result)
-{
-    AssertLockHeld(cs_main);
-    AssertLockHeld(m_cs_utxo);
     CCoinsViewMemPool view(&CoinsTip(), m_mempool);
     return AcceptSingleTransaction(tx, options, view, /*in_package=*/false, result);
 }
