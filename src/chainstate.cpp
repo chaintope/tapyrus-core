@@ -421,7 +421,6 @@ void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, i
 void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnectpool, bool fAddToMempool)
 {
     AssertLockHeld(cs_main);
-    AssertLockHeld(m_cs_utxo);
     std::vector<uint256> vHashUpdate;
     // disconnectpool's insertion_order index sorts the entries from
     // oldest to newest, but the oldest entry will be the last tx from the
@@ -436,7 +435,7 @@ void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnect
         options.bypass_limits = true;
         MempoolAcceptResult result;
         if (!fAddToMempool || (*it)->IsCoinBase() ||
-            !AcceptToMemoryPoolLocked(*it, options, result) ){
+            !AcceptToMemoryPool(*it, options, result) ){
             // If the transaction doesn't make it in to the mempool, remove any
             // transactions that depend on it (which would now be orphans).
             m_mempool.removeRecursive(**it, MemPoolRemovalReason::REORG);
@@ -454,6 +453,7 @@ void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnect
     m_mempool.UpdateTransactionsFromBlock(vHashUpdate);
 
     // We also need to remove any now-immature transactions
+    LOCK(m_cs_utxo);
     CCoinsViewMemPool viewMemPool(&CoinsTip(), m_mempool);
     const int flags = PolicyConstants::STANDARD_LOCKTIME_VERIFY_FLAGS;
     const auto is_final = [&](CTxMemPool::txiter it) EXCLUSIVE_LOCKS_REQUIRED(::cs_main, m_mempool.cs) {
@@ -961,7 +961,6 @@ void Chainstate::PruneBlockIndexCandidates() {
 bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pindexMostWork, const std::shared_ptr<const CBlock>& pblock, bool& fInvalidFound, ConnectTrace& connectTrace)
 {
     AssertLockHeld(cs_main);
-    AssertLockHeld(m_cs_utxo);
 
     const CBlockIndex *pindexOldTip = m_chain.Tip();
     const CBlockIndex *pindexFork = m_chain.FindFork(pindexMostWork);
@@ -970,7 +969,12 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
     bool fBlocksDisconnected = false;
     DisconnectedBlockTransactions disconnectpool;
     while (m_chain.Tip() && m_chain.Tip() != pindexFork) {
-        if (!DisconnectTip(state, &disconnectpool)) {
+        bool disconnected;
+        {
+            LOCK(m_cs_utxo);
+            disconnected = DisconnectTip(state, &disconnectpool);
+        }
+        if (!disconnected) {
             // This is likely a fatal error, but keep the mempool consistent,
             // just in case. Only remove from the mempool in this case.
             UpdateMempoolForReorg(disconnectpool, false);
@@ -999,7 +1003,12 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
         // Connect new blocks.
         for (auto it = vpindexToConnect.rbegin(); it != vpindexToConnect.rend(); ++it) {
             CBlockIndex *pindexConnect = *it;
-            if (!ConnectTip(state, pindexConnect, pindexConnect == pindexMostWork ? pblock : std::shared_ptr<const CBlock>(), connectTrace, disconnectpool)) {
+            bool connected;
+            {
+                LOCK(m_cs_utxo);
+                connected = ConnectTip(state, pindexConnect, pindexConnect == pindexMostWork ? pblock : std::shared_ptr<const CBlock>(), connectTrace, disconnectpool);
+            }
+            if (!connected) {
                 if (state.IsInvalid()) {
                     // The block violates a consensus rule.
                     if (!state.CorruptionPossible()) {
@@ -1032,7 +1041,10 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
         // any disconnected transactions back to the mempool.
         UpdateMempoolForReorg(disconnectpool, true);
     }
-    CheckMempool();
+    {
+        LOCK(m_cs_utxo);
+        CheckMempool();
+    }
 
     // Callbacks/notifications for a new best chain.
     if (fInvalidFound)
@@ -1100,11 +1112,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_pt
 
                 bool fInvalidFound = false;
                 std::shared_ptr<const CBlock> nullBlockPtr;
-                bool step_done;
-                {
-                    LOCK(m_cs_utxo);
-                    step_done = ActivateBestChainStep(state, pindexMostWork, pblock && pblock->GetHash() == pindexMostWork->GetBlockHash() ? pblock : nullBlockPtr, fInvalidFound, connectTrace);
-                }
+                const bool step_done = ActivateBestChainStep(state, pindexMostWork, pblock && pblock->GetHash() == pindexMostWork->GetBlockHash() ? pblock : nullBlockPtr, fInvalidFound, connectTrace);
                 if (!step_done)
                     return false;
                 blocks_connected = true;
@@ -1164,7 +1172,6 @@ bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_pt
 
 bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
 {
-    LOCK(m_cs_utxo);
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     // We first disconnect backwards and then mark the blocks as invalid.
     // This prevents a case where pruned nodes may fail to invalidateblock
@@ -1180,7 +1187,12 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
         pindex_was_in_chain = true;
         // ActivateBestChain considers blocks already in the active chain
         // unconditionally valid already, so force disconnect away from it.
-        if (!DisconnectTip(state, &disconnectpool)) {
+        bool disconnected;
+        {
+            LOCK(m_cs_utxo);
+            disconnected = DisconnectTip(state, &disconnectpool);
+        }
+        if (!disconnected) {
             // It's probably hopeless to try to make the mempool consistent
             // here if DisconnectTip failed, but we can try.
             UpdateMempoolForReorg(disconnectpool, false);

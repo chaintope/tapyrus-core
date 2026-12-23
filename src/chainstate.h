@@ -303,11 +303,11 @@ private:
     bool IsCurrentForFeeEstimation() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     //! Notifies and logs the active chain's new tip.
     void UpdateTip() EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
-    void UpdateMempoolForReorg(DisconnectedBlockTransactions& disconnectpool, bool fAddToMempool) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
+    void UpdateMempoolForReorg(DisconnectedBlockTransactions& disconnectpool, bool fAddToMempool) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
     /** Evicts the mempool transactions that fail the script checks or colored-coin rules
      *  in force at newBlockHeight, once a soft fork activates there. */
     void RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, int32_t newBlockHeight) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
-    bool ActivateBestChainStep(CValidationState& state, CBlockIndex* pindexMostWork, const std::shared_ptr<const CBlock>& pblock, bool& fInvalidFound, ConnectTrace& connectTrace) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
+    bool ActivateBestChainStep(CValidationState& state, CBlockIndex* pindexMostWork, const std::shared_ptr<const CBlock>& pblock, bool& fInvalidFound, ConnectTrace& connectTrace) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
     bool ConnectTip(CValidationState& state, CBlockIndex* pindexNew, const std::shared_ptr<const CBlock>& pblock, ConnectTrace& connectTrace, DisconnectedBlockTransactions &disconnectpool) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
 
     /**
