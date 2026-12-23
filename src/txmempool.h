@@ -7,6 +7,7 @@
 #ifndef BITCOIN_TXMEMPOOL_H
 #define BITCOIN_TXMEMPOOL_H
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <set>
@@ -327,6 +328,13 @@ private:
 
     void trackPackageRemoved(const CFeeRate& rate) EXCLUSIVE_LOCKS_REQUIRED(cs);
 
+    //! DynamicMemoryUsage() as of the end of the last change to the pool, kept for readers that must not wait for cs.
+    std::atomic<size_t> m_usage_snapshot{0};
+    //! The memory usage DynamicMemoryUsage() reports, for callers that hold cs.
+    size_t ComputeDynamicMemoryUsage() const EXCLUSIVE_LOCKS_REQUIRED(cs);
+    //! Makes m_usage_snapshot current; every change to the containers ends with it.
+    void PublishDynamicMemoryUsage() EXCLUSIVE_LOCKS_REQUIRED(cs);
+
 public:
 
     static constexpr int ROLLING_FEE_HALFLIFE = 60 * 60 * 12; // public only for testing
@@ -558,6 +566,8 @@ public:
     std::vector<TxMempoolInfo> infoAll() const;
 
     size_t DynamicMemoryUsage() const;
+    //! The usage as of the last change, read without cs. May lag a change in progress.
+    size_t DynamicMemoryUsageSnapshot() const { return m_usage_snapshot.load(std::memory_order_relaxed); }
 
     boost::signals2::signal<void (CTransactionRef)> NotifyEntryAdded;
     boost::signals2::signal<void (CTransactionRef, MemPoolRemovalReason)> NotifyEntryRemoved;

@@ -109,6 +109,7 @@ void CTxMemPool::UpdateTransactionsFromBlock(const std::vector<uint256> &vHashes
         }
         UpdateForDescendants(it, mapMemPoolDescendantsToUpdate, setAlreadyIncluded);
     }
+    PublishDynamicMemoryUsage();
 }
 
 bool CTxMemPool::CalculateMemPoolAncestors(const CTxMemPoolEntry &entry, setEntries &setAncestors, uint64_t limitAncestorCount, uint64_t limitAncestorSize, uint64_t limitDescendantCount, uint64_t limitDescendantSize, std::string &errString, bool fSearchForParents /* = true */) const
@@ -276,7 +277,8 @@ CTxMemPool::CTxMemPool(const Options& options) :
     nCheckFrequency(options.check_ratio == 0 ? 0 : static_cast<uint32_t>(1.0 / options.check_ratio * 4294967295.0)),
     nTransactionsUpdated(0), m_expiry(options.expiry), m_max_size(options.max_size)
 {
-    _clear(); //lock free clear
+    LOCK(cs);
+    _clear();
 }
 
 bool CTxMemPool::isSpent(const COutPoint& outpoint) const
@@ -358,6 +360,7 @@ void CTxMemPool::addUnchecked(const CTxMemPoolEntry &entry, setEntries &setAnces
         entry.GetTxSize(),
         entry.GetFee()
     );
+    PublishDynamicMemoryUsage();
 }
 
 void CTxMemPool::removeUnchecked(txiter it, MemPoolRemovalReason reason)
@@ -391,6 +394,7 @@ void CTxMemPool::removeUnchecked(txiter it, MemPoolRemovalReason reason)
     mapTx.erase(it);
     nTransactionsUpdated++;
     NotifyEntryErasedForFees(hash);
+    PublishDynamicMemoryUsage();
 }
 
 // Calculates descendants of entry that are not already in setDescendants, and adds to
@@ -559,6 +563,7 @@ void CTxMemPool::_clear()
     blockSinceLastRollingFeeBump = false;
     rollingMinimumFeeRate = 0;
     ++nTransactionsUpdated;
+    PublishDynamicMemoryUsage();
 }
 
 void CTxMemPool::clear()
@@ -687,6 +692,7 @@ void CTxMemPool::check(const CCoinsViewCache& pcoins, int64_t spendheight) const
 
     assert(totalTxSize == checkTotal);
     assert(innerUsage == cachedInnerUsage);
+    assert(m_usage_snapshot.load(std::memory_order_relaxed) == ComputeDynamicMemoryUsage());
 }
 
 bool CTxMemPool::CompareDepthAndScore(const uint256& hasha, const uint256& hashb)
@@ -814,6 +820,7 @@ void CTxMemPool::PrioritiseTransaction(const uint256& hash, const CAmount& nFeeD
             }
             ++nTransactionsUpdated;
         }
+        PublishDynamicMemoryUsage();
     }
     LogInfo("PrioritiseTransaction: %s feerate += %s\n", hash.ToString(), FormatMoney(nFeeDelta));
 }
@@ -832,6 +839,7 @@ void CTxMemPool::ClearPrioritisation(const uint256 hash)
 {
     LOCK(cs);
     mapDeltas.erase(hash);
+    PublishDynamicMemoryUsage();
 }
 
 bool CTxMemPool::HasNoInputsOf(const CTransaction &tx) const
@@ -879,8 +887,18 @@ void CCoinsViewVirtualMemPool::AddVirtualTx(const CTransaction& tx) {
 
 size_t CTxMemPool::DynamicMemoryUsage() const {
     LOCK(cs);
+    return ComputeDynamicMemoryUsage();
+}
+
+size_t CTxMemPool::ComputeDynamicMemoryUsage() const {
+    AssertLockHeld(cs);
     // Estimate the overhead of mapTx to be 12 pointers + an allocation, as no exact formula for boost::multi_index_contained is implemented.
     return memusage::MallocUsage(sizeof(CTxMemPoolEntry) + 12 * sizeof(void*)) * mapTx.size() + memusage::DynamicUsage(mapNextTx) + memusage::DynamicUsage(mapDeltas) + memusage::DynamicUsage(mapLinks) + memusage::DynamicUsage(vTxHashes) + cachedInnerUsage;
+}
+
+void CTxMemPool::PublishDynamicMemoryUsage() {
+    AssertLockHeld(cs);
+    m_usage_snapshot.store(ComputeDynamicMemoryUsage(), std::memory_order_relaxed);
 }
 
 void CTxMemPool::RemoveStaged(setEntries &stage, bool updateDescendants, MemPoolRemovalReason reason) {
@@ -889,6 +907,7 @@ void CTxMemPool::RemoveStaged(setEntries &stage, bool updateDescendants, MemPool
     for (const txiter& it : stage) {
         removeUnchecked(it, reason);
     }
+    PublishDynamicMemoryUsage();
 }
 
 int CTxMemPool::Expire() {
@@ -961,9 +980,9 @@ CFeeRate CTxMemPool::GetMinFee(size_t sizelimit) const {
     int64_t time = GetTime();
     if (time > lastRollingFeeUpdate + 10) {
         double halflife = ROLLING_FEE_HALFLIFE;
-        if (DynamicMemoryUsage() < sizelimit / 4)
+        if (ComputeDynamicMemoryUsage() < sizelimit / 4)
             halflife /= 4;
-        else if (DynamicMemoryUsage() < sizelimit / 2)
+        else if (ComputeDynamicMemoryUsage() < sizelimit / 2)
             halflife /= 2;
 
         rollingMinimumFeeRate = rollingMinimumFeeRate / pow(2.0, (time - lastRollingFeeUpdate) / halflife);
@@ -990,7 +1009,7 @@ void CTxMemPool::TrimToSize(size_t sizelimit, std::vector<COutPoint>* pvNoSpends
 
     unsigned nTxnRemoved = 0;
     CFeeRate maxFeeRateRemoved(0);
-    while (!mapTx.empty() && DynamicMemoryUsage() > sizelimit) {
+    while (!mapTx.empty() && ComputeDynamicMemoryUsage() > sizelimit) {
         indexed_transaction_set::index<descendant_score>::type::iterator it = mapTx.get<descendant_score>().begin();
 
         // We set the new mempool min fee to the feerate of the removed set, plus the

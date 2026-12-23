@@ -366,7 +366,7 @@ void Chainstate::CheckForkWarningConditionsOnNewFork(CBlockIndex* pindexNewForkT
 
 size_t Chainstate::MempoolUsage() const
 {
-    return m_mempool.DynamicMemoryUsage();
+    return m_mempool.DynamicMemoryUsageSnapshot();
 }
 
 void Chainstate::FindCoins(std::map<COutPoint, Coin>& coins)
