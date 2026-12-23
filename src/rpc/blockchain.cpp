@@ -755,6 +755,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     obj.pushKV("mediantime",            (int64_t)chainman.ActiveChain().Tip()->GetMedianTimePast());
     obj.pushKV("verificationprogress",  chainman.GuessTipProgress());
     obj.pushKV("initialblockdownload",  chainman.ActiveChainstate().IsInitialBlockDownload());
+    // The variant with the lock: the RPC holds no cs_LastBlockFile.
     obj.pushKV("size_on_disk",          chainman.GetBlockFileManager().CalculateCurrentUsage());
     obj.pushKV("pruned",                chainman.GetBlockFileManager().IsPruneMode());
     if (chainman.GetBlockFileManager().IsPruneMode()) {
