@@ -39,6 +39,7 @@
 #include <fs.h>
 #include <interfaces/chain.h>
 #include <key.h>
+#include <lockwaitmonitor.h>
 #include <notificationhub.h>
 #include <validation.h>
 #include <miner.h>
@@ -936,6 +937,12 @@ void Shutdown(NodeContext& node)
     node.chainman.reset();
     globalVerifyHandle.reset();
     ECC_Stop();
+#ifdef DEBUG_LOCKWAIT
+    std::string lock_wait_report = LockWaitMonitor::Instance().Report();
+    // The report ends with a newline of its own, and the log call adds one.
+    if (!lock_wait_report.empty() && lock_wait_report.back() == '\n') lock_wait_report.pop_back();
+    LogInfo("%s: %s\n", __func__, lock_wait_report);
+#endif
     LogInfo("%s: done\n", __func__);
 }
 

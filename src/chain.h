@@ -11,6 +11,7 @@
 #include <blockindex.h>
 #include <primitives/block.h>
 
+#include <atomic>
 #include <vector>
 
 /**
@@ -25,6 +26,8 @@ static const int64_t TIMESTAMP_WINDOW = ConsensusConstants::MAX_FUTURE_BLOCK_TIM
 class CChain {
 private:
     std::vector<CBlockIndex*> vChain;
+    //! The last element of vChain, set after it so the tip can be read without cs_main.
+    std::atomic<CBlockIndex*> m_tip{nullptr};
 
 public:
     /** Returns the index entry for the genesis block of this chain, or nullptr if none. */
@@ -32,9 +35,9 @@ public:
         return vChain.size() > 0 ? vChain[0] : nullptr;
     }
 
-    /** Returns the index entry for the tip of this chain, or nullptr if none. */
+    /** Returns the index entry for the tip of this chain, or nullptr if none. Needs no lock; everything reached through pprev, nHeight and GetAncestor is immutable. */
     CBlockIndex *Tip() const {
-        return vChain.size() > 0 ? vChain[vChain.size() - 1] : nullptr;
+        return m_tip.load(std::memory_order_acquire);
     }
 
     /** Returns the index entry at a particular height in this chain, or nullptr if no such height exists. */
@@ -68,6 +71,9 @@ public:
 
     /** Return a CBlockLocator that refers to a block in this chain (by default the tip). */
     CBlockLocator GetLocator(const CBlockIndex *pindex = nullptr) const;
+
+    /** The locator of a block, walking its ancestors only, so no chain and no lock is needed; empty for nullptr. */
+    static CBlockLocator LocatorFor(const CBlockIndex *pindex);
 
     /** Find the last common block between this chain and a block index entry. */
     const CBlockIndex *FindFork(const CBlockIndex *pindex) const;

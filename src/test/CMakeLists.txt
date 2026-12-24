@@ -102,6 +102,7 @@ add_executable(test_tapyrus
         key_io_tests.cpp
         key_tests.cpp
         limitedmap_tests.cpp
+        lockwait_tests.cpp
         logging_tests.cpp
         ../debuglogfile.cpp
         main_tests.cpp

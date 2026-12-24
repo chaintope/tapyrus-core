@@ -97,6 +97,8 @@ IGNORED_NAMES: Set[str] = {
     # Test-only dummy node fields — not real per-node mutexes
     'dummyNode.cs_sendProcessing', 'dummyNode1.cs_sendProcessing',
     'dummyNode2.cs_sendProcessing',
+    # The lock order unit tests take these in both orders on purpose
+    'mutex1', 'mutex2',
 }
 
 # ---------------------------------------------------------------------------

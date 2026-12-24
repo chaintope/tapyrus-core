@@ -263,7 +263,6 @@ bool BlockFileManager::WriteUndoDataForBlock(const CBlockUndo& blockundo, CValid
 
 void BlockFileManager::FlushBlockFile(bool fFinalize)
 {
-    LOCK(cs_LastBlockFile);
 
     CDiskBlockPos posOld(nLastBlockFile, 0);
     bool status = true;
@@ -358,11 +357,8 @@ bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CDiskBlockPos& pos
 
 bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex& pindex, const BlockVerificationRules& consensusAtHeight) const
 {
-    CDiskBlockPos blockPos;
-    {
-        LOCK(cs_main);
-        blockPos = pindex.GetBlockPos();
-    }
+    READ_LOCK(m_cs_block_pos);
+    const CDiskBlockPos blockPos = pindex.GetBlockPos();
 
     if (!ReadBlockFromDisk(block, blockPos, consensusAtHeight))
         return false;
@@ -372,8 +368,15 @@ bool BlockFileManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex& pinde
     return true;
 }
 
+CDiskBlockPos BlockFileManager::BlockPosition(const CBlockIndex& pindex) const
+{
+    READ_LOCK(m_cs_block_pos);
+    return pindex.GetBlockPos();
+}
+
 bool BlockFileManager::UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex& pindex, const CBlock& block) const
 {
+    READ_LOCK(m_cs_block_pos);
     CDiskBlockPos pos = pindex.GetUndoPos();
     if (pos.IsNull()) {
         return error("no undo data available for %s", pos.ToString());
@@ -467,7 +470,12 @@ CBlockFileInfo* BlockFileManager::GetBlockFileInfo(size_t n)
 uint64_t BlockFileManager::CalculateCurrentUsage()
 {
     LOCK(cs_LastBlockFile);
+    // The variant without the lock: it is held here.
+    return CalculateCurrentUsage_();
+}
 
+uint64_t BlockFileManager::CalculateCurrentUsage_()
+{
     uint64_t retval = 0;
     for (const CBlockFileInfo &file : vinfoBlockFile) {
         retval += file.nSize + file.nUndoSize;
@@ -477,7 +485,7 @@ uint64_t BlockFileManager::CalculateCurrentUsage()
 
 void BlockFileManager::PruneOneBlockFile(const int fileNumber)
 {
-    LOCK(cs_LastBlockFile);
+    LOCK(m_cs_block_pos);
 
     for (const auto& entry : m_block_index.Entries()) {
         CBlockIndex* pindex = entry.second;
@@ -503,6 +511,7 @@ void BlockFileManager::PruneOneBlockFile(const int fileNumber)
 
 void BlockFileManager::UnlinkPrunedFiles(const std::set<int>& setFilesToPrune) const
 {
+    LOCK(m_cs_block_pos);
     for (const auto& fileNum : setFilesToPrune) {
         CDiskBlockPos pos(fileNum, 0);
         fs::remove(GetBlockPosFilename(pos, "blk"));
@@ -515,7 +524,6 @@ void BlockFileManager::FindFilesToPruneManual(std::set<int>& setFilesToPrune, in
 {
     assert(m_options.fPruneMode && nManualPruneHeight > 0);
 
-    LOCK(cs_LastBlockFile);
     if (tip == nullptr)
         return;
 
@@ -534,7 +542,6 @@ void BlockFileManager::FindFilesToPruneManual(std::set<int>& setFilesToPrune, in
 
 void BlockFileManager::FindFilesToPrune(std::set<int>& setFilesToPrune, const CBlockIndex* tip, bool fInitialBlockDownload)
 {
-    LOCK(cs_LastBlockFile);
     if (tip == nullptr || m_options.nPruneTarget == 0) {
         return;
     }
@@ -543,7 +550,8 @@ void BlockFileManager::FindFilesToPrune(std::set<int>& setFilesToPrune, const CB
     }
 
     unsigned int nLastBlockWeCanPrune = tip->nHeight - MIN_BLOCKS_TO_KEEP;
-    uint64_t nCurrentUsage = CalculateCurrentUsage();
+    // The variant without the lock: the caller holds it.
+    uint64_t nCurrentUsage = CalculateCurrentUsage_();
     // We don't check to prune until after we've allocated new space for files
     // So we should leave a buffer under our target to account for another allocation
     // before the next pruning.
@@ -596,7 +604,6 @@ void BlockFileManager::SetCheckForPruning()
 
 void BlockFileManager::FindFilesToPruneOnFlush(std::set<int>& setFilesToPrune, int nManualPruneHeight, const CBlockIndex* tip, bool fInitialBlockDownload, bool reindexing)
 {
-    LOCK(cs_LastBlockFile);
     if (m_options.fPruneMode && m_prune_allowed && (fCheckForPruning || nManualPruneHeight > 0) && !reindexing) {
         if (nManualPruneHeight > 0) {
             FindFilesToPruneManual(setFilesToPrune, nManualPruneHeight, tip);
@@ -609,7 +616,6 @@ void BlockFileManager::FindFilesToPruneOnFlush(std::set<int>& setFilesToPrune, i
 
 bool BlockFileManager::WriteBlockIndexDB()
 {
-    LOCK(cs_LastBlockFile);
     std::vector<std::pair<int, const CBlockFileInfo*> > vFiles;
     vFiles.reserve(setDirtyFileInfo.size());
     for (std::set<int>::iterator it = setDirtyFileInfo.begin(); it != setDirtyFileInfo.end(); ) {

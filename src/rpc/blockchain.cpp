@@ -62,9 +62,9 @@ struct CUpdatedBlock
     int height;
 };
 
-static std::mutex cs_blockchange;
+static GlobalMutex cs_blockchange;
 static std::condition_variable cond_blockchange;
-static CUpdatedBlock latestblock;
+static CUpdatedBlock latestblock GUARDED_BY(cs_blockchange);
 
 ChainstateManager& EnsureChainman(const NodeContext& node)
 {
@@ -221,14 +221,14 @@ static UniValue waitfornewblock(const JSONRPCRequest& request)
 
     CUpdatedBlock block;
     {
-        std::unique_lock<std::mutex> lock(cs_blockchange);
+        WAIT_LOCK(cs_blockchange, lock);
         block = latestblock;
         if (timeout == 0) {
-            cond_blockchange.wait(lock, [&block]{return latestblock.height != block.height || latestblock.hash != block.hash || !IsRPCRunning(); });
+            cond_blockchange.wait(lock, [&block]() EXCLUSIVE_LOCKS_REQUIRED(cs_blockchange) { return latestblock.height != block.height || latestblock.hash != block.hash || !IsRPCRunning(); });
         } else {
             // Negative timeout clamps to 0: polls once and returns immediately (preserves pre-audit script behavior).
             const int64_t ms = std::max((int64_t)0, std::min((int64_t)timeout, MAX_WAIT_FOR_BLOCK_MS));
-            cond_blockchange.wait_for(lock, std::chrono::milliseconds(ms), [&block]{return latestblock.height != block.height || latestblock.hash != block.hash || !IsRPCRunning(); });
+            cond_blockchange.wait_for(lock, std::chrono::milliseconds(ms), [&block]() EXCLUSIVE_LOCKS_REQUIRED(cs_blockchange) { return latestblock.height != block.height || latestblock.hash != block.hash || !IsRPCRunning(); });
         }
         block = latestblock;
     }
@@ -266,13 +266,13 @@ static UniValue waitforblock(const JSONRPCRequest& request)
 
     CUpdatedBlock block;
     {
-        std::unique_lock<std::mutex> lock(cs_blockchange);
+        WAIT_LOCK(cs_blockchange, lock);
         if (timeout == 0) {
-            cond_blockchange.wait(lock, [&hash]{return latestblock.hash == hash || !IsRPCRunning(); });
+            cond_blockchange.wait(lock, [&hash]() EXCLUSIVE_LOCKS_REQUIRED(cs_blockchange) { return latestblock.hash == hash || !IsRPCRunning(); });
         } else {
             // Negative timeout clamps to 0: polls once and returns immediately (preserves pre-audit script behavior).
             const int64_t ms = std::max((int64_t)0, std::min((int64_t)timeout, MAX_WAIT_FOR_BLOCK_MS));
-            cond_blockchange.wait_for(lock, std::chrono::milliseconds(ms), [&hash]{return latestblock.hash == hash || !IsRPCRunning();});
+            cond_blockchange.wait_for(lock, std::chrono::milliseconds(ms), [&hash]() EXCLUSIVE_LOCKS_REQUIRED(cs_blockchange) { return latestblock.hash == hash || !IsRPCRunning(); });
         }
         block = latestblock;
     }
@@ -312,13 +312,13 @@ static UniValue waitforblockheight(const JSONRPCRequest& request)
 
     CUpdatedBlock block;
     {
-        std::unique_lock<std::mutex> lock(cs_blockchange);
+        WAIT_LOCK(cs_blockchange, lock);
         if (timeout == 0) {
-            cond_blockchange.wait(lock, [&height]{return latestblock.height >= height || !IsRPCRunning(); });
+            cond_blockchange.wait(lock, [&height]() EXCLUSIVE_LOCKS_REQUIRED(cs_blockchange) { return latestblock.height >= height || !IsRPCRunning(); });
         } else {
             // Negative timeout clamps to 0: polls once and returns immediately (preserves pre-audit script behavior).
             const int64_t ms = std::max((int64_t)0, std::min((int64_t)timeout, MAX_WAIT_FOR_BLOCK_MS));
-            cond_blockchange.wait_for(lock, std::chrono::milliseconds(ms), [&height]{return latestblock.height >= height || !IsRPCRunning();});
+            cond_blockchange.wait_for(lock, std::chrono::milliseconds(ms), [&height]() EXCLUSIVE_LOCKS_REQUIRED(cs_blockchange) { return latestblock.height >= height || !IsRPCRunning(); });
         }
         block = latestblock;
     }
@@ -755,6 +755,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     obj.pushKV("mediantime",            (int64_t)chainman.ActiveChain().Tip()->GetMedianTimePast());
     obj.pushKV("verificationprogress",  chainman.GuessTipProgress());
     obj.pushKV("initialblockdownload",  chainman.ActiveChainstate().IsInitialBlockDownload());
+    // The variant with the lock: the RPC holds no cs_LastBlockFile.
     obj.pushKV("size_on_disk",          chainman.GetBlockFileManager().CalculateCurrentUsage());
     obj.pushKV("pruned",                chainman.GetBlockFileManager().IsPruneMode());
     if (chainman.GetBlockFileManager().IsPruneMode()) {

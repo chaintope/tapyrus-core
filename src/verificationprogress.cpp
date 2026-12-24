@@ -14,7 +14,7 @@
 
 void VerificationProgress::Set(const ChainTxData& data)
 {
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    LOCK(m_mutex);
     m_data = data;
 }
 
@@ -73,7 +73,7 @@ double VerificationProgress::Guess(const CBlockIndex* pindex) const
 
     int64_t nNow = time(nullptr);
 
-    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    READ_LOCK(m_mutex);
     double fTxTotal;
 
     if (pindex->nChainTx <= m_data.nTxCount) {

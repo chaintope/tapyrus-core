@@ -24,6 +24,7 @@
 #include <rpc/server.h>
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
+#include <reverselock.h>
 #include <rpc/util.h>
 #include <shutdownstatus.h>
 #include <tapyrusmodes.h>
@@ -403,7 +404,7 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
 
     assert(request.context.mempool);
     const CTxMemPool& mempool = *request.context.mempool;
-    LOCK(cs_main);
+    WAIT_LOCK(cs_main, csmain_lock);
 
     std::string strMode = "template";
     UniValue lpval = NullUniValue;
@@ -497,8 +498,8 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
         }
 
         // Release the wallet and main lock while waiting
-        LEAVE_CRITICAL_SECTION(cs_main);
         {
+            REVERSE_LOCK(csmain_lock, cs_main);
             checktxtime = std::chrono::steady_clock::now() + std::chrono::minutes(1);
 
             while (IsRPCRunning() && chainman.WaitForBestBlock(hashWatchedChain, checktxtime) == hashWatchedChain)
@@ -512,7 +513,6 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
                 }
             }
         }
-        ENTER_CRITICAL_SECTION(cs_main);
 
         if (!IsRPCRunning())
             throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Shutting down");

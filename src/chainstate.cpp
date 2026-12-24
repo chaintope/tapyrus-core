@@ -1126,7 +1126,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_pt
         }
 
         // We check shutdown only after giving ActivateBestChainStep a chance to run once so that we
-        // never shutdown before connecting the genesis block during LoadChainTip(). Previously this
+        // never shutdown before connecting the genesis block during the block import. Previously this
         // caused an assert() failure during shutdown in such cases as the UTXO DB flushing checks
         // that the best block hash is non-null.
         if (m_chainman.GetShutdownStatus().IsShutdownRequested())

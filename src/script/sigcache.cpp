@@ -12,7 +12,6 @@
 #include <uint256.h>
 
 #include <mutex>
-#include <shared_mutex>
 
 SignatureCache::SignatureCache()
 {
@@ -26,19 +25,19 @@ void SignatureCache::ComputeEntry(uint256& entry, const uint256& hash, const std
 
 bool SignatureCache::Get(const uint256& entry, const bool erase)
 {
-    std::shared_lock<std::shared_mutex> lock(cs_sigcache);
+    READ_LOCK(cs_sigcache);
     return setValid.contains(entry, erase);
 }
 
 void SignatureCache::Set(const uint256& entry)
 {
-    std::unique_lock<std::shared_mutex> lock(cs_sigcache);
+    LOCK(cs_sigcache);
     setValid.insert(entry);
 }
 
 uint32_t SignatureCache::setup_bytes(size_t n)
 {
-    std::unique_lock<std::shared_mutex> lock(cs_sigcache);
+    LOCK(cs_sigcache);
     return setValid.setup_bytes(n);
 }
 

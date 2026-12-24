@@ -13,13 +13,33 @@
 void CChain::SetTip(CBlockIndex *pindex) {
     if (pindex == nullptr) {
         vChain.clear();
+        m_tip.store(nullptr, std::memory_order_release);
         return;
     }
+    CBlockIndex* tip = pindex;
     vChain.resize(pindex->nHeight + 1);
     while (pindex && vChain[pindex->nHeight] != pindex) {
         vChain[pindex->nHeight] = pindex;
         pindex = pindex->pprev;
     }
+    m_tip.store(tip, std::memory_order_release);
+}
+
+CBlockLocator CChain::LocatorFor(const CBlockIndex *pindex) {
+    int nStep = 1;
+    std::vector<uint256> vHave;
+    vHave.reserve(32);
+
+    while (pindex) {
+        vHave.push_back(pindex->GetBlockHash());
+        if (pindex->nHeight == 0)
+            break;
+        pindex = pindex->GetAncestor(std::max(pindex->nHeight - nStep, 0));
+        if (vHave.size() > 10)
+            nStep *= 2;
+    }
+
+    return CBlockLocator(vHave);
 }
 
 CBlockLocator CChain::GetLocator(const CBlockIndex *pindex) const {

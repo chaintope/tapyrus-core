@@ -15,7 +15,6 @@
 #include <vector>
 #ifdef WIN32
 #include <condition_variable>
-#include <mutex>
 #endif
 
 /**
@@ -80,7 +79,7 @@ private:
     std::vector<ShutdownListener*> m_listeners GUARDED_BY(m_mutex);
     std::atomic<bool> m_fatal_error{false};
 #ifdef WIN32
-    std::mutex m_wake_mutex;
+    Mutex m_wake_mutex;
     std::condition_variable m_wake_cv;
 #else
     int m_pipe_read{-1};

@@ -258,6 +258,19 @@ target_compile_definitions(core_interface_debug INTERFACE
 
 target_compile_definitions(core_interface_debug INTERFACE DEBUG_LOCKORDER)
 
+# Times the lock acquisitions that have to wait and warns about long ones (DEBUG_LOCKWAIT).
+# AUTO measures in Debug builds only, ON in every build type (use it with RelWithDebInfo
+# to check release timing), OFF never.
+set(LOCK_WAIT_MONITOR "AUTO" CACHE STRING "Lock wait measurement: AUTO (Debug builds only), ON or OFF")
+set_property(CACHE LOCK_WAIT_MONITOR PROPERTY STRINGS AUTO ON OFF)
+if(LOCK_WAIT_MONITOR STREQUAL "AUTO")
+  target_compile_definitions(core_interface_debug INTERFACE DEBUG_LOCKWAIT)
+elseif(LOCK_WAIT_MONITOR STREQUAL "ON")
+  target_compile_definitions(core_interface INTERFACE DEBUG_LOCKWAIT)
+elseif(NOT LOCK_WAIT_MONITOR STREQUAL "OFF")
+  message(FATAL_ERROR "LOCK_WAIT_MONITOR must be AUTO, ON or OFF, not \"${LOCK_WAIT_MONITOR}\"")
+endif()
+
 if(WIN32)
   #[=[
   This build system supports two ways to build binaries for Windows.

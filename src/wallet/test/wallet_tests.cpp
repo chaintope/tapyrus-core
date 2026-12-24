@@ -96,7 +96,11 @@ BOOST_FIXTURE_TEST_CASE(rescan, TestChainSetup)
     }
 
     // Prune the older block file.
-    m_node.chainman->GetBlockFileManager().PruneOneBlockFile(oldTip->GetBlockPos().nFile);
+    {
+        BlockFileManager& blockFileManager = m_node.chainman->GetBlockFileManager();
+        LOCK(blockFileManager.cs_LastBlockFile);
+        blockFileManager.PruneOneBlockFile(oldTip->GetBlockPos().nFile);
+    }
     m_node.chainman->GetBlockFileManager().UnlinkPrunedFiles({oldTip->GetBlockPos().nFile});
 
     // Verify ScanForWalletTransactions only picks transactions in the new block

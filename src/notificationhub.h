@@ -121,9 +121,9 @@ private:
     bool WaitForChain(const ShutdownStatus& status, Predicate ready);
 
     //! What start-up waits on: the chain's tip.
-    std::mutex m_chain_mutex;
+    Mutex m_chain_mutex;
     std::condition_variable m_chain_cv;
-    const CBlockIndex* m_tip{nullptr};
+    const CBlockIndex* m_tip GUARDED_BY(m_chain_mutex){nullptr};
 };
 
 /** Shows a fatal error to the user. */

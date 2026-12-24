@@ -204,6 +204,7 @@ add_library(tapyrus_util STATIC EXCLUDE_FROM_ALL
         fs.cpp
         hasher.cpp
         interfaces/handler.cpp
+        lockwaitmonitor.cpp
         logging.cpp
         policy/feerate.cpp
         random.cpp

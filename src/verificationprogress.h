@@ -11,7 +11,6 @@
 #include <sync.h>
 
 #include <cstdint>
-#include <shared_mutex>
 
 class CBlockIndex;
 
@@ -45,8 +44,8 @@ public:
     double Guess(const CBlockIndex* pindex) const;
 
 private:
-    mutable std::shared_mutex m_mutex;
-    ChainTxData m_data;
+    mutable SharedMutex m_mutex;
+    ChainTxData m_data GUARDED_BY(m_mutex);
 };
 
 #endif // TAPYRUS_VERIFICATIONPROGRESS_H
