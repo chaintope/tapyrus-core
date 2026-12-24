@@ -6,11 +6,11 @@
 #define TAPYRUS_XFIELDINDEX_H
 
 #include <primitives/xfieldvalues.h>
+#include <sync.h>
 #include <uint256.h>
 
 #include <cstdint>
 #include <map>
-#include <shared_mutex>
 #include <variant>
 #include <vector>
 
@@ -60,7 +60,7 @@ public:
     template <typename T>
     void GetLatest(TAPYRUS_XFIELDTYPES type, T& xfieldval) const
     {
-        std::shared_lock<std::shared_mutex> lock(m_mutex);
+        READ_LOCK(m_mutex);
         xfieldval = std::get<T>(ValueAfterLocked(type, m_tip));
     }
 
@@ -77,21 +77,21 @@ public:
     void ToUniValue(TAPYRUS_XFIELDTYPES type, UniValue* xfieldChanges) const;
 
 private:
-    XFieldData ValueAfterLocked(TAPYRUS_XFIELDTYPES type, const CBlockIndex* prev) const;
-    XFieldData GenesisValue(TAPYRUS_XFIELDTYPES type) const;
-    std::vector<Change> ActiveChangesLocked(TAPYRUS_XFIELDTYPES type) const;
+    XFieldData ValueAfterLocked(TAPYRUS_XFIELDTYPES type, const CBlockIndex* prev) const SHARED_LOCKS_REQUIRED(m_mutex);
+    XFieldData GenesisValue(TAPYRUS_XFIELDTYPES type) const SHARED_LOCKS_REQUIRED(m_mutex);
+    std::vector<Change> ActiveChangesLocked(TAPYRUS_XFIELDTYPES type) const SHARED_LOCKS_REQUIRED(m_mutex);
     //! Recomputes m_reorg_height after the tip or the changes moved.
-    void UpdateReorgHeightLocked();
+    void UpdateReorgHeightLocked() EXCLUSIVE_LOCKS_REQUIRED(m_mutex);
 
-    mutable std::shared_mutex m_mutex;
+    mutable SharedMutex m_mutex;
     //! Per type, the headers that change it, by their height; sibling headers can share a height.
-    std::map<TAPYRUS_XFIELDTYPES, std::multimap<int32_t, const CBlockIndex*>> m_changes;
-    XFieldAggPubKey m_genesis_aggpubkey;
-    XFieldMaxBlockSize m_genesis_max_block_size;
-    uint256 m_genesis_hash;
-    const CBlockIndex* m_tip{nullptr};
+    std::map<TAPYRUS_XFIELDTYPES, std::multimap<int32_t, const CBlockIndex*>> m_changes GUARDED_BY(m_mutex);
+    XFieldAggPubKey m_genesis_aggpubkey GUARDED_BY(m_mutex);
+    XFieldMaxBlockSize m_genesis_max_block_size GUARDED_BY(m_mutex);
+    uint256 m_genesis_hash GUARDED_BY(m_mutex);
+    const CBlockIndex* m_tip GUARDED_BY(m_mutex){nullptr};
     //! GetReorgHeight(), kept current as the tip and the changes move.
-    int32_t m_reorg_height{0};
+    int32_t m_reorg_height GUARDED_BY(m_mutex){0};
 };
 
 #endif // TAPYRUS_XFIELDINDEX_H

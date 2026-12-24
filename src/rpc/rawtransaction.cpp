@@ -276,6 +276,7 @@ static UniValue gettxoutproof(const JSONRPCRequest& request)
         }
     } else {
         LOCK(cs_main);
+        LOCK(chainman.ActiveChainstate().m_cs_utxo);
 
         // Loop through txids and try to find which block they're in. Exit loop once a block is found.
         for (const auto& tx : setTxids) {
@@ -783,6 +784,7 @@ static UniValue combinerawtransaction(const JSONRPCRequest& request)
         assert(request.context.mempool);
         const CTxMemPool& mempool = *request.context.mempool;
         LOCK(cs_main);
+        LOCK(chainman.ActiveChainstate().m_cs_utxo);
         LOCK(mempool.cs);
         CCoinsViewCache &viewChain = chainman.ActiveChainstate().CoinsTip();
         CCoinsViewMemPool viewMempool(&viewChain, mempool);
@@ -1198,11 +1200,15 @@ static UniValue sendrawtransaction(const JSONRPCRequest& request)
     CTxMemPool& mempool = *request.context.mempool;
     LOCK(cs_main);
     ChainstateManager& chainman = EnsureChainman(request.context);
-    CCoinsViewCache &view = chainman.ActiveChainstate().CoinsTip();
     bool fHaveChain = false;
-    for (size_t o = 0; !fHaveChain && o < tx->vout.size(); o++) {
-        const Coin& existingCoin = view.AccessCoin(COutPoint(hashTx, o));
-        fHaveChain = !existingCoin.IsSpent();
+    {
+        Chainstate& chainstate = chainman.ActiveChainstate();
+        LOCK(chainstate.m_cs_utxo);
+        CCoinsViewCache &view = chainstate.CoinsTip();
+        for (size_t o = 0; !fHaveChain && o < tx->vout.size(); o++) {
+            const Coin& existingCoin = view.AccessCoin(COutPoint(hashTx, o));
+            fHaveChain = !existingCoin.IsSpent();
+        }
     }
     bool fHaveMempool = mempool.exists(hashTx);
     if (!fHaveMempool && !fHaveChain) {

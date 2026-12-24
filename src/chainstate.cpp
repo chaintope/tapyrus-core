@@ -126,17 +126,20 @@ void ChainstateManager::NotifyHeaderTip() {
 void Chainstate::InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool should_wipe)
 {
     LOCK(cs_main);
+    LOCK(m_cs_utxo);
     m_coins_views = std::make_unique<CoinsViews>(m_chainman.IssuedColorIds(), cache_size_bytes, in_memory, should_wipe, m_chainman.DatabaseOptions(), m_chainman.CoinsDBWriteOptions(), m_chainman.Notifications());
 }
 
 void Chainstate::CheckMempool()
 {
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
     m_mempool.check(CoinsTip(), m_chain.Height() + 1);
 }
 
 void Chainstate::InitCoinsCache()
 {
+    LOCK(m_cs_utxo);
     assert(m_coins_views);
     m_coins_views->InitCache();
 }
@@ -292,7 +295,10 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
 void Chainstate::UpdateTip()
 {
     AssertLockHeld(::cs_main);
+    AssertLockHeld(m_cs_utxo);
     const CBlockIndex* pindexNew = m_chain.Tip();
+    // Readers that hold only m_cs_utxo take the tip for the coins' best block.
+    assert(CoinsTip().GetBestBlock() == pindexNew->GetBlockHash());
 
     // New best block
     m_mempool.AddTransactionsUpdated(1);
@@ -360,12 +366,13 @@ void Chainstate::CheckForkWarningConditionsOnNewFork(CBlockIndex* pindexNewForkT
 
 size_t Chainstate::MempoolUsage() const
 {
-    return m_mempool.DynamicMemoryUsage();
+    return m_mempool.DynamicMemoryUsageSnapshot();
 }
 
 void Chainstate::FindCoins(std::map<COutPoint, Coin>& coins)
 {
-    LOCK2(cs_main, m_mempool.cs);
+    LOCK2(cs_main, m_cs_utxo);
+    LOCK(m_mempool.cs);
     CCoinsViewMemPool mempool_view(&CoinsTip(), m_mempool);
     for (auto& [outpoint, coin] : coins) {
         if (!mempool_view.GetCoin(outpoint, coin)) coin.Clear();
@@ -374,7 +381,8 @@ void Chainstate::FindCoins(std::map<COutPoint, Coin>& coins)
 
 void Chainstate::RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, int32_t newBlockHeight)
 {
-    AssertLockHeld(cs_main); // coins tip access
+    AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo); // coins tip access
     LOCK(m_mempool.cs);
     // Wrap CCoinsViewMemPool in a CCoinsViewCache so it satisfies CheckInputs's
     // parameter type while still resolving intra-mempool dependencies.
@@ -445,6 +453,7 @@ void Chainstate::UpdateMempoolForReorg(DisconnectedBlockTransactions &disconnect
     m_mempool.UpdateTransactionsFromBlock(vHashUpdate);
 
     // We also need to remove any now-immature transactions
+    LOCK(m_cs_utxo);
     CCoinsViewMemPool viewMemPool(&CoinsTip(), m_mempool);
     const int flags = PolicyConstants::STANDARD_LOCKTIME_VERIFY_FLAGS;
     const auto is_final = [&](CTxMemPool::txiter it) EXCLUSIVE_LOCKS_REQUIRED(::cs_main, m_mempool.cs) {
@@ -745,6 +754,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
 bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransactions *disconnectpool)
 {
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
 
     CBlockIndex *pindexDelete = m_chain.Tip();
     assert(pindexDelete);
@@ -803,6 +813,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
 bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, const std::shared_ptr<const CBlock>& pblock, ConnectTrace& connectTrace, DisconnectedBlockTransactions &disconnectpool)
 {
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
 
     assert(pindexNew->pprev == m_chain.Tip());
     // Read block from disk.
@@ -958,7 +969,12 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
     bool fBlocksDisconnected = false;
     DisconnectedBlockTransactions disconnectpool;
     while (m_chain.Tip() && m_chain.Tip() != pindexFork) {
-        if (!DisconnectTip(state, &disconnectpool)) {
+        bool disconnected;
+        {
+            LOCK(m_cs_utxo);
+            disconnected = DisconnectTip(state, &disconnectpool);
+        }
+        if (!disconnected) {
             // This is likely a fatal error, but keep the mempool consistent,
             // just in case. Only remove from the mempool in this case.
             UpdateMempoolForReorg(disconnectpool, false);
@@ -987,7 +1003,12 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
         // Connect new blocks.
         for (auto it = vpindexToConnect.rbegin(); it != vpindexToConnect.rend(); ++it) {
             CBlockIndex *pindexConnect = *it;
-            if (!ConnectTip(state, pindexConnect, pindexConnect == pindexMostWork ? pblock : std::shared_ptr<const CBlock>(), connectTrace, disconnectpool)) {
+            bool connected;
+            {
+                LOCK(m_cs_utxo);
+                connected = ConnectTip(state, pindexConnect, pindexConnect == pindexMostWork ? pblock : std::shared_ptr<const CBlock>(), connectTrace, disconnectpool);
+            }
+            if (!connected) {
                 if (state.IsInvalid()) {
                     // The block violates a consensus rule.
                     if (!state.CorruptionPossible()) {
@@ -1020,7 +1041,10 @@ bool Chainstate::ActivateBestChainStep(CValidationState& state, CBlockIndex* pin
         // any disconnected transactions back to the mempool.
         UpdateMempoolForReorg(disconnectpool, true);
     }
-    CheckMempool();
+    {
+        LOCK(m_cs_utxo);
+        CheckMempool();
+    }
 
     // Callbacks/notifications for a new best chain.
     if (fInvalidFound)
@@ -1088,7 +1112,8 @@ bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_pt
 
                 bool fInvalidFound = false;
                 std::shared_ptr<const CBlock> nullBlockPtr;
-                if (!ActivateBestChainStep(state, pindexMostWork, pblock && pblock->GetHash() == pindexMostWork->GetBlockHash() ? pblock : nullBlockPtr, fInvalidFound, connectTrace))
+                const bool step_done = ActivateBestChainStep(state, pindexMostWork, pblock && pblock->GetHash() == pindexMostWork->GetBlockHash() ? pblock : nullBlockPtr, fInvalidFound, connectTrace);
+                if (!step_done)
                     return false;
                 blocks_connected = true;
 
@@ -1126,7 +1151,7 @@ bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_pt
         }
 
         // We check shutdown only after giving ActivateBestChainStep a chance to run once so that we
-        // never shutdown before connecting the genesis block during LoadChainTip(). Previously this
+        // never shutdown before connecting the genesis block during the block import. Previously this
         // caused an assert() failure during shutdown in such cases as the UTXO DB flushing checks
         // that the best block hash is non-null.
         if (m_chainman.GetShutdownStatus().IsShutdownRequested())
@@ -1135,6 +1160,8 @@ bool Chainstate::ActivateBestChain(CValidationState &state, const std::shared_pt
     CheckBlockIndex();
 
     // Write changes periodically to disk, after relay.
+    LOCK(cs_main);
+    LOCK(m_cs_utxo);
     if (!FlushStateToDisk(state, FlushStateMode::PERIODIC)) {
         return false;
     }
@@ -1160,7 +1187,12 @@ bool Chainstate::InvalidateBlock(CValidationState& state, CBlockIndex *pindex)
         pindex_was_in_chain = true;
         // ActivateBestChain considers blocks already in the active chain
         // unconditionally valid already, so force disconnect away from it.
-        if (!DisconnectTip(state, &disconnectpool)) {
+        bool disconnected;
+        {
+            LOCK(m_cs_utxo);
+            disconnected = DisconnectTip(state, &disconnectpool);
+        }
+        if (!disconnected) {
             // It's probably hopeless to try to make the mempool consistent
             // here if DisconnectTip failed, but we can try.
             UpdateMempoolForReorg(disconnectpool, false);
@@ -1434,7 +1466,10 @@ bool Chainstate::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, CValid
         return state.Error(std::string("System error: ") + e.what());
     }
 
-    FlushStateToDisk(state, FlushStateMode::NONE);
+    {
+        LOCK(m_cs_utxo);
+        FlushStateToDisk(state, FlushStateMode::NONE);
+    }
 
     CheckBlockIndex();
 
@@ -1503,6 +1538,7 @@ bool Chainstate::ReplayBlocks()
 {
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     LOCK(cs_main);
+    LOCK(m_cs_utxo);
     CCoinsView* view = &CoinsDB();
 
     CCoinsViewCache cache(view);

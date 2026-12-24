@@ -177,11 +177,7 @@ void BaseIndex::ChainStateFlushed(const CBlockLocator& locator)
     }
 
     const uint256& locator_tip_hash = locator.vHave.front();
-    const CBlockIndex* locator_tip_index;
-    {
-        LOCK(cs_main);
-        locator_tip_index = blockIndex.LookupBlockIndex(locator_tip_hash);
-    }
+    const CBlockIndex* locator_tip_index = blockIndex.LookupBlockIndexShared(locator_tip_hash);
 
     if (!locator_tip_index) {
         m_notifications.ReportFatalError(FatalErrorReason::INDEX_LOCATOR_BLOCK_NOT_FOUND, locator_tip_hash.ToString());

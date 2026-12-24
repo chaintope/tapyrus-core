@@ -197,7 +197,7 @@ void NotificationHub::ReportTransactionChanged(const std::string& wallet_name, c
 void NotificationHub::ReportBlockTip(const CBlockIndex& tip)
 {
     {
-        std::lock_guard<std::mutex> lock(m_chain_mutex);
+        LOCK(m_chain_mutex);
         m_tip = &tip;
     }
     m_chain_cv.notify_all();
@@ -207,7 +207,7 @@ void NotificationHub::ReportBlockTip(const CBlockIndex& tip)
 template <typename Predicate>
 bool NotificationHub::WaitForChain(const ShutdownStatus& status, Predicate ready)
 {
-    std::unique_lock<std::mutex> lock(m_chain_mutex);
+    WAIT_LOCK(m_chain_mutex, lock);
     // A signal handler only sets the status, so it is checked between short waits.
     while (!ready()) {
         if (status.IsShutdownRequested()) return false;
@@ -218,7 +218,7 @@ bool NotificationHub::WaitForChain(const ShutdownStatus& status, Predicate ready
 
 bool NotificationHub::WaitForTip(const ShutdownStatus& status)
 {
-    return WaitForChain(status, [this] { return m_tip != nullptr; });
+    return WaitForChain(status, [this]() EXCLUSIVE_LOCKS_REQUIRED(m_chain_mutex) { return m_tip != nullptr; });
 }
 
 void NotificationHub::ReportUpgradeProgress(int percent)

@@ -44,7 +44,10 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
     Chainstate& chainstate = ActiveChainstate();
     try {
         UnloadBlockIndex();
-        chainstate.ResetCoinsViews();
+        {
+            LOCK(chainstate.m_cs_utxo);
+            chainstate.ResetCoinsViews();
+        }
         // Close the previous attempt's block tree database; opening one that
         // wipes deletes the existing files, which fails while they are open.
         m_block_index.CloseDB();
@@ -97,7 +100,12 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
 
         // If necessary, upgrade from older database format.
         // This is a no-op if we cleared the coinsviewdb with -reindex or -reindex-chainstate
-        if (!chainstate.CoinsDB().Upgrade(m_shutdown_status)) {
+        bool upgraded;
+        {
+            LOCK(chainstate.m_cs_utxo);
+            upgraded = chainstate.CoinsDB().Upgrade(m_shutdown_status);
+        }
+        if (!upgraded) {
             if (m_shutdown_status.IsShutdownRequested()) return {ChainstateLoadStatus::INTERRUPTED, {}};
             return {ChainstateLoadStatus::FAILURE, _("Error upgrading chainstate database")};
         }
@@ -110,7 +118,11 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
         // The on-disk coinsdb is now in a good state, create the cache
         chainstate.InitCoinsCache();
 
-        const bool is_coinsview_empty{wipe_block_tree || IsReindexingChainState() || chainstate.CoinsTip().GetBestBlock().IsNull()};
+        bool is_coinsview_empty{wipe_block_tree || IsReindexingChainState()};
+        if (!is_coinsview_empty) {
+            LOCK(chainstate.m_cs_utxo);
+            is_coinsview_empty = chainstate.CoinsTip().GetBestBlock().IsNull();
+        }
         if (!is_coinsview_empty) {
             // LoadChainTip sets the active chain based on the coins tip's best block
             if (!chainstate.LoadChainTip()) {
@@ -132,7 +144,12 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
         // The issued NON_REISSUABLE and NFT colorIds live in the chainstate database, so
         // -reindex and -reindex-chainstate wipe them with the coins, and ConnectBlock rebuilds both.
         std::set<ColorIdentifier> color_ids;
-        if (!chainstate.CoinsDB().LoadIssuedColorIds(color_ids)) {
+        bool color_ids_loaded;
+        {
+            LOCK(chainstate.m_cs_utxo);
+            color_ids_loaded = chainstate.CoinsDB().LoadIssuedColorIds(color_ids);
+        }
+        if (!color_ids_loaded) {
             return {ChainstateLoadStatus::FAILURE, _("Failed to load issued colorId set from chainstate database")};
         }
         m_issued_colorids.SetConfirmed(std::move(color_ids));
@@ -151,6 +168,7 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
                         "Only rebuild the block database if you are sure that your computer's date and time are correct")};
             }
 
+            LOCK(chainstate.m_cs_utxo);
             if (!CVerifyDB().VerifyDB(chainstate, &chainstate.CoinsDB(), CheckLevel(), CheckBlocks())) {
                 if (m_shutdown_status.IsShutdownRequested()) return {ChainstateLoadStatus::INTERRUPTED, {}};
                 return {ChainstateLoadStatus::FAILURE, _("Corrupted block database detected")};

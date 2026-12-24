@@ -109,7 +109,7 @@ bool NodeShutdownRequestManager::Request()
 {
     bool first;
     {
-        std::lock_guard<std::mutex> lock(m_wake_mutex);
+        LOCK(m_wake_mutex);
         first = m_status.Request();
     }
     m_wake_cv.notify_all();
@@ -118,7 +118,7 @@ bool NodeShutdownRequestManager::Request()
 
 bool NodeShutdownRequestManager::WaitUntil(std::chrono::steady_clock::time_point deadline)
 {
-    std::unique_lock<std::mutex> lock(m_wake_mutex);
+    WAIT_LOCK(m_wake_mutex, lock);
     // Some standard libraries overflow converting time_point::max() for wait_until.
     if (deadline == std::chrono::steady_clock::time_point::max()) {
         m_wake_cv.wait(lock, [this] { return m_status.IsShutdownRequested(); });

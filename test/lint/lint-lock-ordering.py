@@ -97,6 +97,8 @@ IGNORED_NAMES: Set[str] = {
     # Test-only dummy node fields — not real per-node mutexes
     'dummyNode.cs_sendProcessing', 'dummyNode1.cs_sendProcessing',
     'dummyNode2.cs_sendProcessing',
+    # The lock order unit tests take these in both orders on purpose
+    'mutex1', 'mutex2',
 }
 
 # ---------------------------------------------------------------------------
@@ -164,9 +166,12 @@ RE_FN_SIGNATURE_END = re.compile(r'\)\s*(?:(?:const|noexcept|override|final)\s*)
 # ---------------------------------------------------------------------------
 # Function-body extractor (brace counting)
 # ---------------------------------------------------------------------------
-def iter_function_bodies(src: str) -> List[Tuple[int, str]]:
+def iter_function_bodies(src: str) -> List[Tuple[int, str, str]]:
     """
-    Yield (start_line, body_text) for each function or method body.
+    Yield (start_line, body_text, signature) for each function or method body.
+    The signature is the text of the function or lambda header, from the end
+    of the previous statement up to the opening '{'; the lock annotations of
+    that function are in it, not in the body.
 
     A brace block is treated as a function body when the text between the
     previous '}' (or start of file) and the opening '{' ends with ')' or a
@@ -176,8 +181,8 @@ def iter_function_bodies(src: str) -> List[Tuple[int, str]]:
     edges that arise from treating an entire namespace as one function body.
     """
     bodies = []
-    # Stack entries: (is_function_body, body_start_idx, body_start_line)
-    stack: List[Tuple[bool, int, int]] = []
+    # Stack entries: (is_function_body, body_start_idx, body_start_line, signature)
+    stack: List[Tuple[bool, int, int, str]] = []
     seg_start = 0   # position right after the last '{' or '}'
     line_no = 1
 
@@ -187,14 +192,14 @@ def iter_function_bodies(src: str) -> List[Tuple[int, str]]:
         elif ch == '{':
             preceding = src[seg_start:i]
             is_fn = bool(RE_FN_SIGNATURE_END.search(preceding))
-            stack.append((is_fn, i + 1, line_no))
+            stack.append((is_fn, i + 1, line_no, preceding.rsplit(';', 1)[-1]))
             seg_start = i + 1
         elif ch == '}':
             seg_start = i + 1
             if stack:
-                is_fn, body_start, body_start_line = stack.pop()
+                is_fn, body_start, body_start_line, signature = stack.pop()
                 if is_fn:
-                    bodies.append((body_start_line, src[body_start:i]))
+                    bodies.append((body_start_line, src[body_start:i], signature))
 
     return bodies
 
@@ -218,12 +223,14 @@ def extract_orderings(filepath: str) -> List[Ordering]:
         orderings.append(Ordering(a, b, filepath, line_no))
 
     # --- Pass 2: per-function analysis ---
-    for func_start_line, body in iter_function_bodies(src):
-        # Collect AssertLockHeld / EXCLUSIVE_LOCKS_REQUIRED at top of body
+    for func_start_line, body, signature in iter_function_bodies(src):
+        # Collect AssertLockHeld from the body and the function's own
+        # EXCLUSIVE_LOCKS_REQUIRED from its signature. An annotation inside the
+        # body belongs to a nested lambda, whose own body is analysed separately.
         asserted: Set[str] = set()
         for m in RE_ASSERTLHD.finditer(body):
             asserted.add(normalise(m.group(1)))
-        for m in RE_EXCL_ANN.finditer(body):
+        for m in RE_EXCL_ANN.finditer(signature):
             for tok in m.group(1).split(','):
                 asserted.add(normalise(tok))
 

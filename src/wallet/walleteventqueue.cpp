@@ -23,14 +23,14 @@ WalletEventQueue::~WalletEventQueue()
 void WalletEventQueue::Start(interfaces::Chain& chain)
 {
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         assert(!m_running && !m_thread.joinable());
         m_stop = false;
         m_running = true;
     }
     m_thread = std::thread(&TraceThread, "wallet", [this] { ThreadMain(); });
     std::unique_ptr<interfaces::Handler> handler = chain.handleNotifications(*this);
-    std::lock_guard<std::mutex> lock(m_mutex);
+    LOCK(m_mutex);
     m_handler = std::move(handler);
 }
 
@@ -38,7 +38,7 @@ void WalletEventQueue::Stop()
 {
     std::unique_ptr<interfaces::Handler> handler;
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         handler = std::move(m_handler);
         m_stop = true;
     }
@@ -47,7 +47,7 @@ void WalletEventQueue::Stop()
     m_cond.notify_all();
     if (m_thread.joinable()) m_thread.join();
 
-    std::lock_guard<std::mutex> lock(m_mutex);
+    LOCK(m_mutex);
     for (CWallet* wallet : m_wallets) wallet->SetEventQueue(nullptr);
     m_wallets.clear();
     m_tasks.clear();
@@ -56,7 +56,7 @@ void WalletEventQueue::Stop()
 void WalletEventQueue::Register(CWallet& wallet)
 {
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         if (std::find(m_wallets.begin(), m_wallets.end(), &wallet) != m_wallets.end()) return;
         m_wallets.push_back(&wallet);
     }
@@ -69,13 +69,13 @@ void WalletEventQueue::Unregister(CWallet& wallet)
     AssertLockNotHeld(cs_main);
     AssertLockNotHeld(wallet.cs_wallet);
     wallet.SetEventQueue(nullptr);
-    std::unique_lock<std::mutex> lock(m_mutex);
+    WAIT_LOCK(m_mutex, lock);
     m_wallets.erase(std::remove(m_wallets.begin(), m_wallets.end(), &wallet), m_wallets.end());
     if (OnWalletThread()) return;
     // Counts, not the flags: the wallet thread starts the next event without releasing m_mutex.
     const uint64_t delivered{m_delivered + (m_delivering ? 1 : 0)};
     const uint64_t tasks_done{m_tasks_done + (m_task_running ? 1 : 0)};
-    m_cond.wait(lock, [this, delivered, tasks_done] {
+    m_cond.wait(lock, [this, delivered, tasks_done]() EXCLUSIVE_LOCKS_REQUIRED(m_mutex) {
         return (m_delivered >= delivered && m_tasks_done >= tasks_done) || !m_running;
     });
 }
@@ -84,7 +84,7 @@ void WalletEventQueue::ResendWalletTransactions()
 {
     std::vector<CWallet*> wallets;
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         wallets = m_wallets;
     }
     for (CWallet* wallet : wallets) wallet->ResendWalletTransactions();
@@ -93,7 +93,7 @@ void WalletEventQueue::ResendWalletTransactions()
 void WalletEventQueue::ScheduleEvery(std::function<void()> task, std::chrono::milliseconds interval)
 {
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         m_tasks.push_back({std::move(task), interval, std::chrono::steady_clock::now() + interval});
     }
     m_cond.notify_all();
@@ -101,16 +101,16 @@ void WalletEventQueue::ScheduleEvery(std::function<void()> task, std::chrono::mi
 
 void WalletEventQueue::CancelTasks()
 {
-    std::unique_lock<std::mutex> lock(m_mutex);
+    WAIT_LOCK(m_mutex, lock);
     m_tasks.clear();
     if (OnWalletThread()) return;
-    m_cond.wait(lock, [this] { return !m_task_running; });
+    m_cond.wait(lock, [this]() EXCLUSIVE_LOCKS_REQUIRED(m_mutex) { return !m_task_running; });
 }
 
 void WalletEventQueue::InterruptTasks()
 {
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         m_tasks.clear();
     }
     m_cond.notify_all();
@@ -119,18 +119,18 @@ void WalletEventQueue::InterruptTasks()
 void WalletEventQueue::Sync()
 {
     AssertLockNotHeld(cs_main);
-    std::unique_lock<std::mutex> lock(m_mutex);
+    WAIT_LOCK(m_mutex, lock);
     if (OnWalletThread()) return;
     const uint64_t target{m_queued};
-    m_cond.wait(lock, [this, target] { return m_delivered >= target || !m_running; });
+    m_cond.wait(lock, [this, target]() EXCLUSIVE_LOCKS_REQUIRED(m_mutex) { return m_delivered >= target || !m_running; });
 }
 
 void WalletEventQueue::Add(Event event, bool block)
 {
     {
-        std::unique_lock<std::mutex> lock(m_mutex);
+        WAIT_LOCK(m_mutex, lock);
         // The wallet thread cannot wait for itself to drain the queue.
-        m_cond.wait(lock, [this, block] {
+        m_cond.wait(lock, [this, block]() EXCLUSIVE_LOCKS_REQUIRED(m_mutex) {
             const bool room{block ? m_pending_blocks < MAX_PENDING_BLOCK_EVENTS : m_events.size() - m_pending_blocks < MAX_PENDING_OTHER_EVENTS};
             return room || m_stop || !m_running || OnWalletThread();
         });
@@ -144,7 +144,7 @@ void WalletEventQueue::Add(Event event, bool block)
 
 void WalletEventQueue::ThreadMain()
 {
-    std::unique_lock<std::mutex> lock(m_mutex);
+    WAIT_LOCK(m_mutex, lock);
     m_thread_id = std::this_thread::get_id();
     while (true) {
         if (!m_events.empty()) {
@@ -155,7 +155,7 @@ void WalletEventQueue::ThreadMain()
             m_delivering = true;
             m_cond.notify_all();
             {
-                reverse_lock<std::unique_lock<std::mutex>> unlock(lock);
+                REVERSE_LOCK(lock, m_mutex);
                 for (CWallet* wallet : wallets) event(*wallet);
             }
             m_delivering = false;
@@ -175,7 +175,7 @@ void WalletEventQueue::ThreadMain()
                 std::function<void()> task{periodic.task};
                 m_task_running = true;
                 {
-                    reverse_lock<std::unique_lock<std::mutex>> unlock(lock);
+                    REVERSE_LOCK(lock, m_mutex);
                     task();
                 }
                 m_task_running = false;

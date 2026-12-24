@@ -767,10 +767,12 @@ bool PeerManager::AlreadyHave(const CInv& inv)
 
             if (m_orphan_tx_pool.HaveTx(inv.hash)) return true;
 
-            return recentRejects->contains(inv.hash) ||
-                   m_mempool.exists(inv.hash) ||
-                   m_chainman.ActiveChainstate().CoinsTip().HaveCoinInCache(COutPoint(inv.hash, 0)) || // Best effort: only try output 0 and 1
-                   m_chainman.ActiveChainstate().CoinsTip().HaveCoinInCache(COutPoint(inv.hash, 1));
+            if (recentRejects->contains(inv.hash) || m_mempool.exists(inv.hash)) return true;
+
+            Chainstate& chainstate = m_chainman.ActiveChainstate();
+            LOCK(chainstate.m_cs_utxo);
+            return chainstate.CoinsTip().HaveCoinInCache(COutPoint(inv.hash, 0)) || // Best effort: only try output 0 and 1
+                   chainstate.CoinsTip().HaveCoinInCache(COutPoint(inv.hash, 1));
         }
     case MSG_BLOCK:
         return blockIndex.LookupBlockIndex(inv.hash) != nullptr;
@@ -1332,7 +1334,11 @@ void PeerManager::ProcessOrphanTx(std::set<uint256>& orphan_work_set)
             m_orphan_tx_pool.EraseOrphanTx(orphanHash);
             done = true;
         }
-        m_chainman.ActiveChainstate().CheckMempool();
+        {
+            Chainstate& chainstate = m_chainman.ActiveChainstate();
+            LOCK(chainstate.m_cs_utxo);
+            chainstate.CheckMempool();
+        }
 
         for(auto& tx:result.replaced) {
             AddToCompactExtraTransactions(tx);
@@ -2020,7 +2026,11 @@ bool PeerManager::ProcessMessage(CNode* pfrom, const std::string& strCommand, CD
         MempoolAcceptResult result;
         if (!AlreadyHave(inv) &&
             m_chainman.ActiveChainstate().AcceptToMemoryPool(ptx, MempoolAcceptOptions{}, result)) {
-            m_chainman.ActiveChainstate().CheckMempool();
+            {
+                Chainstate& chainstate = m_chainman.ActiveChainstate();
+                LOCK(chainstate.m_cs_utxo);
+                chainstate.CheckMempool();
+            }
             RelayTransaction(tx);
             m_orphan_tx_pool.AddChildrenToWorkSet(tx, pfrom->orphan_work_set);
 

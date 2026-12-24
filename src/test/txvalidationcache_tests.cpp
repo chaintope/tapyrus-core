@@ -122,7 +122,7 @@ BOOST_FIXTURE_TEST_CASE(tx_mempool_block_doublespend, TestChainSetup)
 // should fail.
 // Capture this interaction with the upgraded_nop argument: set it when evaluating
 // any script flag that is implemented as an upgraded NOP code.
-static void ValidateCheckInputsForAllFlags(ChainstateManager& chainman, const CTransaction &tx, uint32_t failing_flags, bool add_to_cache) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+static void ValidateCheckInputsForAllFlags(ChainstateManager& chainman, const CTransaction &tx, uint32_t failing_flags, bool add_to_cache) EXCLUSIVE_LOCKS_REQUIRED(cs_main, chainman.ActiveChainstate().m_cs_utxo)
 {
     constexpr unsigned int test_flags_list[] = {SCRIPT_VERIFY_NONE,
         SCRIPT_VERIFY_SIGPUSHONLY,
@@ -217,6 +217,7 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, TestChainSetup)
         // spend_tx is valid according to DERSIG
         {
             LOCK(cs_main);
+            LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
 
             CValidationState state;
 
@@ -268,6 +269,7 @@ BOOST_FIXTURE_TEST_CASE(checkinputs_test, TestChainSetup)
         block = CreateAndProcessBlock({spend_tx}, p2pk_scriptPubKey);
 
         LOCK(cs_main);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         BOOST_CHECK(m_node.chainman->ActiveChain().Tip()->GetBlockHash() == block.GetHash());
         BOOST_CHECK(m_node.chainman->ActiveChainstate().CoinsTip().GetBestBlock() == block.GetHash());
         BOOST_CHECK_EQUAL(block.proof.size(), CPubKey::SCHNORR_SIGNATURE_SIZE);

@@ -198,6 +198,7 @@ bool Chainstate::CheckSequenceLocks(const CTransaction &tx, int flags, CCoinsVie
     return ContextualConsensusRules::EvaluateSequenceLocks(index, lockPair);
 }
 void Chainstate::LimitMempoolSize() {
+    AssertLockHeld(m_cs_utxo);
     CCoinsViewCache& coins_cache{CoinsTip()};
     int expired = m_mempool.Expire();
     if (expired != 0) {
@@ -231,6 +232,7 @@ bool Chainstate::IsCurrentForFeeEstimation()
 bool Chainstate::CheckInputsFromMempoolAndCache(bool in_package, const CTransaction& tx, CValidationState& state, const CCoinsViewCache& view,
                  unsigned int flags, bool cacheSigStore) {
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
 
     // m_mempool.cs should be locked already, but go ahead and re-take the lock here
     // to enforce that mempool doesn't change between when we check the view
@@ -309,6 +311,7 @@ static bool CheckConflictsInMempool(const CTxMemPool& pool, const CTransaction& 
 
 bool Chainstate::DoAllInputsExist(const CTransaction& tx, CValidationState& state, std::vector<COutPoint>& coins_to_uncache, std::vector<COutPoint>& missing_inputs, CCoinsViewCache &view)
 {
+    AssertLockHeld(m_cs_utxo);
     for (const CTxIn& txin : tx.vin) {
         if (!CoinsTip().HaveCoinInCache(txin.prevout)) {
             coins_to_uncache.push_back(txin.prevout);
@@ -336,6 +339,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
     const CTransaction& tx = *ptx;
     const uint256 hash = tx.GetHashMalFix();
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
 
     CValidationState& state = result.state;
     LOCK(m_mempool.cs); // mempool "read lock" (held through TransactionAddedToMempool())
@@ -681,6 +685,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
 bool Chainstate::AcceptToMemoryPool(const CTransactionRef& tx, const MempoolAcceptOptions& options, MempoolAcceptResult& result)
 {
     AssertLockHeld(cs_main);
+    LOCK(m_cs_utxo);
     CCoinsViewMemPool view(&CoinsTip(), m_mempool);
     return AcceptSingleTransaction(tx, options, view, /*in_package=*/false, result);
 }
@@ -688,6 +693,7 @@ bool Chainstate::AcceptToMemoryPool(const CTransactionRef& tx, const MempoolAcce
 bool Chainstate::AcceptSingleTransaction(const CTransactionRef& tx, const MempoolAcceptOptions& options, CCoinsViewMemPool& view, bool in_package, MempoolAcceptResult& result)
 {
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
     // TODO: options.accept_time is not used; the entry records the current time.
     MempoolAcceptOptions stamped{options};
     stamped.accept_time = GetTime();
@@ -741,6 +747,7 @@ bool Chainstate::SubmitPackageToMempool(const Package& package,
         // Held for the whole package so no block connects mid-package and the
         // results below describe only what the package itself did to the mempool.
         LOCK(::cs_main);
+        LOCK(m_cs_utxo);
         if (options.test_only) {
             auto virtual_view = std::make_unique<CCoinsViewVirtualMemPool>(&CoinsTip(), m_mempool);
             virtualView = virtual_view.get();
@@ -847,7 +854,9 @@ bool GetTransaction(ChainstateManager& chainman, TxIndex* txindex, const uint256
         }
 
         if (fAllowSlow) { // use coin database to locate block that contains transaction, and scan it
-            const Coin& coin = AccessByTxid(chainman.ActiveChainstate().CoinsTip(), hash);
+            Chainstate& chainstate = chainman.ActiveChainstate();
+            LOCK(chainstate.m_cs_utxo);
+            const Coin& coin = AccessByTxid(chainstate.CoinsTip(), hash);
             if (!coin.IsSpent()) pindexSlow = chainman.ActiveChain()[coin.nHeight];
         }
     }
@@ -991,6 +1000,8 @@ void ChainstateManager::StartScriptCheckWorkerThreads()
 }
 
 void Chainstate::ForceFlushStateToDisk() {
+    LOCK(cs_main);
+    LOCK(m_cs_utxo);
     CValidationState state;
     if (!FlushStateToDisk(state, FlushStateMode::ALWAYS)) {
         LogError("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
@@ -998,6 +1009,8 @@ void Chainstate::ForceFlushStateToDisk() {
 }
 
 void Chainstate::PruneAndFlush() {
+    LOCK(cs_main);
+    LOCK(m_cs_utxo);
     CValidationState state;
     m_chainman.GetBlockFileManager().SetCheckForPruning();
     if (!FlushStateToDisk(state, FlushStateMode::NONE)) {
@@ -1009,6 +1022,8 @@ void Chainstate::PruneAndFlush() {
 void PruneBlockFilesManual(Chainstate& active_chainstate, int nManualPruneHeight)
 {
     CValidationState state;
+    LOCK(cs_main);
+    LOCK(active_chainstate.m_cs_utxo);
     if (!active_chainstate.FlushStateToDisk(state, FlushStateMode::NONE, nManualPruneHeight)) {
         LogError("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
     }
@@ -1074,6 +1089,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& pbl
 bool Chainstate::TestBlockValidity(CValidationState& state, const CBlock& block, bool fCheckPOW, bool fCheckMerkleRoot)
 {
     AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
     CBlockIndex* const pindexPrev{m_chain.Tip()};
     assert(pindexPrev);
     CCoinsViewCache viewNew(&CoinsTip());
@@ -1120,19 +1136,10 @@ bool Chainstate::LoadChainTip()
 {
     BlockIndexMap& blockIndex = m_chainman.BlockIndex();
     AssertLockHeld(cs_main);
+    LOCK(m_cs_utxo);
+    assert(!CoinsTip().GetBestBlock().IsNull()); // Never called when the coins view is empty
 
     if (m_chain.Tip() && m_chain.Tip()->GetBlockHash() == CoinsTip().GetBestBlock()) return true;
-
-    if (CoinsTip().GetBestBlock().IsNull() && blockIndex.Entries().size() == 1) {
-        // In case we just added the genesis block, connect it now, so
-        // that we always have an active tip when we return.
-        LogInfo("%s: Connecting genesis block...\n", __func__);
-        CValidationState state;
-        if (!ActivateBestChain(state, nullptr)) {
-            LogError("%s: failed to activate chain (%s)\n", __func__, FormatStateMessage(state));
-            return false;
-        }
-    }
 
     // Load pointer to end of best chain
     CBlockIndex* pindex = blockIndex.LookupBlockIndex(CoinsTip().GetBestBlock());
@@ -1161,7 +1168,10 @@ bool ChainstateManager::RewindBlockIndex() {
         // and skip it here, we're about to -reindex-chainstate anyway, so
         // it'll get called a bunch real soon.
         CValidationState state;
-        if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::ALWAYS)) {
+        Chainstate& chainstate = ActiveChainstate();
+        LOCK(cs_main);
+        LOCK(chainstate.m_cs_utxo);
+        if (!chainstate.FlushStateToDisk(state, FlushStateMode::ALWAYS)) {
             LogError("RewindBlockIndex: unable to flush state to disk (%s)\n", FormatStateMessage(state));
             return false;
         }

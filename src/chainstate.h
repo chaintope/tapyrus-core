@@ -135,8 +135,9 @@ private:
      */
     Mutex m_cs_chainstate;
 
-    //! The coins views; null until InitCoinsDB().
-    std::unique_ptr<CoinsViews> m_coins_views;
+    //! The coins views; null until InitCoinsDB(). Everything below them, the cache and the
+    //! coins database, is guarded by m_cs_utxo too.
+    std::unique_ptr<CoinsViews> m_coins_views GUARDED_BY(m_cs_utxo);
 
     //! When FlushStateToDisk last wrote the block index and flushed the coins, in microseconds.
     int64_t m_last_write GUARDED_BY(cs_main){0};
@@ -166,11 +167,11 @@ public:
     bool CheckSequenceLocks(const CTransaction& tx, int flags, CCoinsViewMemPool& viewMemPool, LockPoints* lp = nullptr, bool useExistingLockPoints = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     /** Expires old mempool transactions, then trims the mempool to its max size, dropping
      *  the coins the removed transactions spent from the coins tip. */
-    void LimitMempoolSize() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    void LimitMempoolSize() EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     //! Runs the mempool's consistency check, if enabled, against the coins tip and the next height.
-    void CheckMempool() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    void CheckMempool() EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     //! Checks block is completely valid from start to finish, built on the active tip.
-    bool TestBlockValidity(CValidationState& state, const CBlock& block, bool fCheckPOW = true, bool fCheckMerkleRoot = true) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool TestBlockValidity(CValidationState& state, const CBlock& block, bool fCheckPOW = true, bool fCheckMerkleRoot = true) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
 
     /** Loads mempool.dat into this chainstate's mempool. */
     bool LoadMempool();
@@ -179,7 +180,7 @@ public:
 
     /** (Try to) add a transaction to this chainstate's mempool; result says why not, or what it replaced.
      *  Returns false also when only its inputs are missing, with a valid state. */
-    bool AcceptToMemoryPool(const CTransactionRef& tx, const MempoolAcceptOptions& options, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool AcceptToMemoryPool(const CTransactionRef& tx, const MempoolAcceptOptions& options, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
     /** Puts the transactions not already in this chainstate's mempool into package; the others get a duplicate rejection in results. */
     void FilterMempoolDuplicates(const std::vector<CTransaction>& txns, Package& package, PackageValidationState& results) const;
 
@@ -202,25 +203,31 @@ public:
      * @param options How the mempool accepts each transaction.
      * @return True if all transactions in the package were successfully accepted, false otherwise.
      */
-    bool SubmitPackageToMempool(const Package& package, CValidationState& state, PackageValidationState& results, const MempoolAcceptOptions& options);
+    bool SubmitPackageToMempool(const Package& package, CValidationState& state, PackageValidationState& results, const MempoolAcceptOptions& options) LOCKS_EXCLUDED(cs_main, m_cs_utxo);
 
     CChain m_chain;
 
     std::unique_ptr< CCheckQueue<CScriptCheck> >scriptcheckqueue;
 
+    /**
+     * Guards the UTXO set: the coins cache and the coins database. The lock order is cs_main,
+     * then m_cs_utxo, then the mempool's cs.
+     */
+    Mutex m_cs_utxo;
+
     /** Opens the coins database; replaces any earlier coins views. */
-    void InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool should_wipe);
+    void InitCoinsDB(size_t cache_size_bytes, bool in_memory, bool should_wipe) LOCKS_EXCLUDED(m_cs_utxo);
     /** Creates the coins cache once the database is consistent. */
-    void InitCoinsCache() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    bool CanFlushToDisk() const EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return m_coins_views && m_coins_views->m_cacheview; }
-    CCoinsViewCache& CoinsTip() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { assert(m_coins_views && m_coins_views->m_cacheview); return *m_coins_views->m_cacheview; }
-    CCoinsViewDB& CoinsDB() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { assert(m_coins_views); return *m_coins_views->m_dbview; }
-    void ResetCoinsViews() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { m_coins_views.reset(); }
+    void InitCoinsCache() LOCKS_EXCLUDED(m_cs_utxo);
+    bool CanFlushToDisk() const EXCLUSIVE_LOCKS_REQUIRED(m_cs_utxo) { return m_coins_views && m_coins_views->m_cacheview; }
+    CCoinsViewCache& CoinsTip() EXCLUSIVE_LOCKS_REQUIRED(m_cs_utxo) { assert(m_coins_views && m_coins_views->m_cacheview); return *m_coins_views->m_cacheview; }
+    CCoinsViewDB& CoinsDB() EXCLUSIVE_LOCKS_REQUIRED(m_cs_utxo) { assert(m_coins_views); return *m_coins_views->m_dbview; }
+    void ResetCoinsViews() EXCLUSIVE_LOCKS_REQUIRED(m_cs_utxo) { m_coins_views.reset(); }
 
     /** Adds the loaded blocks that could become the tip to the candidates. */
     void LoadBlockIndexCandidates(const std::vector<CBlockIndex*>& sorted_by_height) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
-    bool ActivateBestChain(CValidationState &state, const std::shared_ptr<const CBlock>& pblock);
+    bool ActivateBestChain(CValidationState &state, const std::shared_ptr<const CBlock>& pblock) LOCKS_EXCLUDED(cs_main, m_cs_utxo);
 
     /**
      * Update the on-disk chain state.
@@ -231,7 +238,7 @@ public:
      * If FlushStateMode::NONE is used, then FlushStateToDisk() won't do anything
      * besides checking if we need to prune.
      */
-    bool FlushStateToDisk(CValidationState& state, FlushStateMode mode, int nManualPruneHeight = 0);
+    bool FlushStateToDisk(CValidationState& state, FlushStateMode mode, int nManualPruneHeight = 0) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
 
     /**
      * If a block header hasn't already been seen, call CheckBlockHeader on it, ensure
@@ -249,15 +256,15 @@ public:
     bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pindex, CCoinsViewCache& view, bool fJustCheck = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     // Block disconnection on our coins tip:
-    bool DisconnectTip(CValidationState& state, DisconnectedBlockTransactions *disconnectpool);
+    bool DisconnectTip(CValidationState& state, DisconnectedBlockTransactions *disconnectpool) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
 
     // Manual block validity manipulation:
     bool PreciousBlock(CValidationState& state, CBlockIndex* pindex) LOCKS_EXCLUDED(cs_main);
-    bool InvalidateBlock(CValidationState& state, CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool InvalidateBlock(CValidationState& state, CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
     void ResetBlockFailureFlags(CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     //! Brings the coins database to a consistent tip after an interrupted flush.
-    bool ReplayBlocks();
+    bool ReplayBlocks() LOCKS_EXCLUDED(m_cs_utxo);
     bool RewindBlockIndex();
     bool LoadGenesisBlock();
 
@@ -266,40 +273,40 @@ public:
     void UnloadBlockIndex();
 
     /** Sets the tip to the coins database's best block; connects the genesis block first on a new database. */
-    bool LoadChainTip() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool LoadChainTip() EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
     /** Fills each coin from the mempool, else from the coins tip; one found in neither is unknown or spent, and cleared. */
-    void FindCoins(std::map<COutPoint, Coin>& coins);
+    void FindCoins(std::map<COutPoint, Coin>& coins) LOCKS_EXCLUDED(m_cs_utxo);
     /** Whether the node is still catching up: blocks are being loaded, there is no tip,
      *  or the tip is older than -maxtipage. Once false, it stays false. */
     bool IsInitialBlockDownload() const;
     /** Writes the whole state to disk, logging a failure. */
-    void ForceFlushStateToDisk();
+    void ForceFlushStateToDisk() LOCKS_EXCLUDED(m_cs_utxo);
     /** Prunes block files if due and flushes what that needs, logging a failure. */
-    void PruneAndFlush();
+    void PruneAndFlush() LOCKS_EXCLUDED(m_cs_utxo);
     /** The last block of the locator that is on the active chain, or the genesis block. */
     CBlockIndex* FindForkInGlobalIndex(const CBlockLocator& locator) const EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 private:
     /** AcceptToMemoryPool reading inputs through view; a package shares one view across its transactions,
      *  whose inputs need not be on disk yet. */
-    bool AcceptSingleTransaction(const CTransactionRef& tx, const MempoolAcceptOptions& options, CCoinsViewMemPool& view, bool in_package, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool AcceptSingleTransaction(const CTransactionRef& tx, const MempoolAcceptOptions& options, CCoinsViewMemPool& view, bool in_package, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     bool AcceptToMemoryPoolWorker(const CTransactionRef& ptx, const MempoolAcceptOptions& options, CCoinsViewMemPool& mempool_view, bool in_package,
-                                  std::vector<COutPoint>& coins_to_uncache, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+                                  std::vector<COutPoint>& coins_to_uncache, MempoolAcceptResult& result) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     /** False, with missing_inputs set, if an input is in neither view nor the coins tip. */
-    bool DoAllInputsExist(const CTransaction& tx, CValidationState& state, std::vector<COutPoint>& coins_to_uncache, std::vector<COutPoint>& missing_inputs, CCoinsViewCache& view) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    bool DoAllInputsExist(const CTransaction& tx, CValidationState& state, std::vector<COutPoint>& coins_to_uncache, std::vector<COutPoint>& missing_inputs, CCoinsViewCache& view) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     /** Checks tx's scripts against view, first making sure each input view returns is the coins tip's or a mempool transaction's output. */
     bool CheckInputsFromMempoolAndCache(bool in_package, const CTransaction& tx, CValidationState& state, const CCoinsViewCache& view,
-                                        unsigned int flags, bool cacheSigStore) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+                                        unsigned int flags, bool cacheSigStore) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
     /** Whether the tip is recent enough for mempool entries to feed the fee estimator. */
     bool IsCurrentForFeeEstimation() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     //! Notifies and logs the active chain's new tip.
-    void UpdateTip() EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    void UpdateMempoolForReorg(DisconnectedBlockTransactions& disconnectpool, bool fAddToMempool) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    void UpdateTip() EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
+    void UpdateMempoolForReorg(DisconnectedBlockTransactions& disconnectpool, bool fAddToMempool) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
     /** Evicts the mempool transactions that fail the script checks or colored-coin rules
      *  in force at newBlockHeight, once a soft fork activates there. */
-    void RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, int32_t newBlockHeight) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-    bool ActivateBestChainStep(CValidationState& state, CBlockIndex* pindexMostWork, const std::shared_ptr<const CBlock>& pblock, bool& fInvalidFound, ConnectTrace& connectTrace);
-    bool ConnectTip(CValidationState& state, CBlockIndex* pindexNew, const std::shared_ptr<const CBlock>& pblock, ConnectTrace& connectTrace, DisconnectedBlockTransactions &disconnectpool);
+    void RemoveForScriptFlagChange(unsigned int newMempoolScriptFlags, int32_t newBlockHeight) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
+    bool ActivateBestChainStep(CValidationState& state, CBlockIndex* pindexMostWork, const std::shared_ptr<const CBlock>& pblock, bool& fInvalidFound, ConnectTrace& connectTrace) EXCLUSIVE_LOCKS_REQUIRED(cs_main) LOCKS_EXCLUDED(m_cs_utxo);
+    bool ConnectTip(CValidationState& state, CBlockIndex* pindexNew, const std::shared_ptr<const CBlock>& pblock, ConnectTrace& connectTrace, DisconnectedBlockTransactions &disconnectpool) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_cs_utxo);
 
     /**
      * Make various assertions about the state of the block index.

@@ -24,6 +24,7 @@
 #include <rpc/server.h>
 #include <rpc/jsonrpcrequest.h>
 #include <rpc/rpctable.h>
+#include <reverselock.h>
 #include <rpc/util.h>
 #include <shutdownstatus.h>
 #include <tapyrusmodes.h>
@@ -67,7 +68,7 @@ UniValue generateBlocks(ChainstateManager& chainman, const PolicySettings& polic
         std::unique_ptr<CBlockTemplate> pblocktemplate;
         {
             // Held across both, so the template builds on the tip the options read.
-            LOCK(cs_main);
+            LOCK2(cs_main, chainman.ActiveChainstate().m_cs_utxo);
             pblocktemplate = BlockAssembler(chainman, policy).CreateNewBlock(coinbaseScript->reserveScript);
         }
         if (!pblocktemplate.get())
@@ -250,7 +251,7 @@ UniValue getnewblock(const JSONRPCRequest& request)
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     {
         // Held across both, so the template builds on the tip the options read.
-        LOCK(cs_main);
+        LOCK2(cs_main, chainman.ActiveChainstate().m_cs_utxo);
         pblocktemplate = BlockAssembler(chainman, *request.context.policy).CreateNewBlock(coinbaseScript, true, &xfield);
     }
     if (!pblocktemplate.get())
@@ -403,7 +404,7 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
 
     assert(request.context.mempool);
     const CTxMemPool& mempool = *request.context.mempool;
-    LOCK(cs_main);
+    WAIT_LOCK(cs_main, csmain_lock);
 
     std::string strMode = "template";
     UniValue lpval = NullUniValue;
@@ -447,6 +448,7 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
             if (block.hashPrevBlock != pindexPrev->GetBlockHash())
                 return "inconclusive-not-best-prevblk";
             CValidationState state;
+            LOCK(chainman.ActiveChainstate().m_cs_utxo);
             chainman.ActiveChainstate().TestBlockValidity(state, block, false, true);
             return BIP22ValidationResult(state);
         }
@@ -497,8 +499,8 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
         }
 
         // Release the wallet and main lock while waiting
-        LEAVE_CRITICAL_SECTION(cs_main);
         {
+            REVERSE_LOCK(csmain_lock, cs_main);
             checktxtime = std::chrono::steady_clock::now() + std::chrono::minutes(1);
 
             while (IsRPCRunning() && chainman.WaitForBestBlock(hashWatchedChain, checktxtime) == hashWatchedChain)
@@ -512,7 +514,6 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
                 }
             }
         }
-        ENTER_CRITICAL_SECTION(cs_main);
 
         if (!IsRPCRunning())
             throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Shutting down");
@@ -537,7 +538,10 @@ static UniValue getblocktemplate(const JSONRPCRequest& request)
         // Create new block
         CScript scriptDummy = CScript() << OP_TRUE;
         BlockAssembler assembler(chainman, *request.context.policy);
-        pblocktemplate = assembler.CreateNewBlock(scriptDummy);
+        {
+            LOCK(chainman.ActiveChainstate().m_cs_utxo);
+            pblocktemplate = assembler.CreateNewBlock(scriptDummy);
+        }
         if (!pblocktemplate)
             throw JSONRPCError(RPC_OUT_OF_MEMORY, "Out of memory");
 
@@ -964,6 +968,7 @@ UniValue testproposedblock(const JSONRPCRequest& request)
 
     CValidationState state;
 
+    LOCK(chainman.ActiveChainstate().m_cs_utxo);
     bool valid = chainman.ActiveChainstate().TestBlockValidity(state, block, false, true);
     if (!valid || !state.IsValid()) {
         std::string strRejectReason = state.GetRejectReason();

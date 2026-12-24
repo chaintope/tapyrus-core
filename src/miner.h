@@ -199,8 +199,10 @@ public:
     inline static std::atomic<uint64_t> m_last_block_size{0};
     inline static std::atomic<uint64_t> m_last_block_tx{0};
 
-    /** Construct a new block template with coinbase to scriptPubKeyIn */
-    std::unique_ptr<CBlockTemplate> CreateNewBlock(const CScript& scriptPubKeyIn, int required_age_in_secs=0, CXField* pXField = nullptr);
+    /** Construct a new block template with coinbase to scriptPubKeyIn. The caller holds cs_main and the
+     *  coins lock (checked when it runs, as the annotation cannot name the chain state's lock), which come
+     *  before the mempool lock this takes. */
+    std::unique_ptr<CBlockTemplate> CreateNewBlock(const CScript& scriptPubKeyIn, int required_age_in_secs=0, CXField* pXField = nullptr) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
 private:
     // utility functions

@@ -298,8 +298,9 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
 
 bool Chainstate::FlushStateToDisk(CValidationState& state, FlushStateMode mode, int nManualPruneHeight)
 {
+    AssertLockHeld(cs_main);
+    AssertLockHeld(m_cs_utxo);
     int64_t nMempoolUsage = MempoolUsage();
-    LOCK(cs_main);
     std::set<int> setFilesToPrune;
     bool full_flush_completed = false;
 

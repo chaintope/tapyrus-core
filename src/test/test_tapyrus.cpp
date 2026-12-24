@@ -253,6 +253,7 @@ void TestingSetup::TearDown()
         m_node.connman.reset();
         m_node.chainman->UnloadBlockIndex();
         LOCK(cs_main);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         m_node.chainman->ActiveChainstate().ResetCoinsViews();
         blockIndex.CloseDB();
 }
@@ -264,11 +265,13 @@ TestingSetup::~TestingSetup()
 
 CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    LOCK(block_index.m_cs_blockindexmap);
     return block_index.InsertBlockIndex(hash);
 }
 
 void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    LOCK(block_index.m_cs_blockindexmap);
     const auto it{block_index.m_entries.find(hash)};
     if (it == block_index.m_entries.end()) return;
     delete it->second;
@@ -312,7 +315,7 @@ TestChainSetup::CreateAndProcessBlock(const std::vector<CMutableTransaction>& tx
     std::unique_ptr<CBlockTemplate> pblocktemplate;
     {
         // Held across both, so the template builds on the tip the options read.
-        LOCK(cs_main);
+        LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
         pblocktemplate = BlockAssembler(*m_node.chainman, *m_node.policy).CreateNewBlock(scriptPubKey);
     }
     CBlock& block = pblocktemplate->block;

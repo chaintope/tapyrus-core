@@ -11,11 +11,10 @@
 #include <univalue.h>
 
 #include <algorithm>
-#include <mutex>
 
 void CXFieldIndex::Init(const CBlock& genesis)
 {
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    LOCK(m_mutex);
     m_genesis_aggpubkey = std::get<XFieldAggPubKey>(genesis.xfield.xfieldValue);
     m_genesis_max_block_size = XFieldMaxBlockSize(ConsensusConstants::MAX_BLOCK_SIZE);
     m_genesis_hash = genesis.GetHash();
@@ -27,7 +26,7 @@ bool CXFieldIndex::Add(const CBlockIndex& index)
     if (index.nHeight <= 0 || type == TAPYRUS_XFIELDTYPES::NONE || !index.xfield.IsValid())
         return false;
 
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    LOCK(m_mutex);
     // A header repeating the value it already has changes nothing.
     if (ValueAfterLocked(type, index.pprev) == index.xfield.xfieldValue)
         return false;
@@ -46,7 +45,7 @@ bool CXFieldIndex::Add(const CBlockIndex& index)
 
 void CXFieldIndex::Remove(const CBlockIndex& index)
 {
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    LOCK(m_mutex);
     const auto changes = m_changes.find(index.xfield.xfieldType);
     if (changes == m_changes.end())
         return;
@@ -62,14 +61,14 @@ void CXFieldIndex::Remove(const CBlockIndex& index)
 
 void CXFieldIndex::SetTip(const CBlockIndex* tip)
 {
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    LOCK(m_mutex);
     m_tip = tip;
     UpdateReorgHeightLocked();
 }
 
 void CXFieldIndex::Clear()
 {
-    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    LOCK(m_mutex);
     m_changes.clear();
     m_tip = nullptr;
     m_reorg_height = 0;
@@ -77,7 +76,7 @@ void CXFieldIndex::Clear()
 
 XFieldData CXFieldIndex::ValueAfter(TAPYRUS_XFIELDTYPES type, const CBlockIndex* prev) const
 {
-    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    READ_LOCK(m_mutex);
     return ValueAfterLocked(type, prev);
 }
 
@@ -125,7 +124,7 @@ uint32_t CXFieldIndex::GetMaxBlockSigops() const
 
 int32_t CXFieldIndex::GetReorgHeight() const
 {
-    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    READ_LOCK(m_mutex);
     return m_reorg_height;
 }
 
@@ -139,7 +138,7 @@ void CXFieldIndex::UpdateReorgHeightLocked()
 
 std::vector<CXFieldIndex::Change> CXFieldIndex::ActiveChanges(TAPYRUS_XFIELDTYPES type) const
 {
-    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    READ_LOCK(m_mutex);
     return ActiveChangesLocked(type);
 }
 

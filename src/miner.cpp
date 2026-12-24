@@ -93,7 +93,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     pblocktemplate->vTxFees.push_back(-1); // updated at end
     pblocktemplate->vTxSigOpsCost.push_back(-1); // updated at end
 
-    LOCK2(cs_main, m_mempool.cs);
+    AssertLockHeld(cs_main);
+    AssertLockHeld(m_chainman.ActiveChainstate().m_cs_utxo);
+    LOCK(m_mempool.cs);
     CBlockIndex* pindexPrev = m_options.pindexPrev;
     if (pindexPrev != m_chainman.ActiveChain().Tip()) {
         throw std::runtime_error(strprintf("%s: the tip changed after the block options were read", __func__));

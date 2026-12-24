@@ -47,7 +47,7 @@ struct KeyChangeSetup : public TestChainSetup {
     {
         std::unique_ptr<CBlockTemplate> blockTemplate;
         {
-            LOCK(cs_main);
+            LOCK2(cs_main, m_node.chainman->ActiveChainstate().m_cs_utxo);
             blockTemplate = BlockAssembler(*m_node.chainman, *m_node.policy).CreateNewBlock(CScript() << OP_TRUE);
         }
         CBlock block = blockTemplate->block;
@@ -330,6 +330,7 @@ BOOST_AUTO_TEST_CASE(index_is_rebuilt_when_the_block_index_loads)
     BOOST_REQUIRE(AcceptHeader(b11, state));
     {
         LOCK(cs_main);
+        LOCK(m_node.chainman->ActiveChainstate().m_cs_utxo);
         BOOST_REQUIRE(m_node.chainman->ActiveChainstate().FlushStateToDisk(state, FlushStateMode::ALWAYS));
     }
 
