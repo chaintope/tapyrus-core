@@ -264,11 +264,13 @@ TestingSetup::~TestingSetup()
 
 CBlockIndex* InsertBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    LOCK(block_index.m_cs_blockindexmap);
     return block_index.InsertBlockIndex(hash);
 }
 
 void EraseBlockIndexForTest(BlockIndexMap& block_index, const uint256& hash)
 {
+    LOCK(block_index.m_cs_blockindexmap);
     const auto it{block_index.m_entries.find(hash)};
     if (it == block_index.m_entries.end()) return;
     delete it->second;

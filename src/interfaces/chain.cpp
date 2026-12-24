@@ -188,12 +188,8 @@ public:
 
     bool findBlock(const uint256& hash, const FoundBlock& block) override
     {
-        const CBlockIndex* index;
-        {
-            LOCK(cs_main);
-            index = Chainman().BlockIndex().LookupBlockIndex(hash);
-            if (!FillIndexData(index, block)) return false;
-        }
+        const CBlockIndex* index = Chainman().BlockIndex().LookupBlockIndexShared(hash);
+        if (!FillIndexData(index, block, Chainman().ActiveChain().Tip())) return false;
         FillBlockData(index, block);
         return true;
     }
@@ -207,7 +203,7 @@ public:
             if (block && block->GetBlockHash() != block_hash) block = nullptr;
             if (reorg) *reorg = !block;
             index = block ? ActiveChain()[block_height + 1] : nullptr;
-            if (!FillIndexData(index, next)) return false;
+            if (!FillIndexData(index, next, ActiveChain().Tip())) return false;
         }
         FillBlockData(index, next);
         return true;
@@ -219,7 +215,7 @@ public:
         {
             LOCK(cs_main);
             index = ActiveChain().FindEarliestAtLeast(min_time, min_height);
-            if (!FillIndexData(index, block)) return false;
+            if (!FillIndexData(index, block, ActiveChain().Tip())) return false;
         }
         FillBlockData(index, block);
         return true;
@@ -228,48 +224,35 @@ public:
     bool findAncestorByHeight(const uint256& block_hash, int ancestor_height, const FoundBlock& ancestor_out) override
     {
         const CBlockIndex* ancestor = nullptr;
-        {
-            LOCK(cs_main);
-            if (const CBlockIndex* block = Chainman().BlockIndex().LookupBlockIndex(block_hash)) {
-                ancestor = block->GetAncestor(ancestor_height);
-            }
-            if (!FillIndexData(ancestor, ancestor_out)) return false;
+        if (const CBlockIndex* block = Chainman().BlockIndex().LookupBlockIndexShared(block_hash)) {
+            ancestor = block->GetAncestor(ancestor_height);
         }
+        if (!FillIndexData(ancestor, ancestor_out, Chainman().ActiveChain().Tip())) return false;
         FillBlockData(ancestor, ancestor_out);
         return true;
     }
 
     bool findAncestorByHash(const uint256& block_hash, const uint256& ancestor_hash, const FoundBlock& ancestor_out) override
     {
-        const CBlockIndex* ancestor;
-        {
-            LOCK(cs_main);
-            const CBlockIndex* block = Chainman().BlockIndex().LookupBlockIndex(block_hash);
-            ancestor = Chainman().BlockIndex().LookupBlockIndex(ancestor_hash);
-            if (block && ancestor && block->GetAncestor(ancestor->nHeight) != ancestor) ancestor = nullptr;
-            if (!FillIndexData(ancestor, ancestor_out)) return false;
-        }
+        const CBlockIndex* block = Chainman().BlockIndex().LookupBlockIndexShared(block_hash);
+        const CBlockIndex* ancestor = Chainman().BlockIndex().LookupBlockIndexShared(ancestor_hash);
+        if (block && ancestor && block->GetAncestor(ancestor->nHeight) != ancestor) ancestor = nullptr;
+        if (!FillIndexData(ancestor, ancestor_out, Chainman().ActiveChain().Tip())) return false;
         FillBlockData(ancestor, ancestor_out);
         return true;
     }
 
     bool findCommonAncestor(const uint256& block_hash1, const uint256& block_hash2, const FoundBlock& ancestor_out, const FoundBlock& block1_out, const FoundBlock& block2_out) override
     {
-        const CBlockIndex* block1;
-        const CBlockIndex* block2;
-        const CBlockIndex* ancestor;
-        bool found;
-        {
-            LOCK(cs_main);
-            block1 = Chainman().BlockIndex().LookupBlockIndex(block_hash1);
-            block2 = Chainman().BlockIndex().LookupBlockIndex(block_hash2);
-            ancestor = block1 && block2 ? LastCommonAncestor(block1, block2) : nullptr;
-            // Fill all three, even if the ancestor is missing.
-            const bool ancestor_found = FillIndexData(ancestor, ancestor_out);
-            const bool block1_found = FillIndexData(block1, block1_out);
-            const bool block2_found = FillIndexData(block2, block2_out);
-            found = ancestor_found && block1_found && block2_found;
-        }
+        const CBlockIndex* block1 = Chainman().BlockIndex().LookupBlockIndexShared(block_hash1);
+        const CBlockIndex* block2 = Chainman().BlockIndex().LookupBlockIndexShared(block_hash2);
+        const CBlockIndex* ancestor = block1 && block2 ? LastCommonAncestor(block1, block2) : nullptr;
+        // Fill all three, even if the ancestor is missing.
+        const CBlockIndex* tip = Chainman().ActiveChain().Tip();
+        const bool ancestor_found = FillIndexData(ancestor, ancestor_out, tip);
+        const bool block1_found = FillIndexData(block1, block1_out, tip);
+        const bool block2_found = FillIndexData(block2, block2_out, tip);
+        const bool found = ancestor_found && block1_found && block2_found;
         FillBlockData(ancestor, ancestor_out);
         FillBlockData(block1, block1_out);
         FillBlockData(block2, block2_out);
@@ -370,8 +353,10 @@ private:
     ChainstateManager& Chainman() const { assert(m_node.chainman); return *m_node.chainman; }
     CChain& ActiveChain() EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return Chainman().ActiveChain(); }
 
-    //! Fills what the index entry holds; false if there is no entry.
-    bool FillIndexData(const CBlockIndex* index, const FoundBlock& block) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+    //! Fills what the index entry holds; false if there is no entry. Needs no lock:
+    //! the fixed fields never change. The caller reads the tip once per call and
+    //! passes it, so all the blocks it fills are judged against the same tip.
+    bool FillIndexData(const CBlockIndex* index, const FoundBlock& block, const CBlockIndex* tip)
     {
         if (!index) return false;
         if (block.m_hash) *block.m_hash = index->GetBlockHash();
@@ -379,7 +364,9 @@ private:
         if (block.m_time) *block.m_time = index->GetBlockTime();
         if (block.m_max_time) *block.m_max_time = index->GetBlockTimeMax();
         if (block.m_mtp_time) *block.m_mtp_time = index->GetMedianTimePast();
-        if (block.m_in_active_chain) *block.m_in_active_chain = ActiveChain()[index->nHeight] == index;
+        if (block.m_in_active_chain) {
+            *block.m_in_active_chain = tip && tip->GetAncestor(index->nHeight) == index;
+        }
         return true;
     }
 

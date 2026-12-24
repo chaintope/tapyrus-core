@@ -75,8 +75,8 @@ private:
     /** Mutex protects entire object */
     Mutex cs;
     std::condition_variable cond;
-    std::deque<std::unique_ptr<WorkItem>> queue;
-    bool running;
+    std::deque<std::unique_ptr<WorkItem>> queue GUARDED_BY(cs);
+    bool running GUARDED_BY(cs);
     size_t maxDepth;
 
 public:
@@ -92,7 +92,7 @@ public:
     /** Enqueue a work item */
     bool Enqueue(WorkItem* item)
     {
-        std::unique_lock<std::mutex> lock(cs);
+        LOCK(cs);
         if (queue.size() >= maxDepth) {
             return false;
         }
@@ -106,7 +106,7 @@ public:
         while (true) {
             std::unique_ptr<WorkItem> i;
             {
-                std::unique_lock<std::mutex> lock(cs);
+                WAIT_LOCK(cs, lock);
                 while (running && queue.empty())
                     cond.wait(lock);
                 if (!running)
@@ -120,7 +120,7 @@ public:
     /** Interrupt and exit loops */
     void Interrupt()
     {
-        std::unique_lock<std::mutex> lock(cs);
+        LOCK(cs);
         running = false;
         cond.notify_all();
     }
@@ -163,46 +163,45 @@ public:
     //! A request arrived on its connection.
     void AddRequest(evhttp_request* req)
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         ++m_open[evhttp_request_get_connection(req)];
     }
     //! A request's reply was sent.
     void RemoveRequest(evhttp_request* req)
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         const auto it = m_open.find(evhttp_request_get_connection(req));
         if (it != m_open.end() && --it->second == 0) Erase(it);
     }
     //! The connection closed, with any requests still open on it.
     void RemoveConnection(const evhttp_connection* conn)
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         const auto it = m_open.find(conn);
         if (it != m_open.end()) Erase(it);
     }
     size_t CountActiveConnections() const
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LOCK(m_mutex);
         return m_open.size();
     }
     //! Blocks until no connection has an open request.
     void WaitUntilEmpty() const
     {
-        std::unique_lock<std::mutex> lock(m_mutex);
-        m_cv.wait(lock, [this] { return m_open.empty(); });
+        WAIT_LOCK(m_mutex, lock);
+        m_cv.wait(lock, [this]() EXCLUSIVE_LOCKS_REQUIRED(m_mutex) { return m_open.empty(); });
     }
 
 private:
-    //! Requires m_mutex.
-    void Erase(std::unordered_map<const evhttp_connection*, size_t>::iterator it)
+    void Erase(std::unordered_map<const evhttp_connection*, size_t>::iterator it) EXCLUSIVE_LOCKS_REQUIRED(m_mutex)
     {
         m_open.erase(it);
         if (m_open.empty()) m_cv.notify_all();
     }
 
-    mutable std::mutex m_mutex;
+    mutable Mutex m_mutex;
     mutable std::condition_variable m_cv;
-    std::unordered_map<const evhttp_connection*, size_t> m_open;
+    std::unordered_map<const evhttp_connection*, size_t> m_open GUARDED_BY(m_mutex);
 };
 static HTTPRequestTracker g_requests;
 

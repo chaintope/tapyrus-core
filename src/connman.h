@@ -357,7 +357,7 @@ private:
     const uint64_t nSeed0, nSeed1;
 
     /** flag for waking the message processor. */
-    bool fMsgProcWake{false};
+    bool fMsgProcWake GUARDED_BY(mutexMsgProc){false};
 
     std::condition_variable condMsgProc;
     Mutex mutexMsgProc;

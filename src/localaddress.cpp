@@ -13,7 +13,7 @@
 
 #include <optional>
 
-Mutex cs_mapLocalHost;
+GlobalMutex cs_mapLocalHost;
 std::map<CNetAddr, LocalServiceInfo> mapLocalHost GUARDED_BY(cs_mapLocalHost);
 static bool vfLimited[NET_MAX] GUARDED_BY(cs_mapLocalHost)= {};
 static std::optional<unsigned short> g_listen_port;

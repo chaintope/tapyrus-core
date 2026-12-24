@@ -95,30 +95,29 @@ private:
     //! Queues event for every wallet registered when it is delivered; waits while its kind is full.
     void Add(Event event, bool block);
     void ThreadMain();
-    //! Requires m_mutex.
-    bool OnWalletThread() const { return m_thread_id == std::this_thread::get_id(); }
+    bool OnWalletThread() const EXCLUSIVE_LOCKS_REQUIRED(m_mutex) { return m_thread_id == std::this_thread::get_id(); }
 
     //! Guards every member below except m_thread.
-    std::mutex m_mutex;
+    Mutex m_mutex;
     std::condition_variable m_cond;
-    std::deque<QueuedEvent> m_events;
+    std::deque<QueuedEvent> m_events GUARDED_BY(m_mutex);
     //! Queued events that hold a block.
-    uint32_t m_pending_blocks{0};
-    std::vector<CWallet*> m_wallets;
-    std::vector<PeriodicTask> m_tasks;
+    uint32_t m_pending_blocks GUARDED_BY(m_mutex){0};
+    std::vector<CWallet*> m_wallets GUARDED_BY(m_mutex);
+    std::vector<PeriodicTask> m_tasks GUARDED_BY(m_mutex);
     //! Number of events ever queued, and of those fully delivered.
-    uint64_t m_queued{0};
-    uint64_t m_delivered{0};
+    uint64_t m_queued GUARDED_BY(m_mutex){0};
+    uint64_t m_delivered GUARDED_BY(m_mutex){0};
     //! Number of periodic task runs finished.
-    uint64_t m_tasks_done{0};
-    bool m_delivering{false};
-    bool m_task_running{false};
+    uint64_t m_tasks_done GUARDED_BY(m_mutex){0};
+    bool m_delivering GUARDED_BY(m_mutex){false};
+    bool m_task_running GUARDED_BY(m_mutex){false};
     //! The subscription Start() made to the node's validation events; null while stopped.
-    std::unique_ptr<interfaces::Handler> m_handler;
-    bool m_stop{false};
-    bool m_running{false};
+    std::unique_ptr<interfaces::Handler> m_handler GUARDED_BY(m_mutex);
+    bool m_stop GUARDED_BY(m_mutex){false};
+    bool m_running GUARDED_BY(m_mutex){false};
     //! Set by the wallet thread itself: m_thread is assigned only after the thread starts.
-    std::thread::id m_thread_id;
+    std::thread::id m_thread_id GUARDED_BY(m_mutex);
     std::thread m_thread;
 };
 

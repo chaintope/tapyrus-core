@@ -21,6 +21,7 @@
 #include <policy/feerate.h>
 #include <policy/policysettings.h>
 #include <rpc/server.h>
+#include <sync.h>
 #include <txmempool.h>
 #include <utilargs.h>
 #include <wallet/walletoptions.h>
@@ -28,7 +29,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -225,8 +225,8 @@ private:
     //! Whether message is new, recording it if so.
     bool FirstTime(const std::string& message) const;
 
-    mutable std::mutex m_shown_mutex;
-    mutable std::set<std::string> m_shown;
+    mutable Mutex m_shown_mutex;
+    mutable std::set<std::string> m_shown GUARDED_BY(m_shown_mutex);
 };
 
 #endif // TAPYRUS_NODEARGSMANAGER_H

@@ -22,7 +22,7 @@ CScheduler::~CScheduler()
 
 void CScheduler::serviceQueue()
 {
-    std::unique_lock<std::mutex> lock(newTaskMutex);
+    WAIT_LOCK(newTaskMutex, lock);
     ++nThreadsServicingQueue;
 
     // newTaskMutex is locked throughout this loop EXCEPT
@@ -31,7 +31,7 @@ void CScheduler::serviceQueue()
     while (!shouldStop()) {
         try {
             if (!shouldStop() && taskQueue.empty()) {
-                reverse_lock<std::unique_lock<std::mutex> > rlock(lock);
+                REVERSE_LOCK(lock, newTaskMutex);
             }
             while (!shouldStop() && taskQueue.empty()) {
                 // Wait until there is something to do.
@@ -56,7 +56,7 @@ void CScheduler::serviceQueue()
             {
                 // Unlock before calling f, so it can reschedule itself or another task
                 // without deadlocking:
-                reverse_lock<std::unique_lock<std::mutex> > rlock(lock);
+                REVERSE_LOCK(lock, newTaskMutex);
                 f();
             }
         } catch (...) {
@@ -71,7 +71,7 @@ void CScheduler::serviceQueue()
 void CScheduler::stop(bool drain)
 {
     {
-        std::unique_lock<std::mutex> lock(newTaskMutex);
+        LOCK(newTaskMutex);
         if (drain)
             stopWhenEmpty = true;
         else
@@ -83,7 +83,7 @@ void CScheduler::stop(bool drain)
 void CScheduler::schedule(CScheduler::Function f, std::chrono::system_clock::time_point t)
 {
     {
-        std::unique_lock<std::mutex> lock(newTaskMutex);
+        LOCK(newTaskMutex);
         taskQueue.insert(std::make_pair(t, f));
     }
     newTaskScheduled.notify_one();
@@ -108,7 +108,7 @@ void CScheduler::scheduleEvery(CScheduler::Function f, int64_t deltaMilliSeconds
 size_t CScheduler::getQueueInfo(std::chrono::system_clock::time_point &first,
                              std::chrono::system_clock::time_point &last) const
 {
-    std::unique_lock<std::mutex> lock(newTaskMutex);
+    LOCK(newTaskMutex);
     size_t result = taskQueue.size();
     if (!taskQueue.empty()) {
         first = taskQueue.begin()->first;
@@ -118,7 +118,7 @@ size_t CScheduler::getQueueInfo(std::chrono::system_clock::time_point &first,
 }
 
 bool CScheduler::AreThreadsServicingQueue() const {
-    std::unique_lock<std::mutex> lock(newTaskMutex);
+    LOCK(newTaskMutex);
     return nThreadsServicingQueue;
 }
 

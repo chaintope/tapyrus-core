@@ -6,9 +6,12 @@
 #ifndef BITCOIN_SYNC_H
 #define BITCOIN_SYNC_H
 
+#include <lockwaitmonitor.h>
 #include <threadsafety.h>
 
+#include <chrono>
 #include <condition_variable>
+#include <shared_mutex>
 #include <thread>
 #include <type_traits>
 #include <mutex>
@@ -33,12 +36,6 @@ LOCK2(mutex1, mutex2);
 
 TRY_LOCK(mutex, name);
     std::unique_lock<std::recursive_mutex> name(mutex, std::try_to_lock_t);
-
-ENTER_CRITICAL_SECTION(mutex); // no RAII
-    mutex.lock();
-
-LEAVE_CRITICAL_SECTION(mutex); // no RAII
-    mutex.unlock();
  */
 
 ///////////////////////////////
@@ -48,24 +45,39 @@ LEAVE_CRITICAL_SECTION(mutex); // no RAII
 ///////////////////////////////
 
 #ifdef DEBUG_LOCKORDER
-void EnterCritical(const char* pszName, const char* pszFile, int nLine, void* cs, bool fTry = false);
+/** Records the lock order of a lock this thread is about to take; fRecursive tells whether the mutex may be locked again by the thread that holds it. */
+void EnterCriticalInternal(const char* pszName, const char* pszFile, int nLine, void* cs, bool fRecursive, bool fTry);
+template <typename MutexType>
+void EnterCritical(const char* pszName, const char* pszFile, int nLine, MutexType* cs, bool fTry = false)
+{
+    EnterCriticalInternal(pszName, pszFile, nLine, (void*)cs, std::is_base_of_v<std::recursive_mutex, MutexType>, fTry);
+}
 void LeaveCritical();
-void CheckLastCritical(void* cs, std::string& lockname, const char* guardname, const char* file, int line);
 std::string LocksHeld();
 template <typename MutexType>
 void AssertLockHeldInternal(const char* pszName, const char* pszFile, int nLine, MutexType* cs) ASSERT_EXCLUSIVE_LOCK(cs);
 template <typename MutexType>
 void AssertLockNotHeldInternal(const char* pszName, const char* pszFile, int nLine, MutexType* cs) LOCKS_EXCLUDED(cs);
 void DeleteLock(void* cs);
+/** Whether the calling thread holds no lock the lock order checking knows of */
+bool LockStackEmpty();
+
+/**
+ * Call abort() if a potential lock order deadlock bug is detected, instead of
+ * just logging information and throwing a logic_error. Defaults to true, and
+ * set to false in DEBUG_LOCKORDER unit tests.
+ */
+extern bool g_debug_lockorder_abort;
 #else
-void inline EnterCritical(const char* pszName, const char* pszFile, int nLine, void* cs, bool fTry = false) {}
+template <typename MutexType>
+void inline EnterCritical(const char* pszName, const char* pszFile, int nLine, MutexType* cs, bool fTry = false) {}
 void inline LeaveCritical() {}
-void inline CheckLastCritical(void* cs, std::string& lockname, const char* guardname, const char* file, int line) {}
 template <typename MutexType>
 void inline AssertLockHeldInternal(const char* pszName, const char* pszFile, int nLine, MutexType* cs) ASSERT_EXCLUSIVE_LOCK(cs) {}
 template <typename MutexType>
 void inline AssertLockNotHeldInternal(const char* pszName, const char* pszFile, int nLine, MutexType* cs) LOCKS_EXCLUDED(cs) {}
 void inline DeleteLock(void* cs) {}
+bool inline LockStackEmpty() { return true; }
 #endif
 #define AssertLockHeld(cs) AssertLockHeldInternal(#cs, __FILE__, __LINE__, &cs)
 #define AssertLockNotHeld(cs) AssertLockNotHeldInternal(#cs, __FILE__, __LINE__, &cs)
@@ -75,7 +87,7 @@ void inline DeleteLock(void* cs) {}
  * checking to a subset of the mutex API.
  */
 template <typename PARENT>
-class LOCKABLE AnnotatedMixin : public PARENT
+class LOCKABLE AnnotatedMixin : public PARENT, public LockWaitTag
 {
 public:
     ~AnnotatedMixin() {
@@ -117,6 +129,46 @@ using RecursiveMutex = AnnotatedMixin<std::recursive_mutex>;
 /** Wrapped mutex: supports waiting but not recursive locking */
 using Mutex = AnnotatedMixin<std::mutex>;
 
+/** Different type to mark a Mutex at global scope
+ *
+ * Thread safety analysis can't handle negative assertions about mutexes
+ * with global scope well, so mark them with a separate type, and
+ * eventually move all the mutexes into classes so they are not globally
+ * visible.
+ *
+ * See: https://github.com/bitcoin/bitcoin/pull/20272#issuecomment-720755781
+ */
+class GlobalMutex : public Mutex { };
+
+/**
+ * Template mixin that adds the reader side of the thread-safety annotations to
+ * a mutex with a shared mode. Writers lock it as any AnnotatedMixin (LOCK);
+ * readers use READ_LOCK, so the analysis lets them read what is GUARDED_BY the
+ * mutex but not write it.
+ */
+template <typename PARENT>
+class LOCKABLE AnnotatedSharedMixin : public AnnotatedMixin<PARENT>
+{
+public:
+    void lock_shared() SHARED_LOCK_FUNCTION()
+    {
+        PARENT::lock_shared();
+    }
+
+    void unlock_shared() SHARED_UNLOCK_FUNCTION()
+    {
+        PARENT::unlock_shared();
+    }
+
+    bool try_lock_shared() SHARED_TRYLOCK_FUNCTION(true)
+    {
+        return PARENT::try_lock_shared();
+    }
+};
+
+/** Wrapped reader-writer mutex: many readers or one writer; no recursive locking, no upgrading a read lock */
+using SharedMutex = AnnotatedSharedMixin<std::shared_mutex>;
+
 /** Just a typedef for std::condition_variable, can be wrapped later if desired */
 typedef std::condition_variable CConditionVariable;
 
@@ -137,6 +189,48 @@ public:
 void PrintLockContention(const char* pszName, const char* pszFile, int nLine);
 #endif
 
+#ifdef DEBUG_LOCKWAIT
+/** The tag of the mutex a deferred lock is for, or null for a mutex that carries none. */
+template <typename MutexType, typename LockType>
+LockWaitTag* TagOf(LockType& lock)
+{
+    if constexpr (std::is_base_of_v<LockWaitTag, MutexType>) {
+        // The lock may hold the mutex's std parent (Mutex's UniqueLock is a std::unique_lock<std::mutex>)
+        return static_cast<MutexType*>(lock.mutex());
+    } else {
+        return nullptr;
+    }
+}
+
+/**
+ * Locks a deferred unique or shared lock, timing the wait when it has to block.
+ * The mutex remembers the site, so a later waiter can name it.
+ */
+template <typename MutexType, typename LockType>
+void AcquireMeasured(LockType& lock, LockWaitKind kind, const char* name, const char* file, int line)
+{
+    LockWaitTag* tag = TagOf<MutexType>(lock);
+    const LockSite site{name, file, static_cast<int32_t>(line)};
+    if (lock.try_lock()) {
+        if (tag != nullptr) tag->Stamp(site);
+        return;
+    }
+    const LockSite holder = tag != nullptr ? tag->LastAcquirer() : LockSite{};
+    const auto start = std::chrono::steady_clock::now();
+    lock.lock();
+    const auto waited = std::chrono::steady_clock::now() - start;
+    LockWaitMonitor::Instance().Record(site, kind, holder, std::chrono::duration_cast<std::chrono::nanoseconds>(waited));
+    if (tag != nullptr) tag->Stamp(site);
+}
+
+template <typename MutexType, typename LockType>
+void StampAcquired(LockType& lock, const char* name, const char* file, int line)
+{
+    LockWaitTag* tag = TagOf<MutexType>(lock);
+    if (tag != nullptr && lock.owns_lock()) tag->Stamp(LockSite{name, file, static_cast<int32_t>(line)});
+}
+#endif
+
 /** The lock type of a mutex: its own UniqueLock, or std::unique_lock for a mutex that is not wrapped. */
 template <typename MutexType, typename = void>
 struct MutexUniqueLock {
@@ -154,22 +248,27 @@ class SCOPED_LOCKABLE CCriticalBlock : public Base
 private:
     void Enter(const char* pszName, const char* pszFile, int nLine)
     {
-        EnterCritical(pszName, pszFile, nLine, (void*)(Base::mutex()));
-#ifdef DEBUG_LOCKCONTENTION
+        EnterCritical(pszName, pszFile, nLine, Base::mutex());
+#if defined(DEBUG_LOCKWAIT)
+        AcquireMeasured<MutexType>(static_cast<Base&>(*this), LockWaitKind::EXCLUSIVE, pszName, pszFile, nLine);
+#elif defined(DEBUG_LOCKCONTENTION)
         if (!Base::try_lock()) {
             PrintLockContention(pszName, pszFile, nLine);
-#endif
             Base::lock();
-#ifdef DEBUG_LOCKCONTENTION
         }
+#else
+        Base::lock();
 #endif
     }
 
     bool TryEnter(const char* pszName, const char* pszFile, int nLine)
     {
-        EnterCritical(pszName, pszFile, nLine, (void*)(Base::mutex()), true);
+        EnterCritical(pszName, pszFile, nLine, Base::mutex(), true);
         if (!Base::try_lock())
             LeaveCritical();
+#ifdef DEBUG_LOCKWAIT
+        StampAcquired<MutexType>(static_cast<Base&>(*this), pszName, pszFile, nLine);
+#endif
         return Base::owns_lock();
     }
 
@@ -205,6 +304,58 @@ public:
     }
 };
 
+/**
+ * A reader's lock on a SharedMutex (std::shared_lock style), taken with
+ * READ_LOCK. Lock order checking sees it as any other acquisition.
+ */
+template <typename MutexType>
+class SCOPED_LOCKABLE CSharedCriticalBlock : public std::shared_lock<MutexType>
+{
+private:
+    using Base = std::shared_lock<MutexType>;
+
+    void Enter(const char* pszName, const char* pszFile, int nLine)
+    {
+        EnterCritical(pszName, pszFile, nLine, Base::mutex());
+#ifdef DEBUG_LOCKWAIT
+        AcquireMeasured<MutexType>(static_cast<Base&>(*this), LockWaitKind::SHARED, pszName, pszFile, nLine);
+#else
+        Base::lock();
+#endif
+    }
+
+    bool TryEnter(const char* pszName, const char* pszFile, int nLine)
+    {
+        EnterCritical(pszName, pszFile, nLine, Base::mutex(), true);
+        if (!Base::try_lock())
+            LeaveCritical();
+#ifdef DEBUG_LOCKWAIT
+        StampAcquired<MutexType>(static_cast<Base&>(*this), pszName, pszFile, nLine);
+#endif
+        return Base::owns_lock();
+    }
+
+public:
+    CSharedCriticalBlock(MutexType& mutexIn, const char* pszName, const char* pszFile, int nLine, bool fTry = false) SHARED_LOCK_FUNCTION(mutexIn) : Base(mutexIn, std::defer_lock)
+    {
+        if (fTry)
+            TryEnter(pszName, pszFile, nLine);
+        else
+            Enter(pszName, pszFile, nLine);
+    }
+
+    ~CSharedCriticalBlock() UNLOCK_FUNCTION()
+    {
+        if (Base::owns_lock())
+            LeaveCritical();
+    }
+
+    operator bool()
+    {
+        return Base::owns_lock();
+    }
+};
+
 template <typename MutexArg>
 using DebugLock = CCriticalBlock<typename std::remove_reference<typename std::remove_pointer<MutexArg>::type>::type>;
 
@@ -217,18 +368,9 @@ using DebugLock = CCriticalBlock<typename std::remove_reference<typename std::re
     DebugLock<decltype(cs2)> criticalblock2(cs2, #cs2, __FILE__, __LINE__)
 #define TRY_LOCK(cs, name) DebugLock<decltype(cs)> name(cs, #cs, __FILE__, __LINE__, true)
 #define WAIT_LOCK(cs, name) DebugLock<decltype(cs)> name(cs, #cs, __FILE__, __LINE__)
-
-#define ENTER_CRITICAL_SECTION(cs)                            \
-    {                                                         \
-        EnterCritical(#cs, __FILE__, __LINE__, (&cs));        \
-        (cs).lock();                                          \
-    }
-
-#define LEAVE_CRITICAL_SECTION(cs) \
-    {                              \
-        (cs).unlock();                                                      \
-        LeaveCritical();                                                    \
-    }
+/** Locks a SharedMutex for reading until the end of the scope */
+#define READ_LOCK(cs) CSharedCriticalBlock<std::remove_reference_t<std::remove_pointer_t<decltype(cs)>>> PASTE2(readblock, __COUNTER__)(cs, #cs, __FILE__, __LINE__)
+#define TRY_READ_LOCK(cs, name) CSharedCriticalBlock<std::remove_reference_t<std::remove_pointer_t<decltype(cs)>>> name(cs, #cs, __FILE__, __LINE__, true)
 
 class CSemaphore
 {

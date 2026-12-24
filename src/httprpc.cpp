@@ -94,7 +94,7 @@ struct AuthFailState {
 // When exceeded, expired entries are pruned; if still over, the worst offender is evicted.
 static constexpr size_t AUTH_FAIL_CACHE_MAX = 1024;
 
-static Mutex g_auth_fail_mutex;
+static GlobalMutex g_auth_fail_mutex;
 static std::map<std::string, AuthFailState> g_failed_auths GUARDED_BY(g_auth_fail_mutex);
 // Mirror of g_failed_auths.size(), readable without the mutex for the success-path fast path.
 // All writes are performed under g_auth_fail_mutex; only the lock-free read on the success

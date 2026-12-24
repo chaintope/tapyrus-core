@@ -12,12 +12,12 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <stdexcept>
 
 #ifdef DEBUG_LOCKCONTENTION
 void PrintLockContention(const char* pszName, const char* pszFile, int nLine)
 {
-    LogInfo("LOCKCONTENTION: %s\n", pszName);
-    LogInfo("Locker: %s:%d\n", pszFile, nLine);
+    LogInfo("LOCKCONTENTION: %s waited for at %s:%d\n", pszName, pszFile, nLine);
 }
 #else
 // Provide stub implementation when DEBUG_LOCKCONTENTION is not enabled
@@ -96,19 +96,46 @@ static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch,
         if (i.first == mismatch.second) prefix += " (2)";
         LogError("%s %s\n", prefix, i.second.ToString());
     }
-    assert(false);
+    if (g_debug_lockorder_abort) {
+        fprintf(stderr, "Assertion failed: detected inconsistent lock order at %s:%i, details in debug log.\n", __FILE__, __LINE__);
+        abort();
+    }
+    throw std::logic_error("potential deadlock detected");
 }
 
-static void push_lock(void* c, const CLockLocation& locklocation)
+[[noreturn]] static void double_lock_detected(void* mutex, const LockStack& lock_stack, const CLockLocation& locklocation)
+{
+    LogError("DOUBLE LOCK DETECTED\n");
+    LogError("Lock order:\n");
+    for (const std::pair<void*, CLockLocation>& i : lock_stack) {
+        LogError("%s %s\n", i.first == mutex ? " (*)" : "", i.second.ToString());
+    }
+    if (g_debug_lockorder_abort) {
+        fprintf(stderr, "Assertion failed: detected double lock when taking %s, details in debug log.\n", locklocation.ToString().c_str());
+        abort();
+    }
+    throw std::logic_error("double lock detected");
+}
+
+static void push_lock(void* c, const CLockLocation& locklocation, bool fRecursive)
 {
     LockData& lockdata = GetLockData();
     std::lock_guard<std::mutex> lock(lockdata.dd_mutex);
 
     g_lockstack.push_back(std::make_pair(c, locklocation));
 
-    for (const std::pair<void*, CLockLocation>& i : g_lockstack) {
-        if (i.first == c)
-            break;
+    // The entry just pushed is the last one; the loop looks at the locks the thread held before it.
+    for (uint64_t j = 0; j + 1 < g_lockstack.size(); ++j) {
+        const std::pair<void*, CLockLocation>& i = g_lockstack[j];
+        if (i.first == c) {
+            if (fRecursive) {
+                break;
+            }
+            // Locking the same non-recursive mutex twice from one thread is undefined behaviour.
+            const LockStack lock_stack_copy = g_lockstack;
+            g_lockstack.pop_back();
+            double_lock_detected(c, lock_stack_copy, locklocation);
+        }
 
         std::pair<void*, void*> p1 = std::make_pair(i.first, c);
         if (lockdata.lockorders.count(p1))
@@ -117,8 +144,11 @@ static void push_lock(void* c, const CLockLocation& locklocation)
 
         std::pair<void*, void*> p2 = std::make_pair(c, i.first);
         lockdata.invlockorders.insert(p2);
-        if (lockdata.lockorders.count(p2))
+        if (lockdata.lockorders.count(p2)) {
+            // The lock is not taken, so the thread's stack must not keep it when the report throws.
+            g_lockstack.pop_back();
             potential_deadlock_detected(p1, lockdata.lockorders[p2], lockdata.lockorders[p1]);
+        }
     }
 }
 
@@ -127,9 +157,9 @@ static void pop_lock()
     g_lockstack.pop_back();
 }
 
-void EnterCritical(const char* pszName, const char* pszFile, int nLine, void* cs, bool fTry)
+void EnterCriticalInternal(const char* pszName, const char* pszFile, int nLine, void* cs, bool fRecursive, bool fTry)
 {
-    push_lock(cs, CLockLocation(pszName, pszFile, nLine, fTry));
+    push_lock(cs, CLockLocation(pszName, pszFile, nLine, fTry), fRecursive);
 }
 
 void LeaveCritical()
@@ -172,8 +202,10 @@ void AssertLockNotHeldInternal(const char* pszName, const char* pszFile, int nLi
 // These are the typedef names from sync.h and will work across all standard library implementations
 template void AssertLockHeldInternal<RecursiveMutex>(const char*, const char*, int, RecursiveMutex*);
 template void AssertLockHeldInternal<Mutex>(const char*, const char*, int, Mutex*);
+template void AssertLockHeldInternal<GlobalMutex>(const char*, const char*, int, GlobalMutex*);
 template void AssertLockNotHeldInternal<RecursiveMutex>(const char*, const char*, int, RecursiveMutex*);
 template void AssertLockNotHeldInternal<Mutex>(const char*, const char*, int, Mutex*);
+template void AssertLockNotHeldInternal<GlobalMutex>(const char*, const char*, int, GlobalMutex*);
 #endif
 
 void DeleteLock(void* cs)
@@ -194,6 +226,13 @@ void DeleteLock(void* cs)
         lockdata.invlockorders.erase(invit++);
     }
 }
+
+bool LockStackEmpty()
+{
+    return g_lockstack.empty();
+}
+
+bool g_debug_lockorder_abort = true;
 
 #endif /* DEBUG_LOCKORDER */
 

@@ -1032,7 +1032,7 @@ CZMQNotificationInterface::Options NodeArgsManager::BuildZMQOptions() const
 
 bool NodeArgsManager::FirstTime(const std::string& message) const
 {
-    std::lock_guard<std::mutex> lock(m_shown_mutex);
+    LOCK(m_shown_mutex);
     return m_shown.insert(message).second;
 }
 
