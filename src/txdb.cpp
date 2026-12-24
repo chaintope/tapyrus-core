@@ -120,13 +120,13 @@ bool CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256 &hashB
         count++;
         it = cursor.NextAndMaybeErase(*it);
         if (batch.SizeEstimate() > batch_size) {
-            LogPrint(BCLog::COINDB, "Writing partial batch of %.2f MiB\n", batch.SizeEstimate() * (1.0 / 1048576.0));
+            LogDebug(BCLog::COINDB, "Writing partial batch of %.2f MiB\n", batch.SizeEstimate() * (1.0 / 1048576.0));
             db.WriteBatch(batch);
             batch.Clear();
             if (crash_simulate) {
                 static FastRandomContext rng;
                 if (rng.randrange(crash_simulate) == 0) {
-                    LogPrintf("Simulating a crash. Goodbye.\n");
+                    LogInfo("Simulating a crash. Goodbye.\n");
                     _Exit(0);
                 }
             }
@@ -139,9 +139,9 @@ bool CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256 &hashB
     batch.Write(DB_BEST_BLOCK, hashBlock);
     m_issued_colorids.CommitToBatch(batch);
 
-    LogPrint(BCLog::COINDB, "Writing final batch of %.2f MiB\n", batch.SizeEstimate() * (1.0 / 1048576.0));
+    LogDebug(BCLog::COINDB, "Writing final batch of %.2f MiB\n", batch.SizeEstimate() * (1.0 / 1048576.0));
     bool ret = db.WriteBatch(batch);
-    LogPrint(BCLog::COINDB, "Committed %u changed transaction outputs (out of %u) to coin database...\n", (unsigned int)changed, (unsigned int)count);
+    LogDebug(BCLog::COINDB, "Committed %u changed transaction outputs (out of %u) to coin database...\n", (unsigned int)changed, (unsigned int)count);
     return ret;
 }
 
@@ -431,8 +431,8 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
     }
 
     int64_t count = 0;
-    LogPrintf("Upgrading utxo-set database...\n");
-    LogPrintf("[0%%]..."); /* Continued */
+    LogInfo("Upgrading utxo-set database...\n");
+    LogInfo("Upgrading utxo-set database: 0%% done\n");
     uiInterface.ShowProgress(_("Upgrading UTXO database"), 0, true);
     size_t batch_size = 1 << 24;
     CDBBatch batch(db);
@@ -450,7 +450,7 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
                 uiInterface.ShowProgress(_("Upgrading UTXO database"), percentageDone, true);
                 if (reportDone < percentageDone/10) {
                     // report max. every 10% step
-                    LogPrintf("[%d%%]...", percentageDone); /* Continued */
+                    LogInfo("Upgrading utxo-set database: %d%% done\n", percentageDone);
                     reportDone = percentageDone/10;
                 }
             }
@@ -482,7 +482,7 @@ bool CCoinsViewDB::Upgrade(const ShutdownStatus& shutdown_status) {
     db.WriteBatch(batch);
     db.CompactRange({DB_COINS, uint256()}, key);
     uiInterface.ShowProgress("", 100, false);
-    LogPrintf("[%s].\n", shutdown_status.IsShutdownRequested() ? "CANCELLED" : "DONE");
+    LogInfo("Upgrading utxo-set database: %s\n", shutdown_status.IsShutdownRequested() ? "cancelled" : "done");
     return !shutdown_status.IsShutdownRequested();
 }
 

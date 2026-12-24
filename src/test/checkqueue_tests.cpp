@@ -372,16 +372,6 @@ BOOST_AUTO_TEST_CASE(test_CheckQueue_FrozenCleanup)
     FrozenCleanupCheck::should_stop.store(true, std::memory_order_relaxed);
     FrozenCleanupCheck::cv.notify_all();
     delete queue;
-    
-    // Verify that any remaining destructors were indeed triggered by our stop flag
-    // Note: This may or may not be true depending on timing, but if true, it validates our fix
-    if (FrozenCleanupCheck::exited_via_stop_flag.load(std::memory_order_relaxed)) {
-        // Success: The stop flag mechanism was used during queue destruction
-        BOOST_TEST_MESSAGE("Destructor exited via should_stop flag as expected during queue destruction");
-    } else {
-        // Also valid: No additional destructors were frozen during queue destruction
-        BOOST_TEST_MESSAGE("No additional destructors were frozen during queue destruction");
-    }
 }
 
 

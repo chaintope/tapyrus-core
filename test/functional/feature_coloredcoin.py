@@ -1043,6 +1043,8 @@ class ColoredCoinTest(BitcoinTestFramework):
         self.stop_nodes()
         self.start_node(0, extra_args=['-reindex-chainstate'])
         wait_until(lambda: self.nodes[0].getblockcount() == expected_height, timeout=120)
+        # Reaching the height does not mean the wallet has processed the reconnected blocks yet.
+        self.nodes[0].syncwithvalidationinterfacequeue()
         self.log.info("  -reindex-chainstate complete, height=%d" % expected_height)
 
         self.peer = self.nodes[0].add_p2p_connection(P2PInterface(self.nodes[0].time_to_connect))
@@ -1087,6 +1089,8 @@ class ColoredCoinTest(BitcoinTestFramework):
         self.stop_nodes()
         self.start_node(0, extra_args=['-reindex'])
         wait_until(lambda: self.nodes[0].getblockcount() == expected_height, timeout=120)
+        # Reaching the height does not mean the wallet has processed the reconnected blocks yet.
+        self.nodes[0].syncwithvalidationinterfacequeue()
         self.log.info("  -reindex complete, height=%d" % expected_height)
 
         self.peer = self.nodes[0].add_p2p_connection(P2PInterface(self.nodes[0].time_to_connect))

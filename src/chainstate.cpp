@@ -70,14 +70,14 @@ void Chainstate::CheckForkWarningConditions()
     {
         if (pindexBestForkTip && pindexBestForkBase)
         {
-            LogPrintf("%s: Warning: Large valid fork found\n  forking the chain at height %d (%s)\n  lasting to height %d (%s).\nChain state database corruption likely.\n", __func__,
+            LogWarning("%s: Large valid fork found, forking the chain at height %d (%s), lasting to height %d (%s). Chain state database corruption likely.\n", __func__,
                    pindexBestForkBase->nHeight, pindexBestForkBase->phashBlock->ToString(),
                    pindexBestForkTip->nHeight, pindexBestForkTip->phashBlock->ToString());
             notifications.ReportLargeWorkFork(pindexBestForkBase->GetBlockHash());
         }
         else
         {
-            LogPrintf("%s: Warning: Found invalid chain at least ~6 blocks longer than our best chain.\nChain state database corruption likely.\n", __func__);
+            LogWarning("%s: Found invalid chain at least ~6 blocks longer than our best chain. Chain state database corruption likely.\n", __func__);
             notifications.ReportInvalidChainAhead();
         }
     }
@@ -91,11 +91,11 @@ void Chainstate::InvalidChainFound(CBlockIndex* pindexNew)
 {
     m_chainman.ConsiderBestInvalid(pindexNew);
 
-    LogPrintf("%s: invalid block=%s  height=%d  date=%s\n", __func__,
+    LogInfo("%s: invalid block=%s  height=%d  date=%s\n", __func__,
       pindexNew->GetBlockHash().ToString(), pindexNew->nHeight, FormatISO8601DateTime(pindexNew->GetBlockTime()));
     CBlockIndex *tip = m_chain.Tip();
     assert (tip);
-    LogPrintf("%s:  current best=%s  height=%d  date=%s\n", __func__,
+    LogInfo("%s:  current best=%s  height=%d  date=%s\n", __func__,
       tip->GetBlockHash().ToString(), m_chain.Height(), FormatISO8601DateTime(tip->GetBlockTime()));
     CheckForkWarningConditions();
 }
@@ -225,7 +225,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
 
     CBlockUndo blockUndo;
     if (!m_chainman.GetBlockFileManager().UndoReadFromDisk(blockUndo, *pindex, block)) {
-        error("DisconnectBlock(): failure reading undo data");
+        error("DisconnectBlock(): failure reading undo data for block %s", pindex->GetBlockHash().ToString());
         return DISCONNECT_FAILED;
     }
 
@@ -303,12 +303,11 @@ void Chainstate::UpdateTip()
 
     m_chainman.Progress().Refresh(m_chain.Tip(), m_chainman.BestHeader());
 
-    LogPrintf("%s: new best=%s height=%d version=0x%08x xfield=%s tx=%lu date='%s' progress=%f cache=%.1fMiB(%utxo)", __func__, /* Continued */
+    LogInfo("%s: new best=%s height=%d version=0x%08x xfield=%s tx=%lu date='%s' progress=%f cache=%.1fMiB(%utxo)\n", __func__,
       pindexNew->GetBlockHash().ToString(), pindexNew->nHeight, pindexNew->nFeatures,
       pindexNew->xfield.ToString(),
       (unsigned long)pindexNew->nChainTx, FormatISO8601DateTime(pindexNew->GetBlockTime()),
       m_chainman.Progress().Guess(m_chain.Tip()), CoinsTip().DynamicMemoryUsage() * (1.0 / (1<<20)), CoinsTip().GetCacheSize());
-    LogPrintf("\n");
 
 }
 
@@ -552,13 +551,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
     }
 
     int64_t nTime1 = GetTimeMicros(); nTimeCheck += nTime1 - nTimeStart;
-    LogPrint(BCLog::BENCH, "    - Sanity checks: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime1 - nTimeStart), nTimeCheck * MICRO, nTimeCheck * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "    - Sanity checks: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime1 - nTimeStart), nTimeCheck * MICRO, nTimeCheck * MILLI / nBlocksTotal);
 
     // Start enforcing BIP68 (sequence locks) and BIP112 (CHECKSEQUENCEVERIFY) using versionbits logic.
     int nLockTimeFlags = ConsensusConstants::LOCKTIME_VERIFY_SEQUENCE;
 
     int64_t nTime2 = GetTimeMicros(); nTimeForks += nTime2 - nTime1;
-    LogPrint(BCLog::BENCH, "    - Fork checks: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime2 - nTime1), nTimeForks * MICRO, nTimeForks * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "    - Fork checks: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime2 - nTime1), nTimeForks * MICRO, nTimeForks * MILLI / nBlocksTotal);
 
     CBlockUndo blockundo;
 
@@ -595,7 +594,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
             }
             nFees += txfee;
             if (!MoneyRange(nFees)) {
-                return state.DoS(100, error("%s: accumulated fee in the block out of range.", __func__),
+                return state.DoS(100, error("%s: accumulated fee in block %s out of range at transaction %s.", __func__, pindex->GetBlockHash().ToString(), tx.GetHashMalFix().ToString()),
                                  REJECT_INVALID, "bad-txns-accumulated-fee-outofrange");
             }
 
@@ -608,7 +607,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
             }
 
             if (!ContextualConsensusRules::SequenceLocks(tx, nLockTimeFlags, &prevheights, *pindex)) {
-                return state.DoS(100, error("%s: contains a non-BIP68-final transaction", __func__),
+                return state.DoS(100, error("%s: block %s contains a non-BIP68-final transaction %s", __func__, pindex->GetBlockHash().ToString(), tx.GetHashMalFix().ToString()),
                                  REJECT_INVALID, "bad-txns-nonfinal");
             }
         }
@@ -618,7 +617,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
         // * p2sh (when P2SH enabled in flags and excludes coinbase)
         nSigOpsCost += ContextualConsensusRules::GetTransactionSigOps(tx, view, SCRIPT_VERIFY_NONE);
         if (nSigOpsCost > consensusAtHeight.MaxBlockSigops())
-            return state.DoS(100, error("ConnectBlock(): too many sigops"),
+            return state.DoS(100, error("ConnectBlock(): too many sigops in block %s", pindex->GetBlockHash().ToString()),
                              REJECT_INVALID, "bad-blk-sigops");
 
         // Colour checks run before the scripts, as in mempool acceptance.
@@ -671,12 +670,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
         view.UpdateCoins(tx, i == 0 ? undoDummy : blockundo.vtxundo.back(), pindex->nHeight);
     }
     int64_t nTime3 = GetTimeMicros(); nTimeConnect += nTime3 - nTime2;
-    LogPrint(BCLog::BENCH, "      - Connect %u transactions: %.2fms (%.3fms/tx, %.3fms/txin) [%.2fs (%.2fms/blk)]\n", (unsigned)block.vtx.size(), MILLI * (nTime3 - nTime2), MILLI * (nTime3 - nTime2) / block.vtx.size(), nInputs <= 1 ? 0 : MILLI * (nTime3 - nTime2) / (nInputs-1), nTimeConnect * MICRO, nTimeConnect * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "      - Connect %u transactions: %.2fms (%.3fms/tx, %.3fms/txin) [%.2fs (%.2fms/blk)]\n", (unsigned)block.vtx.size(), MILLI * (nTime3 - nTime2), MILLI * (nTime3 - nTime2) / block.vtx.size(), nInputs <= 1 ? 0 : MILLI * (nTime3 - nTime2) / (nInputs-1), nTimeConnect * MICRO, nTimeConnect * MILLI / nBlocksTotal);
 
     CAmount blockReward = nFees + m_chainman.Settings().BlockSubsidy(pindex->nHeight);
     if (block.vtx[0]->GetValueOut(ColorIdentifier()) > blockReward)
         return state.DoS(100,
-                         error("ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)",
+                         error("ConnectBlock(): coinbase %s of block %s pays too much (actual=%d vs limit=%d)",
+                               block.vtx[0]->GetHashMalFix().ToString(), pindex->GetBlockHash().ToString(),
                                block.vtx[0]->GetValueOut(ColorIdentifier()), blockReward),
                                REJECT_INVALID, "bad-cb-amount");
 
@@ -684,7 +684,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
         return state.DoS(100, error("%s: parallel script check failed: %s", __func__, ScriptErrorString(*scriptErr)),
             REJECT_INVALID, strprintf("mandatory-script-verify-flag-failed (%s)", ScriptErrorString(*scriptErr)));
     int64_t nTime4 = GetTimeMicros(); nTimeVerify += nTime4 - nTime2;
-    LogPrint(BCLog::BENCH, "    - Verify %u txins: %.2fms (%.3fms/txin) [%.2fs (%.2fms/blk)]\n", nInputs - 1, MILLI * (nTime4 - nTime2), nInputs <= 1 ? 0 : MILLI * (nTime4 - nTime2) / (nInputs-1), nTimeVerify * MICRO, nTimeVerify * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "    - Verify %u txins: %.2fms (%.3fms/txin) [%.2fs (%.2fms/blk)]\n", nInputs - 1, MILLI * (nTime4 - nTime2), nInputs <= 1 ? 0 : MILLI * (nTime4 - nTime2) / (nInputs-1), nTimeVerify * MICRO, nTimeVerify * MILLI / nBlocksTotal);
 
     if (fJustCheck)
         return true;
@@ -714,10 +714,10 @@ bool Chainstate::ConnectBlock(const CBlock& block, CValidationState& state, CBlo
     view.SetBestBlock(pindex->GetBlockHash());
 
     int64_t nTime5 = GetTimeMicros(); nTimeIndex += nTime5 - nTime4;
-    LogPrint(BCLog::BENCH, "    - Index writing: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime5 - nTime4), nTimeIndex * MICRO, nTimeIndex * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "    - Index writing: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime5 - nTime4), nTimeIndex * MICRO, nTimeIndex * MILLI / nBlocksTotal);
 
     int64_t nTime6 = GetTimeMicros(); nTimeCallbacks += nTime6 - nTime5;
-    LogPrint(BCLog::BENCH, "    - Callbacks: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime6 - nTime5), nTimeCallbacks * MICRO, nTimeCallbacks * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "    - Callbacks: %.2fms [%.2fs (%.2fms/blk)]\n", MILLI * (nTime6 - nTime5), nTimeCallbacks * MICRO, nTimeCallbacks * MILLI / nBlocksTotal);
 
     TRACE6(validation, block_connected,
         block_hash.begin(),
@@ -765,7 +765,7 @@ bool Chainstate::DisconnectTip(CValidationState& state, DisconnectedBlockTransac
         bool flushed = view.Flush();
         assert(flushed);
     }
-    LogPrint(BCLog::BENCH, "- Disconnect block: %.2fms\n", (GetTimeMicros() - nStart) * MILLI);
+    LogDebug(BCLog::BENCH, "- Disconnect block %s: %.2fms\n", pindexDelete->GetBlockHash().ToString(), (GetTimeMicros() - nStart) * MILLI);
     // Write the chain state to disk, if necessary.
     if (!FlushStateToDisk(state, FlushStateMode::IF_NEEDED))
         return false;
@@ -822,7 +822,7 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
     // Apply the block atomically to the chain state.
     int64_t nTime2 = GetTimeMicros(); nTimeReadFromDisk += nTime2 - nTime1;
     int64_t nTime3;
-    LogPrint(BCLog::BENCH, "  - Load block from disk: %.2fms [%.2fs]\n", (nTime2 - nTime1) * MILLI, nTimeReadFromDisk * MICRO);
+    LogDebug(BCLog::BENCH, "  - Load block %s from disk: %.2fms [%.2fs]\n", pindexNew->GetBlockHash().ToString(), (nTime2 - nTime1) * MILLI, nTimeReadFromDisk * MICRO);
     {
         CCoinsViewCache view(&CoinsTip());
         bool rv = ConnectBlock(blockConnecting, state, pindexNew, view);
@@ -834,18 +834,18 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
         }
 
         nTime3 = GetTimeMicros(); nTimeConnectTotal += nTime3 - nTime2;
-        LogPrint(BCLog::BENCH, "  - Connect total: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime3 - nTime2) * MILLI, nTimeConnectTotal * MICRO, nTimeConnectTotal * MILLI / nBlocksTotal);
+        LogDebug(BCLog::BENCH, "  - Connect total: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime3 - nTime2) * MILLI, nTimeConnectTotal * MICRO, nTimeConnectTotal * MILLI / nBlocksTotal);
         bool flushed = view.Flush();
         assert(flushed);
     }
 
     int64_t nTime4 = GetTimeMicros(); nTimeFlush += nTime4 - nTime3;
-    LogPrint(BCLog::BENCH, "  - Flush: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime4 - nTime3) * MILLI, nTimeFlush * MICRO, nTimeFlush * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "  - Flush: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime4 - nTime3) * MILLI, nTimeFlush * MICRO, nTimeFlush * MILLI / nBlocksTotal);
     // Write the chain state to disk, if necessary.
     if (!FlushStateToDisk(state, FlushStateMode::IF_NEEDED))
         return false;
     int64_t nTime5 = GetTimeMicros(); nTimeChainState += nTime5 - nTime4;
-    LogPrint(BCLog::BENCH, "  - Writing chainstate: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime5 - nTime4) * MILLI, nTimeChainState * MICRO, nTimeChainState * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "  - Writing chainstate: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime5 - nTime4) * MILLI, nTimeChainState * MICRO, nTimeChainState * MILLI / nBlocksTotal);
     // Remove conflicting transactions from the mempool.;
     m_mempool.removeForBlock(blockConnecting.vtx, pindexNew->nHeight);
     disconnectpool.removeForBlock(blockConnecting.vtx);
@@ -865,8 +865,8 @@ bool Chainstate::ConnectTip(CValidationState& state, CBlockIndex* pindexNew, con
     UpdateTip();
 
     int64_t nTime6 = GetTimeMicros(); nTimePostConnect += nTime6 - nTime5; nTimeTotal += nTime6 - nTime1;
-    LogPrint(BCLog::BENCH, "  - Connect postprocess: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime5) * MILLI, nTimePostConnect * MICRO, nTimePostConnect * MILLI / nBlocksTotal);
-    LogPrint(BCLog::BENCH, "- Connect block: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime1) * MILLI, nTimeTotal * MICRO, nTimeTotal * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "  - Connect postprocess: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime5) * MILLI, nTimePostConnect * MICRO, nTimePostConnect * MILLI / nBlocksTotal);
+    LogDebug(BCLog::BENCH, "- Connect block %s: %.2fms [%.2fs (%.2fms/blk)]\n", pindexNew->GetBlockHash().ToString(), (nTime6 - nTime1) * MILLI, nTimeTotal * MICRO, nTimeTotal * MILLI / nBlocksTotal);
 
     connectTrace.BlockConnected(pindexNew, std::move(pthisBlock));
     return true;
@@ -1316,10 +1316,10 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
         if (!pindexPrev) {
             if (!CheckBlockHeader(block, state, m_chainman.RulesToVerifyBlockOn(m_chain.Tip())))
                 return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
-            return state.DoS(10, error("%s: prev block not found", __func__), 0, "prev-blk-not-found");
+            return state.DoS(10, error("%s: prev block %s of block %s not found", __func__, block.hashPrevBlock.ToString(), hash.ToString()), 0, "prev-blk-not-found");
         }
         if (pindexPrev->nStatus & BLOCK_FAILED_MASK)
-            return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
+            return state.DoS(100, error("%s: prev block %s of block %s invalid", __func__, block.hashPrevBlock.ToString(), hash.ToString()), REJECT_INVALID, "bad-prevblk");
 
         if (!CheckBlockHeader(block, state, m_chainman.RulesToVerifyBlockOn(pindexPrev)))
             return error("%s: Consensus::CheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
@@ -1339,7 +1339,7 @@ bool Chainstate::AcceptBlockHeader(const CBlockHeader& block, CValidationState& 
                         blockIndex.MarkDirty(invalid_walk);
                         invalid_walk = invalid_walk->pprev;
                     }
-                    return state.DoS(100, error("%s: prev block invalid", __func__), REJECT_INVALID, "bad-prevblk");
+                    return state.DoS(100, error("%s: prev block %s of block %s invalid", __func__, block.hashPrevBlock.ToString(), hash.ToString()), REJECT_INVALID, "bad-prevblk");
                 }
             }
         }
@@ -1458,7 +1458,7 @@ bool Chainstate::RollforwardBlock(const CBlockIndex& pindex, CCoinsViewCache& in
     // TODO: merge with ConnectBlock
     CBlock block;
     if (!m_chainman.ReadBlock(block, pindex)) {
-        return error("ReplayBlock(): ReadBlockFromDisk failed at %d, hash=%s", pindex.nHeight, pindex.GetBlockHash().ToString());
+        return error("RollforwardBlock(): ReadBlock failed at %d, hash=%s", pindex.nHeight, pindex.GetBlockHash().ToString());
     }
 
     std::set<ColorIdentifier> allNewIssuances;
@@ -1512,7 +1512,7 @@ bool Chainstate::ReplayBlocks()
     if (hashHeads.size() != 2) return error("ReplayBlocks(): unknown inconsistent state");
 
     uiInterface.ShowProgress(_("Replaying blocks..."), 0, false);
-    LogPrintf("Replaying blocks\n");
+    LogInfo("Replaying blocks\n");
 
     const CBlockIndex* pindexOld = nullptr;  // Old tip during the interrupted flush.
     const CBlockIndex* pindexNew;            // New tip during the interrupted flush.
@@ -1520,13 +1520,13 @@ bool Chainstate::ReplayBlocks()
 
     pindexNew = blockIndex.LookupBlockIndex(hashHeads[0]);
     if (!pindexNew) {
-        return error("ReplayBlocks(): reorganization to unknown block requested");
+        return error("ReplayBlocks(): reorganization to unknown block %s requested", hashHeads[0].ToString());
     }
 
     if (!hashHeads[1].IsNull()) { // The old tip is allowed to be 0, indicating it's the first flush.
         pindexOld = blockIndex.LookupBlockIndex(hashHeads[1]);
         if (!pindexOld) {
-            return error("ReplayBlocks(): reorganization from unknown block requested");
+            return error("ReplayBlocks(): reorganization from unknown block %s requested", hashHeads[1].ToString());
         }
         pindexFork = LastCommonAncestor(pindexOld, pindexNew);
         assert(pindexFork != nullptr);
@@ -1537,12 +1537,12 @@ bool Chainstate::ReplayBlocks()
         if (pindexOld->nHeight > 0) { // Never disconnect the genesis block.
             CBlock block;
             if (!m_chainman.ReadBlock(block, *pindexOld)) {
-                return error("RollbackBlock(): ReadBlockFromDisk() failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
+                return error("ReplayBlocks(): rollback ReadBlock failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
-            LogPrintf("Rolling back %s (%i)\n", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
+            LogInfo("Rolling back %s (%i)\n", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
             DisconnectResult res = DisconnectBlock(block, pindexOld, cache);
             if (res == DISCONNECT_FAILED) {
-                return error("RollbackBlock(): DisconnectBlock failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
+                return error("ReplayBlocks(): rollback DisconnectBlock failed at %d, hash=%s", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
             }
             // If DISCONNECT_UNCLEAN is returned, it means a non-existing UTXO was deleted, or an existing UTXO was
             // overwritten. It corresponds to cases where the block-to-be-disconnect never had all its operations
@@ -1556,7 +1556,7 @@ bool Chainstate::ReplayBlocks()
     int nForkHeight = pindexFork ? pindexFork->nHeight : 0;
     for (int nHeight = nForkHeight + 1; nHeight <= pindexNew->nHeight; ++nHeight) {
         const CBlockIndex* pindex = pindexNew->GetAncestor(nHeight);
-        LogPrintf("Rolling forward %s (%i)\n", pindex->GetBlockHash().ToString(), nHeight);
+        LogInfo("Rolling forward %s (%i)\n", pindex->GetBlockHash().ToString(), nHeight);
         if (!RollforwardBlock(*pindex, cache)) return false;
     }
 
@@ -1645,7 +1645,7 @@ bool Chainstate::LoadGenesisBlock()
         }
 
         if (blockPos.IsNull())
-            return error("%s: writing genesis block to disk failed", __func__);
+            return error("%s: writing genesis block %s to disk failed", __func__, block.GetHash().ToString());
         CBlockIndex *pindex = blockIndex.AddToBlockIndex(block);
         m_chainman.ConsiderBestHeader(pindex);
         ReceivedBlockTransactions(block, pindex, blockPos);

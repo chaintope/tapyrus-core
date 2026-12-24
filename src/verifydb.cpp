@@ -37,7 +37,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
     if (nCheckDepth <= 0 || nCheckDepth > chainstate.m_chain.Height())
         nCheckDepth = chainstate.m_chain.Height();
     nCheckLevel = std::max(0, std::min(4, nCheckLevel));
-    LogPrintf("Verifying last %i blocks at level %i\n", nCheckDepth, nCheckLevel);
+    LogInfo("Verifying last %i blocks at level %i\n", nCheckDepth, nCheckLevel);
     CCoinsViewCache coins(coinsview);
     CBlockIndex* pindex;
     CBlockIndex* pindexFailure = nullptr;
@@ -49,12 +49,12 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
     // as they do on a local coins cache, so the live set is never changed.
     const std::unique_ptr<CIssuedColorIds> issuedColorIds = nCheckLevel >= 3 ? chainman.IssuedColorIds().Clone() : nullptr;
 
-    LogPrintf("[0%%]..."); /* Continued */
+    LogInfo("Verification progress: 0%%\n");
     for (pindex = chainstate.m_chain.Tip(); pindex && pindex->pprev; pindex = pindex->pprev) {
         int percentageDone = std::max(1, std::min(99, (int)(((double)(chainstate.m_chain.Height() - pindex->nHeight)) / (double)nCheckDepth * (nCheckLevel >= 4 ? 50 : 100))));
         if (reportDone < percentageDone/10) {
             // report every 10% step
-            LogPrintf("[%d%%]...", percentageDone); /* Continued */
+            LogInfo("Verification progress: %d%%\n", percentageDone);
             reportDone = percentageDone/10;
         }
         uiInterface.ShowProgress(_("Verifying blocks..."), percentageDone, false);
@@ -62,13 +62,13 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
             break;
         if (chainman.GetBlockFileManager().IsPruneMode() && !(pindex->nStatus & BLOCK_HAVE_DATA)) {
             // If pruning, only go back as far as we have data.
-            LogPrintf("VerifyDB(): block verification stopping at height %d (pruning, no data)\n", pindex->nHeight);
+            LogInfo("VerifyDB(): block verification stopping at height %d (pruning, no data)\n", pindex->nHeight);
             break;
         }
         CBlock block;
         // check level 0: read from disk
         if (!chainman.ReadBlock(block, *pindex))
-            return error("VerifyDB(): *** ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
+            return error("VerifyDB(): *** ReadBlock failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
         // check level 1: verify block validity
         if (nCheckLevel >= 1 && !CheckBlock(block, state, chainman.RulesToVerifyBlockOn(pindex->pprev), true, true))
             return error("%s: *** found bad block at %d, hash=%s (%s)\n", __func__,
@@ -98,8 +98,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
             }
         }
         if (chainstate.Chainman().GetShutdownStatus().IsShutdownRequested()) {
-            LogPrintf("[ABORTED].\n");
-            LogPrintf("VerifyDB(): interrupted by shutdown at height %d — level-%i verification incomplete\n",
+            LogInfo("VerifyDB(): interrupted by shutdown at height %d — level-%i verification incomplete\n",
                       pindex->nHeight, nCheckLevel);
             return true;
         }
@@ -114,8 +113,7 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
     if (nCheckLevel >= 4) {
         while (pindex != chainstate.m_chain.Tip()) {
             if (chainstate.Chainman().GetShutdownStatus().IsShutdownRequested()) {
-                LogPrintf("[ABORTED].\n");
-                LogPrintf("VerifyDB(): interrupted by shutdown at height %d — level-4 reconnect incomplete\n",
+                LogInfo("VerifyDB(): interrupted by shutdown at height %d — level-4 reconnect incomplete\n",
                           pindex->nHeight);
                 return true;
             }
@@ -123,14 +121,14 @@ bool CVerifyDB::VerifyDB(Chainstate& chainstate, CCoinsView *coinsview, int nChe
             pindex = chainstate.m_chain.Next(pindex);
             CBlock block;
             if (!chainman.ReadBlock(block, *pindex))
-                return error("VerifyDB(): *** ReadBlockFromDisk failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
+                return error("VerifyDB(): *** ReadBlock failed at %d, hash=%s", pindex->nHeight, pindex->GetBlockHash().ToString());
             if (!chainstate.ConnectBlock(block, state, pindex, coins, *issuedColorIds))
                 return error("VerifyDB(): *** found unconnectable block at %d, hash=%s (%s)", pindex->nHeight, pindex->GetBlockHash().ToString(), FormatStateMessage(state));
         }
     }
 
-    LogPrintf("[DONE].\n");
-    LogPrintf("No coin database inconsistencies in last %i blocks (%i transactions)\n", block_count, nGoodTransactions);
+    LogInfo("Verification: done\n");
+    LogInfo("No coin database inconsistencies in last %i blocks (%i transactions)\n", block_count, nGoodTransactions);
 
     return true;
 }

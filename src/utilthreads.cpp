@@ -46,9 +46,9 @@ void TraceThread(std::string name,  std::function<void()> func)
     RenameThread(s);
     try
     {
-        LogPrintf("%s thread start\n", name);
+        LogInfo("%s thread start\n", name);
         func();
-        LogPrintf("%s thread exit\n", name);
+        LogInfo("%s thread exit\n", name);
     }
     catch (const std::exception& e) {
         PrintExceptionContinue(&e, name);
@@ -70,7 +70,7 @@ int ScheduleBatchPriority(void)
 #ifdef SCHED_BATCH
     const static sched_param param{0};
     if (int ret = pthread_setschedparam(pthread_self(), SCHED_BATCH, &param)) {
-        LogPrintf("Failed to pthread_setschedparam: %s\n", strerror(errno));
+        LogWarning("Failed to pthread_setschedparam: %s\n", strerror(errno));
         return ret;
     }
     return 0;

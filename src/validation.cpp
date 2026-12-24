@@ -201,7 +201,7 @@ void Chainstate::LimitMempoolSize() {
     CCoinsViewCache& coins_cache{CoinsTip()};
     int expired = m_mempool.Expire();
     if (expired != 0) {
-        LogPrint(BCLog::MEMPOOL, "Expired %i transactions from the memory pool\n", expired);
+        LogDebug(BCLog::MEMPOOL, "Expired %i transactions from the memory pool\n", expired);
     }
 
     std::vector<COutPoint> vNoSpendsRemaining;
@@ -637,7 +637,7 @@ bool Chainstate::AcceptToMemoryPoolWorker(const CTransactionRef &ptx, const Memp
         // Remove conflicting transactions from the mempool
         for (CTxMemPool::txiter it : allConflicting)
         {
-            LogPrint(BCLog::MEMPOOL, "replacing tx %s with %s for %s TPC additional fees, %d delta bytes\n",
+            LogDebug(BCLog::MEMPOOL, "replacing tx %s with %s for %s TPC additional fees, %d delta bytes\n",
                     it->GetTx().GetHashMalFix().ToString(),
                     hash.ToString(),
                     FormatMoney(nModifiedFees - nConflictingFees),
@@ -888,7 +888,7 @@ bool Chainstate::IsInitialBlockDownload() const
         return true;
     if (m_chain.Tip()->GetBlockTime() < (GetTime() - m_chainman.MaxTipAge()))
         return true;
-    LogPrintf("Leaving InitialBlockDownload (latching to false)\n");
+    LogInfo("Leaving InitialBlockDownload (latching to false)\n");
     m_cached_finished_ibd.store(true, std::memory_order_relaxed);
     return false;
 }
@@ -961,7 +961,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                         CScriptCheck check2(coin.out, tx, i,
                                 flags & ~nonMandatory, cacheSigStore, validation_cache.Signatures());
                         if (!check2().has_value()) {
-                            LogPrint(BCLog::MEMPOOLREJ, "%s: tx %s input %u flags=0x%08x non-mandatory script failure: %s\n",
+                            LogDebug(BCLog::MEMPOOLREJ, "%s: tx %s input %u flags=0x%08x non-mandatory script failure: %s\n",
                                 __func__, tx.GetHashMalFix().ToString(), i, flags, ScriptErrorString(*err));
                             return state.Invalid(false, REJECT_NONSTANDARD,
                                 strprintf("non-mandatory-script-verify-flag (%s)", ScriptErrorString(*err)));
@@ -993,7 +993,7 @@ void ChainstateManager::StartScriptCheckWorkerThreads()
 void Chainstate::ForceFlushStateToDisk() {
     CValidationState state;
     if (!FlushStateToDisk(state, FlushStateMode::ALWAYS)) {
-        LogPrintf("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
+        LogError("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
     }
 }
 
@@ -1001,7 +1001,7 @@ void Chainstate::PruneAndFlush() {
     CValidationState state;
     m_chainman.GetBlockFileManager().SetCheckForPruning();
     if (!FlushStateToDisk(state, FlushStateMode::NONE)) {
-        LogPrintf("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
+        LogError("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
     }
 }
 
@@ -1010,7 +1010,7 @@ void PruneBlockFilesManual(Chainstate& active_chainstate, int nManualPruneHeight
 {
     CValidationState state;
     if (!active_chainstate.FlushStateToDisk(state, FlushStateMode::NONE, nManualPruneHeight)) {
-        LogPrintf("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
+        LogError("%s: failed to flush state (%s)\n", __func__, FormatStateMessage(state));
     }
 }
 
@@ -1126,10 +1126,10 @@ bool Chainstate::LoadChainTip()
     if (CoinsTip().GetBestBlock().IsNull() && blockIndex.Entries().size() == 1) {
         // In case we just added the genesis block, connect it now, so
         // that we always have an active tip when we return.
-        LogPrintf("%s: Connecting genesis block...\n", __func__);
+        LogInfo("%s: Connecting genesis block...\n", __func__);
         CValidationState state;
         if (!ActivateBestChain(state, nullptr)) {
-            LogPrintf("%s: failed to activate chain (%s)\n", __func__, FormatStateMessage(state));
+            LogError("%s: failed to activate chain (%s)\n", __func__, FormatStateMessage(state));
             return false;
         }
     }
@@ -1144,7 +1144,7 @@ bool Chainstate::LoadChainTip()
 
     PruneBlockIndexCandidates();
 
-    LogPrintf("Loaded best chain: hashBestChain=%s height=%d date=%s progress=%f\n",
+    LogInfo("Loaded best chain: hashBestChain=%s height=%d date=%s progress=%f\n",
         m_chain.Tip()->GetBlockHash().ToString(), m_chain.Height(),
         FormatISO8601DateTime(m_chain.Tip()->GetBlockTime()),
         m_chainman.Progress().Guess(m_chain.Tip()));
@@ -1162,7 +1162,7 @@ bool ChainstateManager::RewindBlockIndex() {
         // it'll get called a bunch real soon.
         CValidationState state;
         if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::ALWAYS)) {
-            LogPrintf("RewindBlockIndex: unable to flush state to disk (%s)\n", FormatStateMessage(state));
+            LogError("RewindBlockIndex: unable to flush state to disk (%s)\n", FormatStateMessage(state));
             return false;
         }
     }
@@ -1204,7 +1204,7 @@ bool ChainstateManager::LoadBlockIndex()
         // instead only check it prior to LoadBlockIndexDB to set
         // needs_init.
 
-        LogPrintf("Initializing databases...\n");
+        LogInfo("Initializing databases...\n");
     }
     return true;
 }

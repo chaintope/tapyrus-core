@@ -79,7 +79,7 @@ bool GenerateAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
     const fs::path filepath_tmp = paths.RpcCookieFile(/*temp=*/true);
     file.open(filepath_tmp.string().c_str());
     if (!file.is_open()) {
-        LogPrintf("Unable to open cookie authentication file %s for writing\n", filepath_tmp.string());
+        LogError("Unable to open cookie authentication file %s for writing\n", filepath_tmp.string());
         return false;
     }
     file << cookie;
@@ -87,10 +87,10 @@ bool GenerateAuthCookie(const FileSystemPaths& paths, std::string *cookie_out)
 
     const fs::path filepath = paths.RpcCookieFile();
     if (!RenameOver(filepath_tmp, filepath)) {
-        LogPrintf("Unable to rename cookie authentication file %s to %s\n", filepath_tmp.string(), filepath.string());
+        LogError("Unable to rename cookie authentication file %s to %s\n", filepath_tmp.string(), filepath.string());
         return false;
     }
-    LogPrintf("Generated RPC authentication cookie %s\n", filepath.string());
+    LogInfo("Generated RPC authentication cookie %s\n", filepath.string());
 
     if (cookie_out)
         *cookie_out = cookie;
@@ -118,7 +118,7 @@ void DeleteAuthCookie(const fs::path& cookie_file)
     try {
         fs::remove(cookie_file);
     } catch (const fs::filesystem_error& e) {
-        LogPrintf("%s: Unable to remove random auth cookie file: %s\n", __func__, e.what());
+        LogWarning("%s: Unable to remove random auth cookie file: %s\n", __func__, e.what());
     }
 }
 

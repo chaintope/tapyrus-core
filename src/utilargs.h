@@ -70,8 +70,9 @@ protected:
         std::string m_help_param;
         std::string m_help_text;
         bool m_debug_only;
+        bool m_sensitive; //!< Value is secret (such as a password) and is not logged.
 
-        Arg(std::string help_param, std::string help_text, bool debug_only) : m_help_param(std::move(help_param)), m_help_text(std::move(help_text)), m_debug_only(debug_only) {};
+        Arg(std::string help_param, std::string help_text, bool debug_only, bool sensitive) : m_help_param(std::move(help_param)), m_help_text(std::move(help_text)), m_debug_only(debug_only), m_sensitive(sensitive) {};
     };
 
     mutable RecursiveMutex cs_args;
@@ -80,6 +81,10 @@ protected:
     std::string m_network;
     std::set<std::string> m_network_only_args;
     std::map<OptionsCategory, std::map<std::string, Arg>> m_available_args;
+
+    /** The registered argument for a "-name" or "-section.name" key, or nullptr if unknown. */
+    const Arg* FindArg(const std::string& key) const;
+    void LogArgsPrefix(const std::string& prefix, const std::map<std::string, std::vector<std::string>>& args) const;
 
     bool ReadConfigStream(std::istream& stream, std::string& error, bool ignore_invalid_keys = false);
 
@@ -207,9 +212,15 @@ public:
     FileSystemPaths BuildFileSystemPaths() const;
 
     /**
-     * Add argument
+     * Add argument. A sensitive argument's value (such as a password) is never logged.
      */
-    void AddArg(const std::string& name, const std::string& help, const bool debug_only, const OptionsCategory& cat);
+    void AddArg(const std::string& name, const std::string& help, const bool debug_only, const OptionsCategory& cat, const bool sensitive = false);
+
+    /**
+     * Log the config file options and the command line arguments, useful for
+     * troubleshooting. Sensitive values are logged as ****.
+     */
+    void LogArgs() const;
 
     /**
      * Add many hidden arguments

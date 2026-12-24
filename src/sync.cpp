@@ -16,8 +16,8 @@
 #ifdef DEBUG_LOCKCONTENTION
 void PrintLockContention(const char* pszName, const char* pszFile, int nLine)
 {
-    LogPrintf("LOCKCONTENTION: %s\n", pszName);
-    LogPrintf("Locker: %s:%d\n", pszFile, nLine);
+    LogInfo("LOCKCONTENTION: %s\n", pszName);
+    LogInfo("Locker: %s:%d\n", pszFile, nLine);
 }
 #else
 // Provide stub implementation when DEBUG_LOCKCONTENTION is not enabled
@@ -81,26 +81,20 @@ static thread_local LockStack g_lockstack;
 
 static void potential_deadlock_detected(const std::pair<void*, void*>& mismatch, const LockStack& s1, const LockStack& s2)
 {
-    LogPrintf("POTENTIAL DEADLOCK DETECTED\n");
-    LogPrintf("Previous lock order was:\n");
+    LogError("POTENTIAL DEADLOCK DETECTED\n");
+    LogError("Previous lock order was:\n");
     for (const std::pair<void*, CLockLocation> & i : s2) {
-        if (i.first == mismatch.first) {
-            LogPrintf(" (1)"); /* Continued */
-        }
-        if (i.first == mismatch.second) {
-            LogPrintf(" (2)"); /* Continued */
-        }
-        LogPrintf(" %s\n", i.second.ToString());
+        std::string prefix;
+        if (i.first == mismatch.first) prefix += " (1)";
+        if (i.first == mismatch.second) prefix += " (2)";
+        LogError("%s %s\n", prefix, i.second.ToString());
     }
-    LogPrintf("Current lock order is:\n");
+    LogError("Current lock order is:\n");
     for (const std::pair<void*, CLockLocation> & i : s1) {
-        if (i.first == mismatch.first) {
-            LogPrintf(" (1)"); /* Continued */
-        }
-        if (i.first == mismatch.second) {
-            LogPrintf(" (2)"); /* Continued */
-        }
-        LogPrintf(" %s\n", i.second.ToString());
+        std::string prefix;
+        if (i.first == mismatch.first) prefix += " (1)";
+        if (i.first == mismatch.second) prefix += " (2)";
+        LogError("%s %s\n", prefix, i.second.ToString());
     }
     assert(false);
 }

@@ -25,7 +25,7 @@ using namespace std::chrono_literals;
          m_offsets.pop_front();
      }
      m_offsets.push_back(offset);
-     LogPrint(BCLog::NET, "Added time offset %+ds, total samples %d\n",
+     LogDebug(BCLog::NET, "Added time offset %+ds, total samples %d\n",
               std::chrono::duration_cast<std::chrono::seconds>(offset).count(), m_offsets.size());
  }
 

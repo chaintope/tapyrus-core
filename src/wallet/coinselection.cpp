@@ -275,14 +275,14 @@ bool KnapsackSolver(const CAmount& nTargetValue, std::vector<OutputGroup>& group
             }
         }
 
-        if (LogAcceptCategory(BCLog::SELECTCOINS)) {
-            LogPrint(BCLog::SELECTCOINS, "SelectCoins() best subset: "); /* Continued */
+        if (LogAcceptCategory(BCLog::SELECTCOINS, BCLog::Level::Debug)) {
+            std::string subset;
             for (unsigned int i = 0; i < applicable_groups.size(); i++) {
                 if (vfBest[i]) {
-                    LogPrint(BCLog::SELECTCOINS, "%s ", FormatMoney(applicable_groups[i].m_value)); /* Continued */
+                    subset += FormatMoney(applicable_groups[i].m_value) + " ";
                 }
             }
-            LogPrint(BCLog::SELECTCOINS, "total %s\n", FormatMoney(nBest));
+            LogDebug(BCLog::SELECTCOINS, "SelectCoins() best subset: %stotal %s\n", subset, FormatMoney(nBest));
         }
     }
 

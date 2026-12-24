@@ -138,8 +138,9 @@ public:
     bool SelectNetwork(std::string& error);
 
     /**
-     * Soft-sets the options other options imply (e.g. -bind implies -listen), and warns about
-     * network-only options in the config file's default section. Call it once the network is selected.
+     * Logs the config file and command-line arguments (sensitive values as ****), soft-sets the
+     * options other options imply (e.g. -bind implies -listen), and warns about network-only
+     * options in the config file's default section. Call it once the network is selected.
      */
     void InterpretParameters();
     /**

@@ -36,7 +36,7 @@ static bool noui_ThreadSafeMessageBox(const std::string& message, const std::str
     }
 
     if (!fSecure)
-        LogPrintf("%s: %s\n", strCaption, message);
+        LogInfo("%s: %s\n", strCaption, message);
     fprintf(stderr, "%s: %s\n", strCaption.c_str(), message.c_str());
     return false;
 }
@@ -48,7 +48,7 @@ static bool noui_ThreadSafeQuestion(const std::string& /* ignored interactive me
 
 static void noui_InitMessage(const std::string& message)
 {
-    LogPrintf("init message: %s\n", message);
+    LogInfo("init message: %s\n", message);
 }
 
 static boost::signals2::connection noui_ThreadSafeMessageBoxConn;
@@ -73,19 +73,19 @@ void noui_connect()
 
 static bool noui_ThreadSafeMessageBoxRedirect(const std::string& message, const std::string& caption, unsigned int style)
 {
-    LogPrintf("%s: %s\n", caption, message);
+    LogInfo("%s: %s\n", caption, message);
     return false;
 }
 
 static bool noui_ThreadSafeQuestionRedirect(const std::string& /* ignored interactive message */, const std::string& message, const std::string& caption, unsigned int style)
 {
-    LogPrintf("%s: %s\n", caption, message);
+    LogInfo("%s: %s\n", caption, message);
     return false;
 }
 
 static void noui_InitMessageRedirect(const std::string& message)
 {
-    LogPrintf("init message: %s\n", message);
+    LogInfo("init message: %s\n", message);
 }
 
 void noui_test_redirect()

@@ -27,7 +27,7 @@ bool Chainstate::LoadMempool()
     FILE* filestr = fsbridge::fopen(FederationParams().Paths().MempoolFile(), "rb");
     CAutoFile file(filestr, SER_DISK, CLIENT_VERSION);
     if (file.IsNull()) {
-        LogPrintf("Failed to open mempool file from disk. Continuing anyway.\n");
+        LogWarning("Failed to open mempool file from disk. Continuing anyway.\n");
         return false;
     }
 
@@ -89,11 +89,11 @@ bool Chainstate::LoadMempool()
             m_mempool.PrioritiseTransaction(i.first, i.second);
         }
     } catch (const std::exception& e) {
-        LogPrintf("Failed to deserialize mempool data on disk: %s. Continuing anyway.\n", e.what());
+        LogWarning("Failed to deserialize mempool data on disk: %s. Continuing anyway.\n", e.what());
         return false;
     }
 
-    LogPrintf("Imported mempool transactions from disk: %i succeeded, %i failed, %i expired, %i already there\n", count, failed, expired, already_there);
+    LogInfo("Imported mempool transactions from disk: %i succeeded, %i failed, %i expired, %i already there\n", count, failed, expired, already_there);
     return true;
 }
 
@@ -139,9 +139,9 @@ bool DumpMempool(const CTxMemPool& pool)
         file.fclose();
         RenameOver(FederationParams().Paths().MempoolTempFile(), FederationParams().Paths().MempoolFile());
         int64_t last = GetTimeMicros();
-        LogPrintf("Dumped mempool: %gs to copy, %gs to dump\n", (mid-start)*MICRO, (last-mid)*MICRO);
+        LogInfo("Dumped mempool: %gs to copy, %gs to dump\n", (mid-start)*MICRO, (last-mid)*MICRO);
     } catch (const std::exception& e) {
-        LogPrintf("Failed to dump mempool: %s. Continuing anyway.\n", e.what());
+        LogWarning("Failed to dump mempool: %s. Continuing anyway.\n", e.what());
         return false;
     }
     return true;
@@ -197,10 +197,10 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                 } else {
                     // Reindexing - only check against buffer capacity
                     if (nSize > bufferSize) {
-                        LogPrint(BCLog::REINDEX, "%s: Skipping block with size %u (exceeds buffer %u)\n", __func__, nSize, bufferSize);
+                        LogDebug(BCLog::REINDEX, "%s: Skipping block with size %u (exceeds buffer %u)\n", __func__, nSize, bufferSize);
                         continue;
                     }
-                    LogPrint(BCLog::REINDEX, "%s: size %u (reindex mode)\n", __func__, nSize);
+                    LogDebug(BCLog::REINDEX, "%s: size %u (reindex mode)\n", __func__, nSize);
                 }
             } catch (const std::exception&) {
                 // no valid block header found; don't complain
@@ -223,7 +223,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                     LOCK(cs_main);
                     // detect out of order blocks, and store them for later
                     if (hash != Settings().GenesisBlock().GetHash() && !m_block_index.LookupBlockIndex(block.hashPrevBlock)) {
-                        LogPrint(BCLog::REINDEX, "%s: Out of order block %s, parent %s not known\n", __func__, hash.ToString(),
+                        LogDebug(BCLog::REINDEX, "%s: Out of order block %s, parent %s not known\n", __func__, hash.ToString(),
                                 block.hashPrevBlock.ToString());
                         if (dbp)
                             m_blocks_unknown_parent.insert(std::make_pair(block.hashPrevBlock, *dbp));
@@ -241,7 +241,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                           break;
                       }
                     } else if (hash != Settings().GenesisBlock().GetHash() && pindex->nHeight % 1000 == 0) {
-                      LogPrint(BCLog::REINDEX, "%s Block Import: already had block %s at height %d\n", __func__, hash.ToString(), pindex->nHeight);
+                      LogDebug(BCLog::REINDEX, "%s Block Import: already had block %s at height %d\n", __func__, hash.ToString(), pindex->nHeight);
                     }
                 }
 
@@ -269,7 +269,7 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                         const std::optional<BlockVerificationRules> rules = RulesToVerifyBlock(head);
                         if (rules && m_block_file_manager->ReadBlockFromDisk(*pblockrecursive, it->second, *rules))
                         {
-                            LogPrint(BCLog::REINDEX, "%s: Processing out of order child %s of %s\n", __func__, pblockrecursive->GetHash().ToString(),
+                            LogDebug(BCLog::REINDEX, "%s: Processing out of order child %s of %s\n", __func__, pblockrecursive->GetHash().ToString(),
                                     head.ToString());
                             LOCK(cs_main);
                             CValidationState dummy;
@@ -285,14 +285,14 @@ bool ChainstateManager::LoadExternalBlockFile(FILE* fileIn, CDiskBlockPos *dbp)
                     }
                 }
             } catch (const std::exception& e) {
-                LogPrintf("%s: Deserialize or I/O error - %s\n", __func__, e.what());
+                LogError("%s: Deserialize or I/O error - %s\n", __func__, e.what());
             }
         }
     } catch (const std::runtime_error& e) {
         Notifications().ReportFatalError(FatalErrorReason::SYSTEM_ERROR, e.what());
     }
     if (nLoaded > 0)
-        LogPrintf("Loaded %i blocks from external file in %dms\n", nLoaded, GetTimeMillis() - nStart);
+        LogInfo("Loaded %i blocks from external file in %dms\n", nLoaded, GetTimeMillis() - nStart);
     return nLoaded > 0;
 }
 

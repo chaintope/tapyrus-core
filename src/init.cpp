@@ -127,10 +127,10 @@ void WalletManagerInterface::RegisterOptions(ArgsManager& args)
 {
     // Rather than throwing std::bad-alloc if allocation fails, terminate
     // immediately to (try to) avoid chain corruption.
-    // Since LogPrintf may itself allocate memory, set the handler directly
+    // Since LogInfo may itself allocate memory, set the handler directly
     // to terminate first.
     std::set_new_handler(std::terminate);
-    LogPrintf("Error: Out of memory. Terminating.\n");
+    LogError("Out of memory. Terminating.\n");
 
     // The log was successful, terminate now.
     std::terminate();
@@ -160,7 +160,7 @@ static bool SetupProcess()
 #endif
 
     if (!SetupNetworking())
-        return InitError("Initializing networking failed");
+        return InitError(_("Initializing networking failed"));
 
 #ifndef WIN32
     // Ignore SIGPIPE, otherwise it will bring the daemon down if the client closes unexpectedly
@@ -178,12 +178,12 @@ static bool SetupProcess()
 static bool InitSanityCheck(void)
 {
     if(!ECC_InitSanityCheck()) {
-        InitError("Elliptic curve cryptography sanity check failure. Aborting.");
+        InitError(_("Elliptic curve cryptography sanity check failure. Aborting."));
         return false;
     }
 
     if (!Random_SanityCheck()) {
-        InitError("OS cryptographic RNG sanity check failure. Aborting.");
+        InitError(_("OS cryptographic RNG sanity check failure. Aborting."));
         return false;
     }
 
@@ -194,7 +194,7 @@ static bool CheckCrypto()
 {
     // Initialize elliptic curve code
     const std::string sha256_algo = SHA256AutoDetect();
-    LogPrintf("Using the '%s' SHA256 implementation\n", sha256_algo);
+    LogInfo("Using the '%s' SHA256 implementation\n", sha256_algo);
     RandomInit();
     ECC_Start();
     globalVerifyHandle = std::make_unique<ECCVerifyHandle>();
@@ -233,7 +233,7 @@ void InitLogging(const NodeArgsManager& args)
     // Add newlines to the logfile to distinguish this execution from the last
     // one; called before console logging is set up, so this is only sent to
     // debug.log.
-    LogPrintf("\n\n\n\n\n");
+    LogInfo("\n\n\n\n\n");
 
     for (const auto& [option, value] : LogInstance().ApplyOptions(options)) {
         if (option != "-loglevel") {
@@ -251,7 +251,7 @@ void InitLogging(const NodeArgsManager& args)
 #else
     version_string += " (release build)";
 #endif
-    LogPrintf(PACKAGE_NAME " version %s\n", version_string);
+    LogInfo(PACKAGE_NAME " version %s\n", version_string);
 }
 
 static void SetFilePermissions(const NodeArgsManager& args)
@@ -446,26 +446,26 @@ static bool OpenDebugLog(const NodeArgsManager& args)
             g_debug_log_file->Shrink();
         }
         if (!g_debug_log_file->Open()) {
-            return InitError(strprintf("Could not open debug log file %s",
+            return InitError(strprintf(_("Could not open debug log file %s"),
                                        g_debug_log_file->m_file_path.string()));
         }
     }
 
     if (!LogInstance().m_log_timestamps)
-        LogPrintf("Startup time: %s\n", FormatISO8601DateTime(GetTime()));
-    LogPrintf("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
-    LogPrintf("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
-    LogPrintf("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
+        LogInfo("Startup time: %s\n", FormatISO8601DateTime(GetTime()));
+    LogInfo("Default data directory %s\n", FileSystemPaths::DefaultDataDir().string());
+    LogInfo("Using data directory %s\n", FederationParams().Paths().NetDataDir().string());
+    LogInfo("Using config file %s\n", FederationParams().Paths().ConfigFile().string());
     const NodeArgsManager::ConnectionLimits limits = args.BuildConnectionLimits();
-    LogPrintf("Using at most %i automatic connections (%i file descriptors available)\n", limits.max_connections, limits.available_fds);
+    LogInfo("Using at most %i automatic connections (%i file descriptors available)\n", limits.max_connections, limits.available_fds);
 
     // Warn about relative -datadir path.
     const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
     if (!startup.relative_data_dir.empty()) {
-        LogPrintf("Warning: relative datadir option '%s' specified, which will be interpreted relative to the " /* Continued */
-                  "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
-                  "from a different location, it will be unable to locate the current data files. There could "
-                  "also be data loss if tapyrus is started while in a temporary directory.\n",
+        LogWarning("Relative datadir option '%s' specified, which will be interpreted relative to the "
+                   "current working directory '%s'. This is fragile, because if tapyrus is started in the future "
+                   "from a different location, it will be unable to locate the current data files. There could "
+                   "also be data loss if tapyrus is started while in a temporary directory.\n",
             startup.relative_data_dir, fs::current_path().string());
     }
 
@@ -473,7 +473,7 @@ static bool OpenDebugLog(const NodeArgsManager& args)
     if (logging_options.rate_limit) {
         LogInstance().SetRateLimiting(std::make_shared<BCLog::LogRateLimiter>(BCLog::RATELIMIT_MAX_BYTES, BCLog::RATELIMIT_WINDOW));
     } else {
-        LogPrintf("Log rate limiting disabled\n");
+        LogInfo("Log rate limiting disabled\n");
     }
     return true;
 }
@@ -489,9 +489,9 @@ static bool VerifyWallets(NodeContext& node, const NodeArgsManager& args)
     }
     if (!node.wallet) {
 #if ENABLE_WALLET
-        LogPrintf("Wallet disabled!\n");
+        LogInfo("Wallet disabled!\n");
 #else
-        LogPrintf("No wallet support compiled in!\n");
+        LogInfo("No wallet support compiled in!\n");
 #endif
         return true;
     }
@@ -533,7 +533,7 @@ static void OnRPCStopped(NodeContext& node)
     uiInterface.NotifyBlockTip.disconnect(&RPCNotifyBlockChange);
     RPCNotifyBlockChange(false, nullptr);
     if (node.chainman) node.chainman->InterruptBestBlockWaits();
-    LogPrint(BCLog::RPC, "RPC stopped.\n");
+    LogDebug(BCLog::RPC, "RPC stopped.\n");
 }
 
 static void BlockNotifyCallback(const std::string& command, bool initialSync, const CBlockIndex *pBlockIndex)
@@ -568,12 +568,12 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     ChainstateManager& chainman = *node.chainman;
     const uint256& hashAssumeValid = chainman.AssumeValidBlock();
     if (!hashAssumeValid.IsNull())
-        LogPrintf("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
+        LogInfo("Assuming ancestors of block %s have valid signatures.\n", hashAssumeValid.GetHex());
     else
-        LogPrintf("Validating signatures for all blocks.\n");
-    LogPrintf("Genesis Block [%s] of Tapyrus network [%s] Loaded successfully\n", chainman.Settings().GenesisBlock().GetHash().ToString(), FederationParams().NetworkIDString());
+        LogInfo("Validating signatures for all blocks.\n");
+    LogInfo("Genesis Block [%s] of Tapyrus network [%s] Loaded successfully\n", chainman.Settings().GenesisBlock().GetHash().ToString(), FederationParams().NetworkIDString());
     // ChainstateManager starts them with the chain load.
-    LogPrintf("Using %u threads for script verification\n", chainman.ScriptCheckThreads());
+    LogInfo("Using %u threads for script verification\n", chainman.ScriptCheckThreads());
 
     // Start the lightweight task scheduler thread, which delivers the validation signals.
     node.signals->Start();
@@ -672,13 +672,13 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
     const NodeArgsManager::StartupOptions startup = args.BuildStartupOptions();
     const CacheSettings& cache = *node.cache;
     int64_t nMempoolSizeMax = node.mempool->MaxSize();
-    LogPrintf("Cache configuration:\n");
-    LogPrintf("* Using %.1fMiB for block index database\n", cache.nBlockTreeDBCache * (1.0 / 1024 / 1024));
+    LogInfo("Cache configuration:\n");
+    LogInfo("* Using %.1fMiB for block index database\n", cache.nBlockTreeDBCache * (1.0 / 1024 / 1024));
     if (startup.txindex) {
-        LogPrintf("* Using %.1fMiB for transaction index database\n", cache.nTxIndexCache * (1.0 / 1024 / 1024));
+        LogInfo("* Using %.1fMiB for transaction index database\n", cache.nTxIndexCache * (1.0 / 1024 / 1024));
     }
-    LogPrintf("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
-    LogPrintf("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", cache.nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
+    LogInfo("* Using %.1fMiB for chain state database\n", cache.nCoinDBCache * (1.0 / 1024 / 1024));
+    LogInfo("* Using %.1fMiB for in-memory UTXO set (plus up to %.1fMiB of unused mempool space)\n", cache.nCoinCacheUsage * (1.0 / 1024 / 1024), nMempoolSizeMax * (1.0 / 1024 / 1024));
 
     // The chain loads on this thread, as in Core, and once more with a reindex if the load fails and the user agrees.
     chainman.Start();
@@ -699,7 +699,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
                 load.error + ".\n\n" + _("Do you want to rebuild the block database now?"),
                 load.error + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
                 "", CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT)) {
-            LogPrintf("Aborted block database rebuild. Exiting.\n");
+            LogInfo("Aborted block database rebuild. Exiting.\n");
             return false;
         }
         chainman.SetReindexing(true);
@@ -756,7 +756,7 @@ static bool StartNodeComponents(NodeContext& node, const NodeArgsManager& args, 
 
     // Start the node. The height the chain loaded at is the one the version message starts from.
     const int chain_active_height{loaded_tip ? loaded_tip->nHeight : -1};
-    LogPrintf("nBestHeight = %d\n", chain_active_height);
+    LogInfo("nBestHeight = %d\n", chain_active_height);
     if (node.peerman) node.peerman->SetBestHeight(chain_active_height);
 
     Discover();
@@ -815,7 +815,7 @@ void Interrupt(NodeContext& node)
 void Shutdown(NodeContext& node)
 {
     IgnoreShutdownSignals();
-    LogPrintf("%s: In progress...\n", __func__);
+    LogInfo("%s: In progress...\n", __func__);
     static Mutex cs_Shutdown;
     TRY_LOCK(cs_Shutdown, lockShutdown);
     if (!lockShutdown)
@@ -916,7 +916,7 @@ void Shutdown(NodeContext& node)
         try {
             fs::remove(FederationParams().Paths().PidFile());
         } catch (const fs::filesystem_error& e) {
-            LogPrintf("%s: Unable to remove pidfile: %s\n", __func__, e.what());
+            LogWarning("%s: Unable to remove pidfile: %s\n", __func__, e.what());
         }
     }
 #endif
@@ -936,7 +936,7 @@ void Shutdown(NodeContext& node)
     node.chainman.reset();
     globalVerifyHandle.reset();
     ECC_Stop();
-    LogPrintf("%s: done\n", __func__);
+    LogInfo("%s: done\n", __func__);
 }
 
 std::string CopyrightInfo()

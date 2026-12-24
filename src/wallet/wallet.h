@@ -1272,7 +1272,7 @@ public:
     /** Prepends the wallet name in logging output to ease debugging in multi-wallet use cases */
     template<typename... Params>
     void WalletLogPrintf(std::string fmt, Params... parameters) const {
-        LogPrintf(("%s " + fmt).c_str(), GetDisplayName(), parameters...);
+        LogInfo(("%s " + fmt).c_str(), GetDisplayName(), parameters...);
     };
 
     bool IsColoredOutPointWith(const COutPoint &outpoint, const ColorIdentifier &colorId) const;

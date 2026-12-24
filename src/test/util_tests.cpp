@@ -213,6 +213,45 @@ struct TestArgsManager : public ArgsManager
     }
 };
 
+//! A logger that keeps the lines it would write to a file.
+class CaptureLogger : public BCLog::Logger
+{
+public:
+    std::vector<std::string> m_lines;
+
+    CaptureLogger() { m_log_timestamps = false; }
+    bool Enabled() const override { return true; }
+
+protected:
+    void WriteLine(const std::string& line) override { m_lines.push_back(line); }
+};
+
+BOOST_AUTO_TEST_CASE(util_LogArgs)
+{
+    TestArgsManager test_args;
+    test_args.AddArg("-okaylog", "", false, OptionsCategory::OPTIONS);
+    test_args.AddArg("-dontlog", "", false, OptionsCategory::OPTIONS, /*sensitive=*/true);
+    const char* argv[] = {"ignored", "-okaylog=public", "-dontlog=private"};
+    std::string error;
+    BOOST_REQUIRE(test_args.ParseParameters(3, (char**)argv, error));
+    // Parsing stops at the unknown key, but it is recorded first; LogArgs must not log it.
+    test_args.ReadConfigString("okaylog=fromconfig\n[dev]\ndontlog=sectionsecret\nunknownarg=secret\n");
+
+    CaptureLogger capture;
+    BCLog::Logger& previous{LogInstance()};
+    SetLogInstance(&capture);
+    test_args.LogArgs();
+    SetLogInstance(&previous);
+
+    const std::vector<std::string> expected{
+        "Config file arg: [dev] dontlog=****\n",
+        "Config file arg: okaylog=fromconfig\n",
+        "Command-line arg: dontlog=****\n",
+        "Command-line arg: okaylog=public\n",
+    };
+    BOOST_CHECK_EQUAL_COLLECTIONS(capture.m_lines.begin(), capture.m_lines.end(), expected.begin(), expected.end());
+}
+
 BOOST_AUTO_TEST_CASE(util_ParseParameters)
 {
     TestArgsManager testArgs;

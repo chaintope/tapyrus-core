@@ -263,7 +263,7 @@ bool HTTPRPCHandler::operator()(HTTPRequest* req, const std::string&) const
             }
         } // g_auth_fail_mutex released; I/O runs unlocked
         if (!in_backoff) {
-            LogPrintf("ThreadRPCServer incorrect password attempt from %s\n", jreq.peerAddr);
+            LogInfo("ThreadRPCServer incorrect password attempt from %s\n", jreq.peerAddr);
         }
         req->WriteHeader("WWW-Authenticate", WWW_AUTH_HEADER_DATA);
         req->WriteReply(HTTP_UNAUTHORIZED);
@@ -291,7 +291,7 @@ bool HTTPRPCHandler::operator()(HTTPRequest* req, const std::string&) const
         std::string strReply;
         bool user_has_whitelist = g_rpc_whitelist.count(jreq.authUser);
         if (!user_has_whitelist && g_rpc_whitelist_default) {
-            LogPrintf("RPC User %s not allowed to call any methods\n", jreq.authUser);
+            LogInfo("RPC User %s not allowed to call any methods\n", jreq.authUser);
             req->WriteReply(HTTP_FORBIDDEN);
             return false;
 
@@ -299,7 +299,7 @@ bool HTTPRPCHandler::operator()(HTTPRequest* req, const std::string&) const
         } else if (valRequest.isObject()) {
             jreq.parse(valRequest);
             if (user_has_whitelist && !g_rpc_whitelist[jreq.authUser].count(jreq.strMethod)) {
-                LogPrintf("RPC User %s not allowed to call method %s\n", jreq.authUser, jreq.strMethod);
+                LogInfo("RPC User %s not allowed to call method %s\n", jreq.authUser, jreq.strMethod);
                 req->WriteReply(HTTP_FORBIDDEN);
                 return false;
             }
@@ -319,7 +319,7 @@ bool HTTPRPCHandler::operator()(HTTPRequest* req, const std::string&) const
                         // Parse method
                         std::string strMethod = request.find_value("method").get_str();
                         if (!g_rpc_whitelist[jreq.authUser].count(strMethod)) {
-                            LogPrintf("RPC User %s not allowed to call method %s\n", jreq.authUser, strMethod);
+                            LogInfo("RPC User %s not allowed to call method %s\n", jreq.authUser, strMethod);
                             req->WriteReply(HTTP_FORBIDDEN);
                             return false;
                         }
@@ -347,7 +347,7 @@ static bool InitRPCAuthentication(const HTTPRPCOptions& options)
 {
     if (options.password == "")
     {
-        LogPrintf("No rpcpassword set - using random cookie authentication.\n");
+        LogInfo("No rpcpassword set - using random cookie authentication.\n");
         if (!GenerateAuthCookie(FederationParams().Paths(), &strRPCUserColonPass)) {
             uiInterface.ThreadSafeMessageBox(
                 _("Error: A fatal internal error occurred, see debug.log for details"), // Same message as FatalErrorDialog
@@ -356,13 +356,13 @@ static bool InitRPCAuthentication(const HTTPRPCOptions& options)
         }
         g_auth_cookie_file = FederationParams().Paths().RpcCookieFile();
     } else {
-        LogPrintf("Config options rpcuser and rpcpassword will soon be deprecated. Locally-run instances may remove rpcuser to use cookie-based auth, or may be replaced with rpcauth. Please see share/rpcauth for rpcauth auth generation.\n");
+        LogInfo("Config options rpcuser and rpcpassword will soon be deprecated. Locally-run instances may remove rpcuser to use cookie-based auth, or may be replaced with rpcauth. Please see share/rpcauth for rpcauth auth generation.\n");
         strRPCUserColonPass = options.user + ":" + options.password;
     }
     g_rpc_auth = options.auth;
     if (!g_rpc_auth.empty() && g_rpc_auth.back() != "")
     {
-        LogPrintf("Using rpcauth authentication.\n");
+        LogInfo("Using rpcauth authentication.\n");
     }
 
     g_rpc_whitelist_default = options.whitelist_default;
@@ -390,7 +390,7 @@ static bool InitRPCAuthentication(const HTTPRPCOptions& options)
 
 bool StartHTTPRPC(NodeContext& node, const HTTPRPCOptions& options)
 {
-    LogPrint(BCLog::RPC, "Starting HTTP RPC server\n");
+    LogDebug(BCLog::RPC, "Starting HTTP RPC server\n");
     if (!InitRPCAuthentication(options))
         return false;
 
@@ -408,12 +408,12 @@ bool StartHTTPRPC(NodeContext& node, const HTTPRPCOptions& options)
 
 void InterruptHTTPRPC()
 {
-    LogPrint(BCLog::RPC, "Interrupting HTTP RPC server\n");
+    LogDebug(BCLog::RPC, "Interrupting HTTP RPC server\n");
 }
 
 void StopHTTPRPC()
 {
-    LogPrint(BCLog::RPC, "Stopping HTTP RPC server\n");
+    LogDebug(BCLog::RPC, "Stopping HTTP RPC server\n");
     if (g_auth_cookie_file) {
         DeleteAuthCookie(*g_auth_cookie_file);
         g_auth_cookie_file.reset();

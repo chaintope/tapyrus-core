@@ -170,7 +170,7 @@ void ChainstateManager::LoadPersistentFlags()
     // Check whether we have ever pruned block & undo files
     blocktree.ReadFlag("prunedblockfiles", m_have_pruned);
     if (m_have_pruned)
-        LogPrintf("LoadBlockIndexDB(): Block files have previously been pruned\n");
+        LogInfo("LoadBlockIndexDB(): Block files have previously been pruned\n");
 
     // Check whether we need to continue reindexing
     bool fReindexing = false;

@@ -31,8 +31,8 @@ ChainstateLoadResult ChainstateManager::LoadChain()
     // Whether the block tree is wiped is read before LoadBlockIndex, which can switch reindexing on to resume an interrupted reindex.
     ChainstateLoadResult result{LoadChainOnce(IsReindexing())};
     if (result.status == ChainstateLoadStatus::SUCCESS) {
-        LogPrintf(" block index %15dms\n", GetTimeMillis() - start_time);
-        LogPrintf("mapBlockIndex.size() = %u\n", m_block_index.Entries().size());
+        LogInfo(" block index %15dms\n", GetTimeMillis() - start_time);
+        LogInfo("Block index size = %u\n", m_block_index.Entries().size());
     }
     return result;
 }
@@ -140,7 +140,7 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
         if (!is_coinsview_empty) {
             uiInterface.InitMessage(_("Verifying blocks..."));
             if (HavePruned() && int64_t{CheckBlocks()} > BlockFileManager::MIN_BLOCKS_TO_KEEP) {
-                LogPrintf("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
+                LogInfo("Prune: pruned datadir may not have more than %d blocks; only checking available blocks\n",
                     BlockFileManager::MIN_BLOCKS_TO_KEEP);
             }
 
@@ -157,7 +157,7 @@ ChainstateLoadResult ChainstateManager::LoadChainOnce(bool wipe_block_tree)
             }
         }
     } catch (const std::exception& e) {
-        LogPrintf("%s\n", e.what());
+        LogInfo("%s\n", e.what());
         return {ChainstateLoadStatus::FAILURE, _("Error opening block database")};
     }
     return {};

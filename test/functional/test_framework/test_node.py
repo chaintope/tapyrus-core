@@ -5,6 +5,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Class for tapyrus node under test"""
 
+import contextlib
 from datetime import datetime
 import decimal
 import errno
@@ -29,6 +30,7 @@ from .util import (
     wait_until,
     p2p_port,
     tor_port,
+    NetworkDirName,
     TAPYRUS_MODES
 )
 from .netutil import test_ipv6_local
@@ -386,14 +388,24 @@ class TestNode():
 
         return p2p_conn
 
+    @property
+    def debug_log_path(self):
+        return os.path.join(self.datadir, NetworkDirName(self.networkid), 'debug.log')
+
+    def debug_log_size(self):
+        with open(self.debug_log_path, encoding="utf-8") as dl:
+            dl.seek(0, 2)
+            return dl.tell()
+
+    @contextlib.contextmanager
     def assert_debug_log(self, expected_msgs, unexpected_msgs=None, timeout=TAPYRUSD_IMMEDIATE_TIMEOUT):
         if unexpected_msgs is None:
             unexpected_msgs = []
         assert_equal(type(expected_msgs), list)
         assert_equal(type(unexpected_msgs), list)
 
-        time_end = time.time() + timeout * self.timeout_factor
-        prev_size = self.debug_log_size(encoding="utf-8")  # Must use same encoding that is used to read() below
+        time_end = time.time() + timeout
+        prev_size = self.debug_log_size()  # Must use same encoding that is used to read() below
 
         yield
 

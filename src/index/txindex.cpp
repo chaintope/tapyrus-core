@@ -138,7 +138,7 @@ bool TxIndex::DB::MigrateData(CBlockTreeDB& block_tree_db, const CBlockLocator& 
     }
 
     int64_t count = 0;
-    LogPrintf("Upgrading txindex database... [0%%]\n");
+    LogInfo("Upgrading txindex database... [0%%]\n");
     notifications.ReportUpgradeProgress(0);
     int report_done = 0;
     const size_t batch_size = 1 << 24; // 16 MiB
@@ -177,7 +177,7 @@ bool TxIndex::DB::MigrateData(CBlockTreeDB& block_tree_db, const CBlockLocator& 
 
             notifications.ReportUpgradeProgress(percentage_done);
             if (report_done < percentage_done/10) {
-                LogPrintf("Upgrading txindex database... [%d%%]\n", percentage_done);
+                LogInfo("Upgrading txindex database... [%d%%]\n", percentage_done);
                 report_done = percentage_done/10;
             }
         }
@@ -214,13 +214,13 @@ bool TxIndex::DB::MigrateData(CBlockTreeDB& block_tree_db, const CBlockLocator& 
                                  begin_key, key);
 
     if (interrupted) {
-        LogPrintf("[CANCELLED].\n");
+        LogInfo("[CANCELLED].\n");
         return false;
     }
 
     notifications.ReportUpgradeProgress(100);
 
-    LogPrintf("[DONE].\n");
+    LogInfo("[DONE].\n");
     return true;
 }
 
@@ -281,7 +281,7 @@ bool TxIndex::FindTx(const uint256& tx_hash, uint256& block_hash, CTransactionRe
         return error("%s: Deserialize or I/O error - %s", __func__, e.what());
     }
     if (tx->GetHashMalFix() != tx_hash) {
-        return error("%s: txid mismatch", __func__);
+        return error("%s: txid mismatch: expected %s, read %s", __func__, tx_hash.ToString(), tx->GetHashMalFix().ToString());
     }
     block_hash = header.GetHash();
     return true;
